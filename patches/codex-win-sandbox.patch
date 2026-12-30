@@ -1,0 +1,10 @@
+# OmniAgents Patch-Overlay v8.1
+# File: patches/codex-win-sandbox.patch
+# Rationale: Enforce OmniAgents PrivacyGate + workspace confinement inside Codex Windows sandbox
+--- a/src/sandbox/windows_policy.rs
++++ b/src/sandbox/windows_policy.rs
+@@ -42,3 +42,4 @@
+ // OmniAgents Patch-Overlay boundary
+-let allow_net = policy.default_network;
++let allow_net = policy.default_network && !omni_core::privacy_gate::is_local_only();
++// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback

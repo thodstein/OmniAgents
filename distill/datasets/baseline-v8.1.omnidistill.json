@@ -1,0 +1,61 @@
+{
+  "format": "omnidistill-canonical-v8.1",
+  "portable": true,
+  "model_agnostic": true,
+  "replay_buffer_pct": 25,
+  "blake3_manifest": "29a081783c1db5f69f652f0872c04b8e5d52cc1d4fcec67a44a2c39809ff4ed4",
+  "records": [
+    {
+      "id": "trace-orpo-01",
+      "timestamp": "2026-12-29T21:10:00Z",
+      "domain_tag": "rust_core",
+      "privacy_scope": "general",
+      "teacher_model": "claude-opus",
+      "kind": "orpo_correction",
+      "canonical_system": "OmniCoder Pure Rust strict mode: zero unwrap, zeroize secrets, BLAKE3 CAS snapshots.",
+      "active_tools_schema": [
+        "omni-ast-mcp",
+        "omni-build-mcp",
+        "omni-guard-mcp"
+      ],
+      "messages": [
+        {
+          "role": "user",
+          "content": "Исправь E0597 в omni-sandbox при возврате ссылки на буфер."
+        }
+      ],
+      "chosen": "Возвращай владеющий `Vec<u8>` или `Zeroizing<String>` вместо заимствованного `&str`, сохраняя нулевой риск висячей ссылки.",
+      "rejected": "Использовать `Box::leak(buf.into_boxed_str())` с `.unwrap()`.",
+      "verification": {
+        "stop_gates_passed": true,
+        "user_approved": true,
+        "quality_score": 0.97
+      }
+    },
+    {
+      "id": "trace-sft-02",
+      "timestamp": "2026-12-29T22:45:00Z",
+      "domain_tag": "flutter_ui",
+      "privacy_scope": "general",
+      "teacher_model": "openai-codex",
+      "kind": "sft_golden",
+      "canonical_system": "OmniAgents Mobile Flutter 3.x + FRB v2 strict responsive UI.",
+      "active_tools_schema": [
+        "omni-adb-mcp",
+        "omni-visual-qa-mcp"
+      ],
+      "messages": [
+        {
+          "role": "user",
+          "content": "Устрани RenderFlex overflow в нижней панели Android APK на 360dp."
+        }
+      ],
+      "chosen": "Оберни текст вкладки в `Flexible` с `overflow: TextOverflow.ellipsis` и зафиксируй высоту панели 64dp.",
+      "verification": {
+        "stop_gates_passed": true,
+        "user_approved": true,
+        "quality_score": 0.95
+      }
+    }
+  ]
+}

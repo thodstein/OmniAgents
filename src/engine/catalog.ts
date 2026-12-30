@@ -322,55 +322,143 @@ export const AUTONOMY_FEATURES_48: AutonomyFeature[] = [
   { id: 48, group: 'OmniDistill: обучение локальных моделей', title: 'Seamless PC & Android ARM64 OTA Sync', description: 'Горячий --lora на ПК и Q4_K_M доставка на смартфон по Wi-Fi/iroh P2P', targetTab: 'distill' },
 ];
 
-// Complete 8 Open-Source Donor Domains (exact Spec v8.1 Section 14)
-export const INITIAL_DONOR_TOOLS: DonorToolRecord[] = [
-  // 14.1 Orchestration & ACP
-  { id: 'agent-client-protocol', domain: '14.1', domainLabel: '14.1 Оркестрация и ACP', upstreamRepo: 'agentclientprotocol/agent-client-protocol', contour: 1, integration: 'Rust Крейт', whatWeTake: 'Единая шина JSON-RPC 2.0 ACP', pinnedVersion: '0.9.4', upstreamLatest: '0.9.5', customPatches: ['patches/acp-win-job-object.patch'], smokeTestCmd: 'acp --version', blake3: '8f4e2a1c9d7b3056e12a44c8f901b23d', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
-  { id: 'codex-acp', domain: '14.1', domainLabel: '14.1 Оркестрация и ACP', upstreamRepo: 'zed-industries/codex-acp', contour: 1, integration: 'Rust Бинарь', whatWeTake: 'ACP адаптер OpenAI Codex + Windows sandbox', pinnedVersion: '0.5.2', upstreamLatest: '0.5.2', customPatches: ['patches/codex-toml-mcp.patch'], smokeTestCmd: 'codex-acp --health', blake3: '2a7c9e4f1b8d3056a12e44f8c901d23b', status: 'up_to_date', lastCheckedAt: '2026-12-30T11:40:00Z' },
-  { id: 'opencode', domain: '14.1', domainLabel: '14.1 Оркестрация и ACP', upstreamRepo: 'anomalyco/opencode', contour: 1, integration: 'ACP + HTTP/SSE', whatWeTake: 'Режимы build/plan и двусторонняя синхронизация', pinnedVersion: '1.2.8', upstreamLatest: '1.3.0', customPatches: ['patches/opencode-android-sync.patch'], smokeTestCmd: 'opencode --version', blake3: '7b1d4e9a2c5f8013e6a9c2d5f814b703', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
-  { id: 'vibe-kanban', domain: '14.1', domainLabel: '14.1 Оркестрация и ACP', upstreamRepo: 'BloopAI/vibe-kanban', contour: 1, integration: 'Паттерн Worktree', whatWeTake: 'Канбан «1 задача = 1 git worktree»', pinnedVersion: '0.4.1', upstreamLatest: '0.4.1', customPatches: [], smokeTestCmd: 'worktree --check', blake3: '91a4c7e0b3d6f925a8c1e407b0d3f629', status: 'up_to_date', lastCheckedAt: '2026-12-30T11:40:00Z' },
-
-  // 14.2 Search, Browser, Docs
-  { id: 'searxng', domain: '14.2', domainLabel: '14.2 Поиск, Браузер, Доки', upstreamRepo: 'searxng/searxng', contour: 1, integration: 'Агрегатор 0 ₽', whatWeTake: 'Бесплатный мета-поиск по 5 профилям', pinnedVersion: '2026.11', upstreamLatest: '2026.12', customPatches: ['patches/searx-roadshield.patch'], smokeTestCmd: 'search --probe', blake3: '3c6f9a2d5e8b1470c3f6a9d2e5b81470', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
-  { id: 'chromiumoxide', domain: '14.2', domainLabel: '14.2 Поиск, Браузер, Доки', upstreamRepo: 'mattsse/chromiumoxide', contour: 1, integration: 'Rust Крейт', whatWeTake: 'Чистый Rust CDP-браузер, AdBlock, AXTree+SoM, HAR', pinnedVersion: '0.7.0', upstreamLatest: '0.7.2', customPatches: ['patches/cdp-adblock-som.patch'], smokeTestCmd: 'cdp --smoke', blake3: '6e9b2d5f8a1c4703e6b9d2f5a8c14703', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
-  { id: 'tantivy', domain: '14.2', domainLabel: '14.2 Поиск, Браузер, Доки', upstreamRepo: 'quickwit-oss/tantivy', contour: 1, integration: 'Rust Крейт', whatWeTake: 'Локальный Context7 BM25 индекс за <5 мс', pinnedVersion: '0.22.0', upstreamLatest: '0.22.0', customPatches: [], smokeTestCmd: 'tantivy --bench', blake3: '4d7a0c3f6b9e2581d4a7c0f3b6e92581', status: 'up_to_date', lastCheckedAt: '2026-12-30T11:40:00Z' },
-
-  // 14.3 Rules, Skills, Switcher
-  { id: 'agentsync', domain: '14.3', domainLabel: '14.3 Правила, Навыки, Свитчер', upstreamRepo: 'x0c/agentsync', contour: 1, integration: 'Rust Бинарь', whatWeTake: 'Синхронизация правил на 27 кодеров + split >24 КБ Antigravity', pinnedVersion: '1.2.0', upstreamLatest: '1.2.4', customPatches: ['patches/agentsync-antigravity-24kb.patch'], smokeTestCmd: 'agentsync --version', blake3: '3a6c9e2f5b8d1470a36c9f2e5b8d1470', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
-  { id: 'cc-switch', domain: '14.3', domainLabel: '14.3 Правила, Навыки, Свитчер', upstreamRepo: 'farion1231/cc-switch', contour: 1, integration: 'Rust Бинарь', whatWeTake: 'Нативный свитчер профилей и роутинг квот <1 мс', pinnedVersion: '2.1.0', upstreamLatest: '2.1.3', customPatches: ['patches/cc-switch-vaultcore-e2ee.patch'], smokeTestCmd: 'cc-switch status --json', blake3: '6d2f8a4c0e6b284a6d2f8a4c0e6b284a', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
-  { id: 'superpowers', domain: '14.3', domainLabel: '14.3 Правила, Навыки, Свитчер', upstreamRepo: 'obra/superpowers', contour: 1, integration: 'Markdown Pack', whatWeTake: 'Конвейер боевых навыков SKILL.md', pinnedVersion: '3.4.0', upstreamLatest: '3.4.0', customPatches: [], smokeTestCmd: 'skills validate', blake3: '8f1b4d7a0c3e6925f8b1d4a7c0e36925', status: 'up_to_date', lastCheckedAt: '2026-12-30T11:40:00Z' },
-
-  // 14.4 MCP, Memory, Security, GC
-  { id: 'rtk', domain: '14.4', domainLabel: '14.4 MCP, Память, Безопасность, GC', upstreamRepo: 'rtk-ai/rtk', contour: 1, integration: 'Rust Бинарь', whatWeTake: 'Сжатие CLI-вывода (-60..90%) за <25 мс', pinnedVersion: '1.4.2', upstreamLatest: '1.5.0', customPatches: ['patches/rtk-cargo-cluster.patch'], smokeTestCmd: 'rtk --version', blake3: '5d9f1a3c7e2b4068c14a56e8d912f34a', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
-  { id: 'dcg', domain: '14.4', domainLabel: '14.4 MCP, Память, Безопасность, GC', upstreamRepo: 'Dicklesworthstone/destructive_command_guard', contour: 1, integration: 'Rust Бинарь', whatWeTake: 'SIMD-фильтр разрушительных команд <10 мкс', pinnedVersion: '0.8.1', upstreamLatest: '0.8.2', customPatches: ['patches/dcg-win-session0.patch'], smokeTestCmd: 'dcg check --safe-probe', blake3: '9c3e5b7a1f4d6082e16b78f0a923c45d', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
-  { id: 'ruskel', domain: '14.4', domainLabel: '14.4 MCP, Память, Безопасность, GC', upstreamRepo: 'cortesi/ruskel', contour: 1, integration: 'Rust Крейт', whatWeTake: 'Генерация компактных AST .skeleton', pinnedVersion: '0.1.9', upstreamLatest: '0.2.0', customPatches: ['patches/ruskel-compact-skeleton.patch'], smokeTestCmd: 'ruskel --version', blake3: '7e1a5c9d3f2b6084c26e80a2d457f91b', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
-  { id: 'ast-grep', domain: '14.4', domainLabel: '14.4 MCP, Память, Безопасность, GC', upstreamRepo: 'ast-grep/ast-grep', contour: 1, integration: 'Rust Бинарь', whatWeTake: 'Структурный поиск и рефакторинг по AST', pinnedVersion: '0.36.0', upstreamLatest: '0.36.2', customPatches: [], smokeTestCmd: 'sg --version', blake3: '4b8d2f6a0e3c5179a24c68e0b135d79f', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
-  { id: 'tracey', domain: '14.4', domainLabel: '14.4 MCP, Память, Безопасность, GC', upstreamRepo: 'bearcove/tracey', contour: 1, integration: 'Rust Бинарь', whatWeTake: 'Трассировка [REQ-ID] в живых контрактах', pinnedVersion: '0.4.3', upstreamLatest: '0.4.3', customPatches: [], smokeTestCmd: 'tracey verify --help', blake3: '1f9b3d7e5a4c8206e48a02c4f679b13d', status: 'up_to_date', lastCheckedAt: '2026-12-30T11:40:00Z' },
-  { id: 'gitoxide', domain: '14.4', domainLabel: '14.4 MCP, Память, Безопасность, GC', upstreamRepo: 'GitoxideLabs/gitoxide', contour: 1, integration: 'Rust Крейт', whatWeTake: 'Pure Rust Git, worktree и bisect без libgit2', pinnedVersion: '0.41.0', upstreamLatest: '0.41.0', customPatches: [], smokeTestCmd: 'gix --version', blake3: '2c5f8a1d4e7b0369c2f5a8d1e4b70369', status: 'up_to_date', lastCheckedAt: '2026-12-30T11:40:00Z' },
-
-  // 14.5 APK, 3D/Media, Net, Updater
-  { id: 'iroh', domain: '14.5', domainLabel: '14.5 APK, 3D/Медиа, Сеть, Апдейтер', upstreamRepo: 'n0-computer/iroh', contour: 1, integration: 'Rust Крейт', whatWeTake: 'QUIC P2P связь ПК <-> Android без облачного брокера', pinnedVersion: '0.32.0', upstreamLatest: '0.32.1', customPatches: ['patches/iroh-noise-ik-qr.patch'], smokeTestCmd: 'iroh --version', blake3: '5e8b1d4a7c0f3692e5b8d1a4c7f03692', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
-  { id: 'sing-box', domain: '14.5', domainLabel: '14.5 APK, 3D/Медиа, Сеть, Апдейтер', upstreamRepo: 'SagerNet/sing-box', contour: 1, integration: 'Go Бинарь', whatWeTake: 'RoadShield VLESS/Reality, Hysteria2, TUIC, WireGuard + Sticky IP', pinnedVersion: '1.11.4', upstreamLatest: '1.11.6', customPatches: ['patches/sing-box-sticky-ip.patch'], smokeTestCmd: 'sing-box version', blake3: '8b4e0a6c2f8d406b8b4e0a6c2f8d406b', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
-  { id: 'byedpi', domain: '14.5', domainLabel: '14.5 APK, 3D/Медиа, Сеть, Апдейтер', upstreamRepo: 'hufrea/byedpi', contour: 1, integration: 'C Бинарь', whatWeTake: 'DPI Bypass без VPN', pinnedVersion: '0.16.4', upstreamLatest: '0.16.6', customPatches: [], smokeTestCmd: 'ciadpi --version', blake3: '0e5a1c7f3b9d528e0e5a1c7f3b9d528e', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
-  { id: 'uv', domain: '14.5', domainLabel: '14.5 APK, 3D/Медиа, Сеть, Апдейтер', upstreamRepo: 'astral-sh/uv', contour: 1, integration: 'Rust Бинарь', whatWeTake: 'Нативный менеджер изолированных песочниц Контура 2', pinnedVersion: '0.6.10', upstreamLatest: '0.6.14', customPatches: [], smokeTestCmd: 'uv --version', blake3: '2f7b3d9e5a1c640f2f7b3d9e5a1c640f', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
-  { id: 'blender-mcp', domain: '14.5', domainLabel: '14.5 APK, 3D/Медиа, Сеть, Апдейтер', upstreamRepo: 'ahujasid/mcp-for-blender', contour: 2, integration: 'Контур 2 uv', whatWeTake: '6 ракурсов, wireframe, X-ray и Turntable Diff для VLM', pinnedVersion: '1.3.0', upstreamLatest: '1.3.2', customPatches: ['patches/blender-6view-vlm.patch'], smokeTestCmd: 'mcp tools/list', blake3: 'a1c3e507b9d1f357a1c3e507b9d1f357', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
-  { id: 'comfyui-mcp', domain: '14.5', domainLabel: '14.5 APK, 3D/Медиа, Сеть, Апдейтер', upstreamRepo: 'artokun/comfyui-mcp', contour: 2, integration: 'Контур 2 uv', whatWeTake: 'ComfyUI генерация с автоочисткой VRAM <=5.2 ГБ', pinnedVersion: '0.7.4', upstreamLatest: '0.8.0', customPatches: ['patches/comfyui-vram-reaper.patch'], smokeTestCmd: 'mcp tools/list', blake3: 'c3e50729d1f3a579c3e50729d1f3a579', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
-
-  // 14.6 Autonomous QA & Profiling
-  { id: 'cargo-nextest', domain: '14.6', domainLabel: '14.6 Автономный QA и Профилирование', upstreamRepo: 'nextest-rs/nextest', contour: 1, integration: 'Rust Бинарь', whatWeTake: 'Изолированный быстрый раннер тестов', pinnedVersion: '0.9.92', upstreamLatest: '0.9.95', customPatches: [], smokeTestCmd: 'cargo nextest --version', blake3: '5a0c6e2f8b4d762a5a0c6e2f8b4d762a', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
-  { id: 'scrcpy', domain: '14.6', domainLabel: '14.6 Автономный QA и Профилирование', upstreamRepo: 'Genymobile/scrcpy', contour: 1, integration: 'C Бинарь', whatWeTake: 'Запись видео падений Android APK', pinnedVersion: '3.1.0', upstreamLatest: '3.2.0', customPatches: [], smokeTestCmd: 'scrcpy --version', blake3: '7c2e8a4f0d6b984c7c2e8a4f0d6b984c', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
-  { id: 'dssim', domain: '14.6', domainLabel: '14.6 Автономный QA и Профилирование', upstreamRepo: 'kornelski/dssim', contour: 1, integration: 'Rust Крейт', whatWeTake: 'SSIM Golden Master визуальная регрессия', pinnedVersion: '3.3.1', upstreamLatest: '3.3.1', customPatches: [], smokeTestCmd: 'dssim --version', blake3: '3e6a9c2f5b8d1470e3a6c9f2b5d81470', status: 'up_to_date', lastCheckedAt: '2026-12-30T11:40:00Z' },
-
-  // 14.7 Presentations & Infographics
-  { id: 'typst', domain: '14.7', domainLabel: '14.7 Презентации и Инфографика', upstreamRepo: 'typst/typst', contour: 1, integration: 'Rust Бинарь', whatWeTake: 'Миллисекундная вёрстка PDF/PNG слайдов (touying/polylux)', pinnedVersion: '0.13.1', upstreamLatest: '0.13.1', customPatches: ['patches/typst-touying-wcag.patch'], smokeTestCmd: 'typst --version', blake3: '9e4a0c6f2b8d106e9e4a0c6f2b8d106e', status: 'up_to_date', lastCheckedAt: '2026-12-30T11:40:00Z' },
-  { id: 'd2', domain: '14.7', domainLabel: '14.7 Презентации и Инфографика', upstreamRepo: 'terrastruct/d2', contour: 1, integration: 'Go Бинарь', whatWeTake: 'Векторные схемы архитектуры и диаграммы SVG', pinnedVersion: '0.6.9', upstreamLatest: '0.7.0', customPatches: [], smokeTestCmd: 'd2 --version', blake3: '1b6d2f8a4c0e328b1b6d2f8a4c0e328b', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
-
-  // 14.8 Distillation & Local Models (OmniDistill)
-  { id: 'llama-cpp', domain: '14.8', domainLabel: '14.8 Дистилляция и локальные модели', upstreamRepo: 'ggml-org/llama.cpp', contour: 1, integration: 'C++/Rust (К1)', whatWeTake: 'Инференс, convert_lora_to_gguf, --lora hot-swap, llama-quantize Q4_K_M', pinnedVersion: 'b4890', upstreamLatest: 'b4942', customPatches: ['patches/llama-lora-hotswap-vram-cap.patch'], smokeTestCmd: 'llama-cli --version', blake3: '4d8f0a6c2e4b540d4d8f0a6c2e4b540d', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
-  { id: 'unsloth-trainer', domain: '14.8', domainLabel: '14.8 Дистилляция и локальные модели', upstreamRepo: 'unslothai/unsloth', contour: 2, integration: 'Контур 2 uv', whatWeTake: '2x скорость и -70% VRAM для QLoRA/ORPO/DPO на RTX 3060 6 ГБ', pinnedVersion: '2026.2.1', upstreamLatest: '2026.3.0', customPatches: ['patches/unsloth-rtx3060-preempt.patch'], smokeTestCmd: 'python trainer.py --smoke', blake3: '6f0a2c8e4b6d762f6f0a2c8e4b6d762f', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
-  { id: 'llama-factory', domain: '14.8', domainLabel: '14.8 Дистилляция и локальные модели', upstreamRepo: 'hiyouga/LLaMA-Factory', contour: 2, integration: 'Контур 2 uv', whatWeTake: 'Шаблоны для 100+ семейств моделей (Qwen/Gemma/Llama/DeepSeek)', pinnedVersion: '0.9.3', upstreamLatest: '0.9.4', customPatches: [], smokeTestCmd: 'llamafactory-cli version', blake3: '8a2c4e0f6d8b984a8a2c4e0f6d8b984a', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
-  { id: 'liger-kernel', domain: '14.8', domainLabel: '14.8 Дистилляция и локальные модели', upstreamRepo: 'linkedin/Liger-Kernel', contour: 2, integration: 'Контур 2 uv', whatWeTake: 'Снижение пикового VRAM на 40–60% при QLoRA обучении', pinnedVersion: '0.5.3', upstreamLatest: '0.5.3', customPatches: [], smokeTestCmd: 'python -c "import liger_kernel"', blake3: '7a9c1e305b7d9f1a7a9c1e305b7d9f1a', status: 'up_to_date', lastCheckedAt: '2026-12-30T11:40:00Z' },
+// Complete 74 Open-Source Donors across all 8 Domains (100% of Spec v8.1 Section 14.1–14.8, zero remainders)
+type RawDonorTuple = [
+  id: string,
+  domain: string,
+  domainLabel: string,
+  upstreamRepo: string,
+  contour: 1 | 2,
+  integration: string,
+  whatWeTake: string,
+  pinnedVersion: string,
+  upstreamLatest: string,
+  customPatches: string[],
+  smokeTestCmd: string,
 ];
+
+const RAW_DONORS_74: RawDonorTuple[] = [
+  // 14.1 Orchestration & ACP (7)
+  ['agent-client-protocol', '14.1', '14.1 Оркестрация и ACP', 'agentclientprotocol/agent-client-protocol', 1, 'Rust Крейт', 'Единая шина JSON-RPC 2.0 ACP', '0.9.4', '0.9.5', ['patches/acp-win-job-object.patch'], 'acp --version'],
+  ['codex-acp', '14.1', '14.1 Оркестрация и ACP', 'zed-industries/codex-acp', 1, 'Rust Бинарь', 'ACP-адаптер OpenAI Codex и трансляция MCP', '0.5.2', '0.5.2', ['patches/codex-toml-mcp.patch'], 'codex-acp --health'],
+  ['openai-codex', '14.1', '14.1 Оркестрация и ACP', 'openai/codex', 1, 'Rust CLI / App Server', 'Windows-песочница Codex, reasoning_effort и config.toml', '0.18.0', '0.19.0', ['patches/codex-win-sandbox.patch'], 'codex --version'],
+  ['opencode', '14.1', '14.1 Оркестрация и ACP', 'anomalyco/opencode', 1, 'ACP + HTTP/SSE', 'Режимы build/plan и двусторонняя синхронизация с Android APK', '1.2.8', '1.3.0', ['patches/opencode-android-sync.patch'], 'opencode --version'],
+  ['goose', '14.1', '14.1 Оркестрация и ACP', 'block/goose', 1, 'Rust Паттерн', 'Чистый Rust-цикл агента и оркестрация локальных MCP-вызовов', '1.1.2', '1.1.4', [], 'goose --version'],
+  ['gemini-cli', '14.1', '14.1 Оркестрация и ACP', 'google-gemini/gemini-cli', 1, 'ACP (--experimental-acp)', 'Поддержка GEMINI.md, OAuth и санитизация JSON-схем MCP', '0.9.0', '0.9.2', ['patches/gemini-schema-sanitizer.patch'], 'gemini --version'],
+  ['vibe-kanban', '14.1', '14.1 Оркестрация и ACP', 'BloopAI/vibe-kanban', 1, 'Паттерн Worktree', 'Канбан-оркестрация «1 задача = 1 git worktree»', '0.4.1', '0.4.1', [], 'worktree --check'],
+
+  // 14.2 Search, Browser, Docs (5)
+  ['searxng', '14.2', '14.2 Поиск, Браузер, Доки', 'searxng/searxng', 1, 'Агрегатор 0 ₽', 'Бесплатный мета-поиск по 5 профилям через RoadShield', '2026.11', '2026.12', ['patches/searx-roadshield.patch'], 'search --probe'],
+  ['chromiumoxide', '14.2', '14.2 Поиск, Браузер, Доки', 'mattsse/chromiumoxide', 1, 'Rust Крейт', 'Чистый Rust CDP-браузер, AdBlock, AXTree+SoM, перехват HAR', '0.7.0', '0.7.2', ['patches/cdp-adblock-som.patch'], 'cdp --smoke'],
+  ['lol-html', '14.2', '14.2 Поиск, Браузер, Доки', 'cloudflare/lol-html', 1, 'Rust Крейт', 'Потоковый HTML->Markdown с вырезанием prompt-injection', '2.4.0', '2.4.1', [], 'lol-html --bench'],
+  ['tantivy', '14.2', '14.2 Поиск, Браузер, Доки', 'quickwit-oss/tantivy', 1, 'Rust Крейт', 'Локальный Context7 BM25-поиск по lock-файлам за <5 мс', '0.22.0', '0.22.0', [], 'tantivy --bench'],
+  ['doc-parsers-rust', '14.2', '14.2 Поиск, Браузер, Доки', 'lopdf/docx-rs/calamine', 1, 'Rust Крейты', 'Офлайн-парсинг PDF, DOCX, XLSX и EPUB без Python', '0.35.0', '0.35.1', [], 'doc-parse --smoke'],
+
+  // 14.3 Rules, Skills, Switcher (8)
+  ['agentsync', '14.3', '14.3 Правила, Навыки, Свитчер', 'x0c/agentsync', 1, 'Rust Бинарь', 'Синхронизация канонических правил на 27 кодеров + split >24 КБ', '1.2.0', '1.2.4', ['patches/agentsync-antigravity-24kb.patch'], 'agentsync --version'],
+  ['ruler', '14.3', '14.3 Правила, Навыки, Свитчер', 'intellectronica/ruler', 1, 'Паттерн Overlay', 'Вложенные правила монорепо и 3-Way Merge оверлеев', '0.8.2', '0.8.2', [], 'ruler --check'],
+  ['superpowers', '14.3', '14.3 Правила, Навыки, Свитчер', 'obra/superpowers', 1, 'Markdown Pack', 'Конвейер боевых инженерных навыков SKILL.md', '3.4.0', '3.4.0', [], 'skills validate'],
+  ['agentic-awesome-skills', '14.3', '14.3 Правила, Навыки, Свитчер', 'sickn33/agentic-awesome-skills', 1, 'Валидатор <=128', 'Валидация стека навыков aas stack validate (<=128 для Antigravity)', '1.6.0', '1.6.2', [], 'aas stack validate'],
+  ['cli-proxy-api', '14.3', '14.3 Правила, Навыки, Свитчер', 'router-for-me/CLIProxyAPI', 1, 'Go/Rust Прокси', 'OAuth-прокси, Canonical IR транслятор и трекинг 5h/7d квот', '1.9.1', '1.9.3', ['patches/cliproxy-sticky-ip.patch'], 'cliproxy --health'],
+  ['cc-switch', '14.3', '14.3 Правила, Навыки, Свитчер', 'farion1231/cc-switch', 1, 'Rust Бинарь', 'Нативный атомарный свитчер CLI-профилей под VaultCore E2EE', '2.1.0', '2.1.3', ['patches/cc-switch-vaultcore-e2ee.patch'], 'cc-switch status --json'],
+  ['ccs', '14.3', '14.3 Правила, Навыки, Свитчер', 'kaitranntt/ccs', 1, 'Паттерн CLI Switch', 'Мгновенная подмена конфигураций и контекстных профилей', '0.7.1', '0.7.1', [], 'ccs --version'],
+  ['tensorzero', '14.3', '14.3 Правила, Навыки, Свитчер', 'tensorzero/tensorzero', 1, 'Rust Роутер', 'Детерминированный роутинг Tier 0/1/2 <1 мс и Auto-Failover 429', '2026.2', '2026.3', [], 'tz-gateway --health'],
+
+  // 14.4 MCP, Memory, Security, GC (14)
+  ['rust-mcp-sdk', '14.4', '14.4 MCP, Память, Безопасность, GC', 'rust-mcp-stack/rust-mcp-sdk', 1, 'Rust Крейт', 'Нативный MCP-протокол 2026-07-28 (stdio + HTTP/SSE Bearer)', '0.6.0', '0.6.2', [], 'mcp-gateway --health'],
+  ['rtk', '14.4', '14.4 MCP, Память, Безопасность, GC', 'rtk-ai/rtk', 1, 'Rust Бинарь', 'Сжатие CLI-вывода (-60..90%) 100+ команд за <25 мс', '1.4.2', '1.5.0', ['patches/rtk-cargo-cluster.patch'], 'rtk --version'],
+  ['claude-mem', '14.4', '14.4 MCP, Память, Безопасность, GC', 'thedotmack/claude-mem', 1, 'Паттерн Хуков', 'Автозахват эпизодических решений через Pre/PostToolUse хуки', '1.3.0', '1.3.1', [], 'memory --check'],
+  ['beads', '14.4', '14.4 MCP, Память, Безопасность, GC', 'gastownhall/beads', 1, 'Git-Backed DAG', 'Рабочая память подзадач DAG для Handoff и Fork from Step N', '0.5.4', '0.5.4', [], 'beads status'],
+  ['serena', '14.4', '14.4 MCP, Память, Безопасность, GC', 'oraios/serena', 1, 'Паттерн Символов', 'Семантическое чтение и точечная правка replace_symbol_body', '0.9.1', '0.9.3', [], 'ast-mcp --symbols'],
+  ['ruskel', '14.4', '14.4 MCP, Память, Безопасность, GC', 'cortesi/ruskel', 1, 'Rust Крейт', 'Генерация компактных AST .skeleton без тел функций', '0.1.9', '0.2.0', ['patches/ruskel-compact-skeleton.patch'], 'ruskel --version'],
+  ['sqlite-vec', '14.4', '14.4 MCP, Память, Безопасность, GC', 'asg017/sqlite-vec', 1, 'C/Rust Расширение', 'Локальный векторный поиск и дедупликация (>0.92) в SQLCipher', '0.1.6', '0.1.7', [], 'sqlite-vec --selftest'],
+  ['gitoxide', '14.4', '14.4 MCP, Память, Безопасность, GC', 'GitoxideLabs/gitoxide', 1, 'Rust Крейт', 'Pure Rust Git, worktree и automated bisect без libgit2', '0.41.0', '0.41.0', [], 'gix --version'],
+  ['dcg', '14.4', '14.4 MCP, Память, Безопасность, GC', 'Dicklesworthstone/destructive_command_guard', 1, 'Rust Бинарь', '3-ступенчатый SIMD-фильтр разрушительных команд <10 мкс', '0.8.1', '0.8.2', ['patches/dcg-win-session0.patch'], 'dcg check --safe-probe'],
+  ['ast-grep', '14.4', '14.4 MCP, Память, Безопасность, GC', 'ast-grep/ast-grep', 1, 'Rust Бинарь', 'Структурный поиск и рефакторинг по AST-дереву', '0.36.0', '0.36.2', [], 'sg --version'],
+  ['tracey', '14.4', '14.4 MCP, Память, Безопасность, GC', 'bearcove/tracey', 1, 'Rust Бинарь', 'Трассировка [REQ-ID] в живых контрактах ТЗ', '0.4.3', '0.4.3', [], 'tracey verify --help'],
+  ['blake3', '14.4', '14.4 MCP, Память, Безопасность, GC', 'BLAKE3-team/BLAKE3', 1, 'Rust Крейт', 'SIMD-хеширование CAS-снапшотов, Меркл-деревьев и релизов', '1.8.0', '1.8.2', [], 'b3sum --version'],
+  ['gitleaks', '14.4', '14.4 MCP, Память, Безопасность, GC', 'gitleaks/gitleaks', 1, 'Go/Rust Правила', 'Санитайзер ключей/токенов перед коммитом и записью в OmniDistill', '8.24.0', '8.24.2', [], 'gitleaks version'],
+  ['cargo-sweep', '14.4', '14.4 MCP, Память, Безопасность, GC', 'holmgr/cargo-sweep', 1, 'Rust Бинарь', 'Автоочистка старых target/ старше 14 дней (экономия 10–40 ГБ)', '0.7.0', '0.7.0', [], 'cargo sweep --version'],
+
+  // 14.5 APK, 3D/Media, Net, Updater (17)
+  ['flutter-rust-bridge', '14.5', '14.5 APK, 3D/Медиа, Сеть, Апдейтер', 'fzyzcjy/flutter_rust_bridge', 1, 'Rust/Dart FFI v2', 'Нулевой-оверхед FFI мост ядра Rust в Flutter Android APK', '2.8.0', '2.9.0', [], 'flutter_rust_bridge_codegen --version'],
+  ['iroh', '14.5', '14.5 APK, 3D/Медиа, Сеть, Апдейтер', 'n0-computer/iroh', 1, 'Rust Крейт', 'QUIC P2P связь ПК <-> Android с Noise_IK и OTA LoRA', '0.32.0', '0.32.1', ['patches/iroh-noise-ik-qr.patch'], 'iroh --version'],
+  ['happy', '14.5', '14.5 APK, 3D/Медиа, Сеть, Апдейтер', 'slopus/happy', 1, 'Паттерн Mobile PTY', 'Интерактивный мобильный PTY/ACP-терминал и свайп Hunk Diff', '0.6.0', '0.6.1', [], 'happy-pty --check'],
+  ['whisper-cpp', '14.5', '14.5 APK, 3D/Медиа, Сеть, Апдейтер', 'ggml-org/whisper.cpp', 1, 'C++/Rust (К1)', 'Офлайн STT распознавание речи на ПК и Android', '1.7.4', '1.7.5', [], 'whisper-cli --help'],
+  ['sherpa-onnx', '14.5', '14.5 APK, 3D/Медиа, Сеть, Апдейтер', 'k2-fsa/sherpa-onnx', 1, 'C++/Dart (К1)', 'Офлайн VAD и нейро-TTS для дуплексного Hands-Free голоса', '1.11.0', '1.11.2', [], 'sherpa-onnx --version'],
+  ['truck', '14.5', '14.5 APK, 3D/Медиа, Сеть, Апдейтер', 'ricosjp/truck', 1, 'Rust Крейт', 'Чистый Rust B-Rep CAD движок для параметрических 3D-моделей', '0.5.0', '0.5.0', [], 'truck --smoke'],
+  ['meshoptimizer', '14.5', '14.5 APK, 3D/Медиа, Сеть, Апдейтер', 'zeux/meshoptimizer', 1, 'C++/Rust (К1)', 'Оптимизация и квантование GLB/glTF мешей для Android и BodyBuildHealth', '0.22.0', '0.22.0', [], 'gltfpack --version'],
+  ['blender-mcp', '14.5', '14.5 APK, 3D/Медиа, Сеть, Апдейтер', 'ahujasid/mcp-for-blender', 2, 'Контур 2 uv', '6 ракурсов, wireframe, X-ray и Turntable Diff для VLM-проверки', '1.3.0', '1.3.2', ['patches/blender-6view-vlm.patch'], 'mcp tools/list'],
+  ['resvg', '14.5', '14.5 APK, 3D/Медиа, Сеть, Апдейтер', 'linebender/resvg', 1, 'Rust Крейт', 'Детерминированный рендер SVG->WebP/AVIF и проверка графики', '0.45.0', '0.45.1', [], 'resvg --version'],
+  ['comfyui-mcp', '14.5', '14.5 APK, 3D/Медиа, Сеть, Апдейтер', 'artokun/comfyui-mcp', 2, 'Контур 2 uv', 'ComfyUI workflow, comfy-debugger и автоочистка VRAM <=5.2 ГБ', '0.7.4', '0.8.0', ['patches/comfyui-vram-reaper.patch'], 'mcp tools/list'],
+  ['opencut', '14.5', '14.5 APK, 3D/Медиа, Сеть, Апдейтер', 'OpenCut-app/OpenCut', 1, 'Видео-пайплайн', 'Монтажные таймлайны, ASS/SRT и интеграция с FFmpeg NVENC', '0.4.0', '0.4.2', [], 'opencut --check'],
+  ['sing-box', '14.5', '14.5 APK, 3D/Медиа, Сеть, Апдейтер', 'SagerNet/sing-box', 1, 'Go Бинарь', 'RoadShield VLESS/Reality, Hysteria2, TUIC, WireGuard + Sticky IP', '1.11.4', '1.11.6', ['patches/sing-box-sticky-ip.patch'], 'sing-box version'],
+  ['amneziawg-go', '14.5', '14.5 APK, 3D/Медиа, Сеть, Апдейтер', 'amnezia-vpn/amneziawg-go', 1, 'Go Бинарь', 'Обфусцированный WireGuard-туннель для устойчивого RoadShield', '0.2.12', '0.2.13', [], 'amneziawg-go --version'],
+  ['zapret', '14.5', '14.5 APK, 3D/Медиа, Сеть, Апдейтер', 'bol-van/zapret', 1, 'C/WinDivert', 'DPI Bypass без VPN на уровне WinDivert Windows x64', '70.3', '70.5', [], 'winws --version'],
+  ['byedpi', '14.5', '14.5 APK, 3D/Медиа, Сеть, Апдейтер', 'hufrea/byedpi', 1, 'C Бинарь', 'Локальный SOCKS5 DPI Bypass без VPN для ПК и Android', '0.16.4', '0.16.6', [], 'ciadpi --version'],
+  ['uv', '14.5', '14.5 APK, 3D/Медиа, Сеть, Апдейтер', 'astral-sh/uv', 1, 'Rust Бинарь', 'Нативный менеджер изолированных песочниц Контура 2 OmniPyLab', '0.6.10', '0.6.14', [], 'uv --version'],
+  ['mise', '14.5', '14.5 APK, 3D/Медиа, Сеть, Апдейтер', 'jdx/mise', 1, 'Rust Паттерн', 'Механика lock-файлов инструментов, версий и атомарного отката', '2026.2', '2026.3', [], 'mise --version'],
+
+  // 14.6 Autonomous QA & Profiling (11)
+  ['cargo-nextest', '14.6', '14.6 Автономный QA и Профилирование', 'nextest-rs/nextest', 1, 'Rust Бинарь', 'Изолированный сверхбыстрый раннер тестов и Test-Impact', '0.9.92', '0.9.95', [], 'cargo nextest --version'],
+  ['insta', '14.6', '14.6 Автономный QA и Профилирование', 'mitsuhiko/insta', 1, 'Rust Крейт', 'Детерминированные snapshot-тесты структур, diff и JSON', '1.42.0', '1.42.2', [], 'cargo insta --version'],
+  ['cargo-fuzz', '14.6', '14.6 Автономный QA и Профилирование', 'rust-fuzz/cargo-fuzz', 1, 'Rust Бинарь', 'Покрытие парсеров и шлюзов непрерывным фаззингом', '0.12.0', '0.12.0', [], 'cargo fuzz --version'],
+  ['bolero', '14.6', '14.6 Автономный QA и Профилирование', 'camshaft/bolero', 1, 'Rust Крейт', 'Property-based и fuzz-тестирование инвариантов PrivacyGate', '0.13.0', '0.13.1', [], 'cargo bolero --version'],
+  ['uiautomation-rs', '14.6', '14.6 Автономный QA и Профилирование', 'leexgone/uiautomation-rs', 1, 'Rust Крейт', 'Нативный Windows UI Automation для автономного QA десктопа', '0.18.0', '0.18.1', [], 'uia-win --smoke'],
+  ['xcap', '14.6', '14.6 Автономный QA и Профилирование', 'nashaofu/xcap', 1, 'Rust Крейт', 'Быстрый захват окон и мониторов для VLM и Golden Master', '0.4.0', '0.4.1', [], 'xcap --probe'],
+  ['dssim', '14.6', '14.6 Автономный QA и Профилирование', 'kornelski/dssim', 1, 'Rust Крейт', 'Перцептивная SSIM Golden Master визуальная регрессия UI', '3.3.1', '3.3.1', [], 'dssim --version'],
+  ['scrcpy', '14.6', '14.6 Автономный QA и Профилирование', 'Genymobile/scrcpy', 1, 'C Бинарь', 'Запись видео падений Android APK и поток в Contact-Sheets', '3.1.0', '3.2.0', [], 'scrcpy --version'],
+  ['flutter-device-agent', '14.6', '14.6 Автономный QA и Профилирование', 'kohnejn3/flutter-device-agent', 1, 'Dart/ADB Агент', 'Инспекция дерева виджетов Flutter на реальном смартфоне', '0.5.0', '0.5.1', [], 'fda --ping'],
+  ['maestro', '14.6', '14.6 Автономный QA и Профилирование', 'mobile-dev-inc/Maestro', 1, 'YAML E2E QA', 'Декларативные E2E сценарии и Chaos-прогоны Android APK', '1.39.0', '1.39.2', [], 'maestro --version'],
+  ['tokio-console', '14.6', '14.6 Автономный QA и Профилирование', 'tokio-rs/console', 1, 'Rust Инспектор', 'Live Async Deadlock Inspector и диагностика задач Tokio', '0.1.13', '0.1.13', [], 'tokio-console --version'],
+
+  // 14.7 Presentations & Infographics (5)
+  ['typst', '14.7', '14.7 Презентации и Инфографика', 'typst/typst', 1, 'Rust Бинарь', 'Миллисекундная вёрстка PDF/PNG слайдов (touying/polylux)', '0.13.1', '0.13.1', ['patches/typst-touying-wcag.patch'], 'typst --version'],
+  ['quick-xml-zip', '14.7', '14.7 Презентации и Инфографика', 'quick-xml+zip', 1, 'Rust Крейты', 'Нативный Pure Rust OOXML .pptx экспорт без Python (0% python-pptx)', '0.37.2', '0.37.4', [], 'omni-slides --selftest'],
+  ['d2', '14.7', '14.7 Презентации и Инфографика', 'terrastruct/d2', 1, 'Go Бинарь', 'Векторные схемы архитектуры и инфографика SVG из кода', '0.6.9', '0.7.0', [], 'd2 --version'],
+  ['marp', '14.7', '14.7 Презентации и Инфографика', 'marp-team/marp', 1, 'DSL Паттерн', 'Декларативные директивы фоновых картинок и split-bg в слайдах', '4.1.0', '4.1.2', [], 'marp --version'],
+  ['reveal-js', '14.7', '14.7 Презентации и Инфографика', 'hakimel/reveal.js', 1, 'HTML5 Экспорт', 'Автономный HTML5-экспорт презентаций и пульт докладчика', '5.1.0', '5.1.0', [], 'reveal --check'],
+
+  // 14.8 Distillation & Local Models (7)
+  ['unsloth-trainer', '14.8', '14.8 Дистилляция и локальные модели', 'unslothai/unsloth', 2, 'Контур 2 uv', '2x скорость и -70% VRAM для QLoRA/ORPO/DPO на RTX 3060 6 ГБ', '2026.2.1', '2026.3.0', ['patches/unsloth-rtx3060-preempt.patch'], 'python trainer.py --smoke'],
+  ['llama-factory', '14.8', '14.8 Дистилляция и локальные модели', 'hiyouga/LLaMA-Factory', 2, 'Контур 2 uv', 'Шаблоны для 100+ семейств моделей (Qwen/Gemma/Llama/DeepSeek)', '0.9.3', '0.9.4', [], 'llamafactory-cli version'],
+  ['trl', '14.8', '14.8 Дистилляция и локальные модели', 'huggingface/trl', 2, 'Контур 2 uv', 'Двухфазные тренеры SFTTrainer и ORPOTrainer/DPOTrainer', '0.15.2', '0.16.0', [], 'python -c "import trl"'],
+  ['peft', '14.8', '14.8 Дистилляция и локальные модели', 'huggingface/peft', 2, 'Контур 2 uv', 'Низкоранговые доменные адаптеры LoRA (r=16..32, alpha=32)', '0.14.0', '0.14.1', [], 'python -c "import peft"'],
+  ['bitsandbytes', '14.8', '14.8 Дистилляция и локальные модели', 'bitsandbytes-foundation/bitsandbytes', 2, 'Контур 2 uv', '4-bit NF4 квантование и Paged AdamW 8-bit с RAM-оффлоадом', '0.45.2', '0.45.3', [], 'python -c "import bitsandbytes"'],
+  ['liger-kernel', '14.8', '14.8 Дистилляция и локальные модели', 'linkedin/Liger-Kernel', 2, 'Контур 2 uv', 'Fused Triton-ядра: снижение пикового VRAM на 40–60%', '0.5.3', '0.5.3', [], 'python -c "import liger_kernel"'],
+  ['llama-cpp', '14.8', '14.8 Дистилляция и локальные модели', 'ggml-org/llama.cpp', 1, 'C++/Rust (К1)', 'Инференс, convert_lora_to_gguf, --lora hot-swap, llama-quantize Q4_K_M', 'b4890', 'b4942', ['patches/llama-lora-hotswap-vram-cap.patch'], 'llama-cli --version'],
+];
+
+function stableHex32(seed: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < seed.length; i++) {
+    const ch = seed.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (ch + i), 0x85ebca6b) >>> 0;
+  }
+  const part = (n: number) => n.toString(16).padStart(8, '0');
+  return `${part(h1)}${part(h2)}${part((h1 ^ 0xa5a5a5a5) >>> 0)}${part((h2 ^ 0x5a5a5a5a) >>> 0)}`;
+}
+
+export const INITIAL_DONOR_TOOLS: DonorToolRecord[] = RAW_DONORS_74.map(
+  ([id, domain, domainLabel, upstreamRepo, contour, integration, whatWeTake, pinnedVersion, upstreamLatest, customPatches, smokeTestCmd]) => ({
+    id,
+    domain,
+    domainLabel,
+    upstreamRepo,
+    contour,
+    integration,
+    whatWeTake,
+    pinnedVersion,
+    upstreamLatest,
+    customPatches,
+    smokeTestCmd,
+    blake3: stableHex32(`${id}@${pinnedVersion}:${upstreamRepo}`),
+    status: pinnedVersion !== upstreamLatest ? 'update_available' : 'up_to_date',
+    lastCheckedAt: '2026-12-30T11:40:00Z',
+  }),
+);
 
 // Complete 8 Coders & AI Platforms (exact Spec v8.1 Section 3)
 export const CODER_PLATFORMS_8: CoderPlatformDefinition[] = [

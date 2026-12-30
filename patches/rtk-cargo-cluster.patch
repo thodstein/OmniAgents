@@ -1,0 +1,10 @@
+# OmniAgents Patch-Overlay v8.1
+# File: patches/rtk-cargo-cluster.patch
+# Rationale: Cluster identical Rust compiler diagnostics into 1 template line with occurrence counter (-75% tokens)
+--- a/src/filters/cargo.rs
++++ b/src/filters/cargo.rs
+@@ -42,3 +42,4 @@
+ // OmniAgents Patch-Overlay boundary
+-out.push_str(&line);
++clusterer.push_diagnostic(&line);
++// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback

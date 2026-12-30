@@ -63,12 +63,27 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
     }
   };
 
+  const handleRpcTest = async (method: 'initialize' | 'tools/list' | 'tools/call', toolName?: string, args?: Record<string, unknown>) => {
+    setInvokeError(null);
+    setInvokeOutput(null);
+    try {
+      const payload =
+        method === 'tools/call'
+          ? { jsonrpc: '2.0', id: Date.now(), method, params: { name: toolName, arguments: args ?? {} } }
+          : { jsonrpc: '2.0', id: Date.now(), method };
+      const res = await apiPost<Record<string, unknown>>('/api/mcp/rpc', payload);
+      setInvokeOutput(`[POST /api/mcp/rpc · ${method}${toolName ? ` (${toolName})` : ''}]\n${JSON.stringify(res, null, 2).slice(0, 2600)}`);
+    } catch (err) {
+      setInvokeError((err as Error).message);
+    }
+  };
+
   const handleAddAgentSkill = async (e: React.FormEvent) => {
     e.preventDefault();
     setSkillNotice(null);
     setInvokeError(null);
     try {
-      const res = await apiPost<{ skill: { id: string }; totalSkills: number }>('/api/knowledge/add-skill', {
+      const res = await apiPost<{ skill: { id: string }; writtenPath?: string; totalSkills: number }>('/api/knowledge/add-skill', {
         id: newSkillId,
         title: newSkillTitle,
         keywords: newSkillKeywords,
@@ -78,7 +93,9 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
       setNewSkillTitle('');
       setNewSkillKeywords('');
       setNewSkillBody('');
-      setSkillNotice(`Навык "${res.skill.id}" прошёл Shadow Eval и добавлен в реестр (всего ${res.totalSkills}).`);
+      setSkillNotice(
+        `Навык "${res.skill.id}" прошёл Shadow Eval и записан на диск${res.writtenPath ? ` (${res.writtenPath})` : ''} (всего ${res.totalSkills}).`,
+      );
       await onRefresh();
     } catch (err) {
       setInvokeError((err as Error).message);
@@ -127,8 +144,41 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
         </div>
       </div>
 
+      {/* Live MCP JSON-RPC 2.0 Quick Tester */}
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span className="font-mono text-slate-500">JSON-RPC 2.0 (/api/mcp/rpc):</span>
+        <button
+          type="button"
+          onClick={() => handleRpcTest('initialize')}
+          className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 font-mono text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+        >
+          initialize
+        </button>
+        <button
+          type="button"
+          onClick={() => handleRpcTest('tools/list')}
+          className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 font-mono text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+        >
+          tools/list
+        </button>
+        <button
+          type="button"
+          onClick={() => handleRpcTest('tools/call', 'omni_distill_status')}
+          className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 font-mono text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+        >
+          tools/call: omni_distill_status
+        </button>
+        <button
+          type="button"
+          onClick={() => handleRpcTest('tools/call', 'omni_ffmpeg_probe')}
+          className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 font-mono text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+        >
+          tools/call: omni_ffmpeg_probe
+        </button>
+      </div>
+
       {invokeOutput && (
-        <pre className="p-4 text-xs font-mono rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-emerald-900 dark:text-emerald-200 whitespace-pre-wrap">
+        <pre className="p-4 text-xs font-mono rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-emerald-900 dark:text-emerald-200 whitespace-pre-wrap overflow-x-auto max-h-72">
           {invokeOutput}
         </pre>
       )}

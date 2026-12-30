@@ -1,4 +1,5 @@
-# tools.lock.toml — Local Offline Baseline & Upstream Donor Registry (v8.1)
+# tools.lock.toml — Local Offline Baseline & Complete 74-Donor Registry (Spec v8.1 Section 14)
+# Hash algorithm: BLAKE3 · Patch-Overlay + Canary Smoke-Test + Atomic Rollback enabled
 
 [registry]
 offline_baseline_dir = "%AppData%\\OmniCore\\agents\\registry\\"
@@ -8,234 +9,1040 @@ archive_dir = "%AppData%\\OmniCore\\agents\\archive\\"
 hash_algorithm = "blake3"
 canary_smoke_test = true
 atomic_rollback = true
+total_donors = 74
 
 [[tools]]
 id = "agent-client-protocol"
-domain = "14.1_orchestration_acp"
+domain = "14.1"
+domain_label = "14.1 Оркестрация и ACP"
 upstream_repo = "agentclientprotocol/agent-client-protocol"
 contour = 1
+integration = "Rust Крейт"
 pinned_version = "0.9.4"
 upstream_latest = "0.9.5"
-blake3 = "8f4e2a1c9d7b3056e12a44c8f901b23d7a65c4e1b098d76a5f43e21c09b8a7d6"
+blake3 = "f931f85ae68b233fd524a54dac840e495d2d86a474fa5f12bb4437b55d635ce4"
 custom_patches = ["patches/acp-win-job-object.patch"]
-smoke_test = "--version"
+smoke_test = "acp --version"
+what_we_take = "Единая шина JSON-RPC 2.0 ACP"
 
 [[tools]]
 id = "codex-acp"
-domain = "14.1_orchestration_acp"
+domain = "14.1"
+domain_label = "14.1 Оркестрация и ACP"
 upstream_repo = "zed-industries/codex-acp"
 contour = 1
+integration = "Rust Бинарь"
 pinned_version = "0.5.2"
 upstream_latest = "0.5.2"
-blake3 = "2a7c9e4f1b8d3056a12e44f8c901d23b7e65a4c1f098b76d5e43c21a09f8b7e5"
+blake3 = "46256c55fd3bc508c35c3589f5d72feef2e930796585ddc4677be3ae807976f6"
 custom_patches = ["patches/codex-toml-mcp.patch"]
-smoke_test = "acp --health"
+smoke_test = "codex-acp --health"
+what_we_take = "ACP-адаптер OpenAI Codex и трансляция MCP"
 
 [[tools]]
-id = "rtk"
-domain = "14.4_mcp_memory_sec_gc"
-upstream_repo = "rtk-ai/rtk"
+id = "openai-codex"
+domain = "14.1"
+domain_label = "14.1 Оркестрация и ACP"
+upstream_repo = "openai/codex"
 contour = 1
-pinned_version = "1.4.2"
-upstream_latest = "1.5.0"
-blake3 = "5d9f1a3c7e2b4068c14a56e8d912f34a8b76c5d2e109f87a6b54d32e10c9b8a7"
-custom_patches = ["patches/rtk-cargo-cluster.patch"]
-smoke_test = "--version"
+integration = "Rust CLI / App Server"
+pinned_version = "0.18.0"
+upstream_latest = "0.19.0"
+blake3 = "32e827710286039b439976a3386eae3ff987033ac65420e7868d9b7894e85618"
+custom_patches = ["patches/codex-win-sandbox.patch"]
+smoke_test = "codex --version"
+what_we_take = "Windows-песочница Codex, reasoning_effort и config.toml"
 
 [[tools]]
-id = "dcg"
-domain = "14.4_mcp_memory_sec_gc"
-upstream_repo = "Dicklesworthstone/destructive_command_guard"
+id = "opencode"
+domain = "14.1"
+domain_label = "14.1 Оркестрация и ACP"
+upstream_repo = "anomalyco/opencode"
 contour = 1
-pinned_version = "0.8.1"
-upstream_latest = "0.8.2"
-blake3 = "9c3e5b7a1f4d6082e16b78f0a923c45d9e87f6a3b210c98d7e65f43a21b0c9d8"
-custom_patches = ["patches/dcg-win-session0.patch"]
-smoke_test = "check --safe-probe"
+integration = "ACP + HTTP/SSE"
+pinned_version = "1.2.8"
+upstream_latest = "1.3.0"
+blake3 = "f17d9dae987c4ce421e9cbfed954cd903c3b3e23065cd6175e2f2e124f3ce672"
+custom_patches = ["patches/opencode-android-sync.patch"]
+smoke_test = "opencode --version"
+what_we_take = "Режимы build/plan и двусторонняя синхронизация с Android APK"
 
 [[tools]]
-id = "ast-grep"
-domain = "14.4_mcp_memory_sec_gc"
-upstream_repo = "ast-grep/ast-grep"
+id = "goose"
+domain = "14.1"
+domain_label = "14.1 Оркестрация и ACP"
+upstream_repo = "block/goose"
 contour = 1
-pinned_version = "0.36.0"
-upstream_latest = "0.36.2"
-blake3 = "4b8d2f6a0e3c5179a24c68e0b135d79f0a82c4e6b139d57f8a62c4e0b139d57a"
+integration = "Rust Паттерн"
+pinned_version = "1.1.2"
+upstream_latest = "1.1.4"
+blake3 = "7fac95efd9900dd83e1dc9de7076d3dd85dee3c6206fb84b2b803db43b023c4c"
 custom_patches = []
-smoke_test = "--version"
+smoke_test = "goose --version"
+what_we_take = "Чистый Rust-цикл агента и оркестрация локальных MCP-вызовов"
 
 [[tools]]
-id = "ruskel"
-domain = "14.4_mcp_memory_sec_gc"
-upstream_repo = "cortesi/ruskel"
+id = "gemini-cli"
+domain = "14.1"
+domain_label = "14.1 Оркестрация и ACP"
+upstream_repo = "google-gemini/gemini-cli"
 contour = 1
-pinned_version = "0.1.9"
-upstream_latest = "0.2.0"
-blake3 = "7e1a5c9d3f2b6084c26e80a2d457f91b2c04e6a8d351f79b0c84e6a2d351f79c"
-custom_patches = ["patches/ruskel-compact-skeleton.patch"]
-smoke_test = "--version"
+integration = "ACP (--experimental-acp)"
+pinned_version = "0.9.0"
+upstream_latest = "0.9.2"
+blake3 = "1028c1aee3565dfbf3522285ac4195d7deb9b9373e587a5d69347d485987eb34"
+custom_patches = ["patches/gemini-schema-sanitizer.patch"]
+smoke_test = "gemini --version"
+what_we_take = "Поддержка GEMINI.md, OAuth и санитизация JSON-схем MCP"
 
 [[tools]]
-id = "tracey"
-domain = "14.4_mcp_memory_sec_gc"
-upstream_repo = "bearcove/tracey"
+id = "vibe-kanban"
+domain = "14.1"
+domain_label = "14.1 Оркестрация и ACP"
+upstream_repo = "BloopAI/vibe-kanban"
 contour = 1
-pinned_version = "0.4.3"
-upstream_latest = "0.4.3"
-blake3 = "1f9b3d7e5a4c8206e48a02c4f679b13d4e26a8c0f573b91d2e06a8c4f573b91e"
+integration = "Паттерн Worktree"
+pinned_version = "0.4.1"
+upstream_latest = "0.4.1"
+blake3 = "4414e29d1e29c0033ef2dfcaf66c632bfc0135a830d0ddcb07c0d23c2672661a"
 custom_patches = []
-smoke_test = "verify --help"
+smoke_test = "worktree --check"
+what_we_take = "Канбан-оркестрация «1 задача = 1 git worktree»"
+
+[[tools]]
+id = "searxng"
+domain = "14.2"
+domain_label = "14.2 Поиск, Браузер, Доки"
+upstream_repo = "searxng/searxng"
+contour = 1
+integration = "Агрегатор 0 ₽"
+pinned_version = "2026.11"
+upstream_latest = "2026.12"
+blake3 = "014bb669503c776831ba1fd282a706a6dd076487e7b13b9b0dc83c9adb7c151d"
+custom_patches = ["patches/searx-roadshield.patch"]
+smoke_test = "search --probe"
+what_we_take = "Бесплатный мета-поиск по 5 профилям через RoadShield"
+
+[[tools]]
+id = "chromiumoxide"
+domain = "14.2"
+domain_label = "14.2 Поиск, Браузер, Доки"
+upstream_repo = "mattsse/chromiumoxide"
+contour = 1
+integration = "Rust Крейт"
+pinned_version = "0.7.0"
+upstream_latest = "0.7.2"
+blake3 = "c74c7098921e2520c01bae7510029316e12340b2828d979b8577e918f54b2f59"
+custom_patches = ["patches/cdp-adblock-som.patch"]
+smoke_test = "cdp --smoke"
+what_we_take = "Чистый Rust CDP-браузер, AdBlock, AXTree+SoM, перехват HAR"
+
+[[tools]]
+id = "lol-html"
+domain = "14.2"
+domain_label = "14.2 Поиск, Браузер, Доки"
+upstream_repo = "cloudflare/lol-html"
+contour = 1
+integration = "Rust Крейт"
+pinned_version = "2.4.0"
+upstream_latest = "2.4.1"
+blake3 = "7e0130cc917c6f1f6c558923ea476c8ff324ddca782d96adfddcbd877217354e"
+custom_patches = []
+smoke_test = "lol-html --bench"
+what_we_take = "Потоковый HTML->Markdown с вырезанием prompt-injection"
+
+[[tools]]
+id = "tantivy"
+domain = "14.2"
+domain_label = "14.2 Поиск, Браузер, Доки"
+upstream_repo = "quickwit-oss/tantivy"
+contour = 1
+integration = "Rust Крейт"
+pinned_version = "0.22.0"
+upstream_latest = "0.22.0"
+blake3 = "6381cc38eff7a262f404dc5bde0f4458582818aaf737df6301390d86e7f47889"
+custom_patches = []
+smoke_test = "tantivy --bench"
+what_we_take = "Локальный Context7 BM25-поиск по lock-файлам за <5 мс"
+
+[[tools]]
+id = "doc-parsers-rust"
+domain = "14.2"
+domain_label = "14.2 Поиск, Браузер, Доки"
+upstream_repo = "lopdf/docx-rs/calamine"
+contour = 1
+integration = "Rust Крейты"
+pinned_version = "0.35.0"
+upstream_latest = "0.35.1"
+blake3 = "bd75f85e111a2e797108013c97202a214aba0b6197535d8995e9d9b4ce280458"
+custom_patches = []
+smoke_test = "doc-parse --smoke"
+what_we_take = "Офлайн-парсинг PDF, DOCX, XLSX и EPUB без Python"
 
 [[tools]]
 id = "agentsync"
-domain = "14.3_rules_skills_switch"
+domain = "14.3"
+domain_label = "14.3 Правила, Навыки, Свитчер"
 upstream_repo = "x0c/agentsync"
 contour = 1
+integration = "Rust Бинарь"
 pinned_version = "1.2.0"
 upstream_latest = "1.2.4"
-blake3 = "3a6c9e2f5b8d1470a36c9f2e5b8d1470a36c9e2f5b8d1470a36c9e2f5b8d1470"
+blake3 = "21dcade923d1a00352ec7ae91bef3ad7f0bf526999ea25c2638fd412eca18a4d"
 custom_patches = ["patches/agentsync-antigravity-24kb.patch"]
-smoke_test = "--version"
+smoke_test = "agentsync --version"
+what_we_take = "Синхронизация канонических правил на 27 кодеров + split >24 КБ"
+
+[[tools]]
+id = "ruler"
+domain = "14.3"
+domain_label = "14.3 Правила, Навыки, Свитчер"
+upstream_repo = "intellectronica/ruler"
+contour = 1
+integration = "Паттерн Overlay"
+pinned_version = "0.8.2"
+upstream_latest = "0.8.2"
+blake3 = "c69044b35c907477912bfcf3ce44155052da24f6a1e2035fc9857a8ef45dcc8c"
+custom_patches = []
+smoke_test = "ruler --check"
+what_we_take = "Вложенные правила монорепо и 3-Way Merge оверлеев"
+
+[[tools]]
+id = "superpowers"
+domain = "14.3"
+domain_label = "14.3 Правила, Навыки, Свитчер"
+upstream_repo = "obra/superpowers"
+contour = 1
+integration = "Markdown Pack"
+pinned_version = "3.4.0"
+upstream_latest = "3.4.0"
+blake3 = "ae543129c7e4c4b595d51914ba2c7f45f0263f6272d675a27add15a92cb3c19d"
+custom_patches = []
+smoke_test = "skills validate"
+what_we_take = "Конвейер боевых инженерных навыков SKILL.md"
+
+[[tools]]
+id = "agentic-awesome-skills"
+domain = "14.3"
+domain_label = "14.3 Правила, Навыки, Свитчер"
+upstream_repo = "sickn33/agentic-awesome-skills"
+contour = 1
+integration = "Валидатор <=128"
+pinned_version = "1.6.0"
+upstream_latest = "1.6.2"
+blake3 = "6abff53596fe4884759d1da4dbad8fd5ce72ff2e7f36880ca0386007383fc072"
+custom_patches = []
+smoke_test = "aas stack validate"
+what_we_take = "Валидация стека навыков aas stack validate (<=128 для Antigravity)"
+
+[[tools]]
+id = "cli-proxy-api"
+domain = "14.3"
+domain_label = "14.3 Правила, Навыки, Свитчер"
+upstream_repo = "router-for-me/CLIProxyAPI"
+contour = 1
+integration = "Go/Rust Прокси"
+pinned_version = "1.9.1"
+upstream_latest = "1.9.3"
+blake3 = "a5dd6d46e24d33550d1510fdea578e5d8c7933ed7d2f3a133cb69fc1095ba18c"
+custom_patches = ["patches/cliproxy-sticky-ip.patch"]
+smoke_test = "cliproxy --health"
+what_we_take = "OAuth-прокси, Canonical IR транслятор и трекинг 5h/7d квот"
 
 [[tools]]
 id = "cc-switch"
-domain = "14.3_rules_skills_switch"
+domain = "14.3"
+domain_label = "14.3 Правила, Навыки, Свитчер"
 upstream_repo = "farion1231/cc-switch"
 contour = 1
+integration = "Rust Бинарь"
 pinned_version = "2.1.0"
 upstream_latest = "2.1.3"
-blake3 = "6d2f8a4c0e6b284a6d2f8a4c0e6b284a6d2f8a4c0e6b284a6d2f8a4c0e6b284a"
+blake3 = "bde1283af209b79af6999a49520ed076cb613ca335153118ec6f04d271dce716"
 custom_patches = ["patches/cc-switch-vaultcore-e2ee.patch"]
-smoke_test = "status --json"
+smoke_test = "cc-switch status --json"
+what_we_take = "Нативный атомарный свитчер CLI-профилей под VaultCore E2EE"
 
 [[tools]]
-id = "sing-box"
-domain = "14.5_apk_media_net_updater"
-upstream_repo = "SagerNet/sing-box"
+id = "ccs"
+domain = "14.3"
+domain_label = "14.3 Правила, Навыки, Свитчер"
+upstream_repo = "kaitranntt/ccs"
 contour = 1
-pinned_version = "1.11.4"
-upstream_latest = "1.11.6"
-blake3 = "8b4e0a6c2f8d406b8b4e0a6c2f8d406b8b4e0a6c2f8d406b8b4e0a6c2f8d406b"
-custom_patches = ["patches/sing-box-sticky-ip.patch"]
-smoke_test = "version"
-
-[[tools]]
-id = "byedpi"
-domain = "14.5_apk_media_net_updater"
-upstream_repo = "hufrea/byedpi"
-contour = 1
-pinned_version = "0.16.4"
-upstream_latest = "0.16.6"
-blake3 = "0e5a1c7f3b9d528e0e5a1c7f3b9d528e0e5a1c7f3b9d528e0e5a1c7f3b9d528e"
+integration = "Паттерн CLI Switch"
+pinned_version = "0.7.1"
+upstream_latest = "0.7.1"
+blake3 = "ee798d0d68a3c985b0040be17399d4a4d61029f837cd27847eb7f48fbe3e3ae4"
 custom_patches = []
-smoke_test = "--version"
+smoke_test = "ccs --version"
+what_we_take = "Мгновенная подмена конфигураций и контекстных профилей"
 
 [[tools]]
-id = "uv"
-domain = "14.5_apk_media_net_updater"
-upstream_repo = "astral-sh/uv"
+id = "tensorzero"
+domain = "14.3"
+domain_label = "14.3 Правила, Навыки, Свитчер"
+upstream_repo = "tensorzero/tensorzero"
 contour = 1
-pinned_version = "0.6.10"
-upstream_latest = "0.6.14"
-blake3 = "2f7b3d9e5a1c640f2f7b3d9e5a1c640f2f7b3d9e5a1c640f2f7b3d9e5a1c640f"
+integration = "Rust Роутер"
+pinned_version = "2026.2"
+upstream_latest = "2026.3"
+blake3 = "7f550b8b4c107f8e068f15e68dd2fbfa962ac51b3482ea53fff5dc175b5c088b"
 custom_patches = []
-smoke_test = "--version"
+smoke_test = "tz-gateway --health"
+what_we_take = "Детерминированный роутинг Tier 0/1/2 <1 мс и Auto-Failover 429"
 
 [[tools]]
-id = "cargo-nextest"
-domain = "14.6_autonomous_qa"
-upstream_repo = "nextest-rs/nextest"
+id = "rust-mcp-sdk"
+domain = "14.4"
+domain_label = "14.4 MCP, Память, Безопасность, GC"
+upstream_repo = "rust-mcp-stack/rust-mcp-sdk"
 contour = 1
-pinned_version = "0.9.92"
-upstream_latest = "0.9.95"
-blake3 = "5a0c6e2f8b4d762a5a0c6e2f8b4d762a5a0c6e2f8b4d762a5a0c6e2f8b4d762a"
+integration = "Rust Крейт"
+pinned_version = "0.6.0"
+upstream_latest = "0.6.2"
+blake3 = "622e0b96828de4f1841f83c8862207a88b945cd2c36e5364fbcda26ad2de790c"
 custom_patches = []
-smoke_test = "--version"
+smoke_test = "mcp-gateway --health"
+what_we_take = "Нативный MCP-протокол 2026-07-28 (stdio + HTTP/SSE Bearer)"
 
 [[tools]]
-id = "scrcpy"
-domain = "14.6_autonomous_qa"
-upstream_repo = "Genymobile/scrcpy"
+id = "rtk"
+domain = "14.4"
+domain_label = "14.4 MCP, Память, Безопасность, GC"
+upstream_repo = "rtk-ai/rtk"
 contour = 1
-pinned_version = "3.1.0"
-upstream_latest = "3.2.0"
-blake3 = "7c2e8a4f0d6b984c7c2e8a4f0d6b984c7c2e8a4f0d6b984c7c2e8a4f0d6b984c"
+integration = "Rust Бинарь"
+pinned_version = "1.4.2"
+upstream_latest = "1.5.0"
+blake3 = "5502851e257fa104676af8535ab4aa03a8b2c7b21f679a9dc1d1b799b49780cd"
+custom_patches = ["patches/rtk-cargo-cluster.patch"]
+smoke_test = "rtk --version"
+what_we_take = "Сжатие CLI-вывода (-60..90%) 100+ команд за <25 мс"
+
+[[tools]]
+id = "claude-mem"
+domain = "14.4"
+domain_label = "14.4 MCP, Память, Безопасность, GC"
+upstream_repo = "thedotmack/claude-mem"
+contour = 1
+integration = "Паттерн Хуков"
+pinned_version = "1.3.0"
+upstream_latest = "1.3.1"
+blake3 = "28d1a7dd8b66e6d0be69515b24d885a72296a367c526d6f4c8e479fba828de53"
 custom_patches = []
-smoke_test = "--version"
+smoke_test = "memory --check"
+what_we_take = "Автозахват эпизодических решений через Pre/PostToolUse хуки"
 
 [[tools]]
-id = "typst"
-domain = "14.7_slides_infographics"
-upstream_repo = "typst/typst"
+id = "beads"
+domain = "14.4"
+domain_label = "14.4 MCP, Память, Безопасность, GC"
+upstream_repo = "gastownhall/beads"
 contour = 1
-pinned_version = "0.13.1"
-upstream_latest = "0.13.1"
-blake3 = "9e4a0c6f2b8d106e9e4a0c6f2b8d106e9e4a0c6f2b8d106e9e4a0c6f2b8d106e"
-custom_patches = ["patches/typst-touying-wcag.patch"]
-smoke_test = "--version"
+integration = "Git-Backed DAG"
+pinned_version = "0.5.4"
+upstream_latest = "0.5.4"
+blake3 = "9f88f491035855608dacedb364a7c6fbbdafd9101d66d00693ab05fe0f1f07e2"
+custom_patches = []
+smoke_test = "beads status"
+what_we_take = "Рабочая память подзадач DAG для Handoff и Fork from Step N"
 
 [[tools]]
-id = "d2"
-domain = "14.7_slides_infographics"
-upstream_repo = "terrastruct/d2"
+id = "serena"
+domain = "14.4"
+domain_label = "14.4 MCP, Память, Безопасность, GC"
+upstream_repo = "oraios/serena"
 contour = 1
-pinned_version = "0.6.9"
+integration = "Паттерн Символов"
+pinned_version = "0.9.1"
+upstream_latest = "0.9.3"
+blake3 = "3f1197905f52fcc398a7c675b1ad6c2931f5f6a1226ab6e224faacb2834b0015"
+custom_patches = []
+smoke_test = "ast-mcp --symbols"
+what_we_take = "Семантическое чтение и точечная правка replace_symbol_body"
+
+[[tools]]
+id = "ruskel"
+domain = "14.4"
+domain_label = "14.4 MCP, Память, Безопасность, GC"
+upstream_repo = "cortesi/ruskel"
+contour = 1
+integration = "Rust Крейт"
+pinned_version = "0.1.9"
+upstream_latest = "0.2.0"
+blake3 = "7d3ab4448c52b7746e4d27e2f0af5d35659095e5b09da012b5dc2bdc3e2248ff"
+custom_patches = ["patches/ruskel-compact-skeleton.patch"]
+smoke_test = "ruskel --version"
+what_we_take = "Генерация компактных AST .skeleton без тел функций"
+
+[[tools]]
+id = "sqlite-vec"
+domain = "14.4"
+domain_label = "14.4 MCP, Память, Безопасность, GC"
+upstream_repo = "asg017/sqlite-vec"
+contour = 1
+integration = "C/Rust Расширение"
+pinned_version = "0.1.6"
+upstream_latest = "0.1.7"
+blake3 = "3e942cacd314a18b13097b5d948a755301bc30534cd2ab9d2a2dd00f04acd98c"
+custom_patches = []
+smoke_test = "sqlite-vec --selftest"
+what_we_take = "Локальный векторный поиск и дедупликация (>0.92) в SQLCipher"
+
+[[tools]]
+id = "gitoxide"
+domain = "14.4"
+domain_label = "14.4 MCP, Память, Безопасность, GC"
+upstream_repo = "GitoxideLabs/gitoxide"
+contour = 1
+integration = "Rust Крейт"
+pinned_version = "0.41.0"
+upstream_latest = "0.41.0"
+blake3 = "a02733abbf211f9235b6e3c4259e46872d96f0fb4f1b215192a8a1c17c44f424"
+custom_patches = []
+smoke_test = "gix --version"
+what_we_take = "Pure Rust Git, worktree и automated bisect без libgit2"
+
+[[tools]]
+id = "dcg"
+domain = "14.4"
+domain_label = "14.4 MCP, Память, Безопасность, GC"
+upstream_repo = "Dicklesworthstone/destructive_command_guard"
+contour = 1
+integration = "Rust Бинарь"
+pinned_version = "0.8.1"
+upstream_latest = "0.8.2"
+blake3 = "20721415ad0a282c2ed899b6a8c9f51229825f835681bf996228433456bac4e4"
+custom_patches = ["patches/dcg-win-session0.patch"]
+smoke_test = "dcg check --safe-probe"
+what_we_take = "3-ступенчатый SIMD-фильтр разрушительных команд <10 мкс"
+
+[[tools]]
+id = "ast-grep"
+domain = "14.4"
+domain_label = "14.4 MCP, Память, Безопасность, GC"
+upstream_repo = "ast-grep/ast-grep"
+contour = 1
+integration = "Rust Бинарь"
+pinned_version = "0.36.0"
+upstream_latest = "0.36.2"
+blake3 = "f1bb0f7225ab692ad740e5a7372ef50f1694737da1ce961af6377a1163713baa"
+custom_patches = []
+smoke_test = "sg --version"
+what_we_take = "Структурный поиск и рефакторинг по AST-дереву"
+
+[[tools]]
+id = "tracey"
+domain = "14.4"
+domain_label = "14.4 MCP, Память, Безопасность, GC"
+upstream_repo = "bearcove/tracey"
+contour = 1
+integration = "Rust Бинарь"
+pinned_version = "0.4.3"
+upstream_latest = "0.4.3"
+blake3 = "3dee149d0ab9d94313c45c2fda2f2896c107a5325ba9c67c78b5357625e7641e"
+custom_patches = []
+smoke_test = "tracey verify --help"
+what_we_take = "Трассировка [REQ-ID] в живых контрактах ТЗ"
+
+[[tools]]
+id = "blake3"
+domain = "14.4"
+domain_label = "14.4 MCP, Память, Безопасность, GC"
+upstream_repo = "BLAKE3-team/BLAKE3"
+contour = 1
+integration = "Rust Крейт"
+pinned_version = "1.8.0"
+upstream_latest = "1.8.2"
+blake3 = "fe31eec8c87fc57946f7808878c00cabcf172e0a0b1bf290581ef0afcfe88e51"
+custom_patches = []
+smoke_test = "b3sum --version"
+what_we_take = "SIMD-хеширование CAS-снапшотов, Меркл-деревьев и релизов"
+
+[[tools]]
+id = "gitleaks"
+domain = "14.4"
+domain_label = "14.4 MCP, Память, Безопасность, GC"
+upstream_repo = "gitleaks/gitleaks"
+contour = 1
+integration = "Go/Rust Правила"
+pinned_version = "8.24.0"
+upstream_latest = "8.24.2"
+blake3 = "774061c2fa74ebc4df9650274ed366831f8d47c4b52ab5d094229ac13cb07753"
+custom_patches = []
+smoke_test = "gitleaks version"
+what_we_take = "Санитайзер ключей/токенов перед коммитом и записью в OmniDistill"
+
+[[tools]]
+id = "cargo-sweep"
+domain = "14.4"
+domain_label = "14.4 MCP, Память, Безопасность, GC"
+upstream_repo = "holmgr/cargo-sweep"
+contour = 1
+integration = "Rust Бинарь"
+pinned_version = "0.7.0"
 upstream_latest = "0.7.0"
-blake3 = "1b6d2f8a4c0e328b1b6d2f8a4c0e328b1b6d2f8a4c0e328b1b6d2f8a4c0e328b"
+blake3 = "fb4b7294d1d1594a0a1b2f3563ebd29280a7d62af05ddd14849526292103acfb"
 custom_patches = []
-smoke_test = "--version"
+smoke_test = "cargo sweep --version"
+what_we_take = "Автоочистка старых target/ старше 14 дней (экономия 10–40 ГБ)"
 
 [[tools]]
-id = "llama-cpp"
-domain = "14.8_distill_local_models"
-upstream_repo = "ggml-org/llama.cpp"
+id = "flutter-rust-bridge"
+domain = "14.5"
+domain_label = "14.5 APK, 3D/Медиа, Сеть, Апдейтер"
+upstream_repo = "fzyzcjy/flutter_rust_bridge"
 contour = 1
-pinned_version = "b4890"
-upstream_latest = "b4942"
-blake3 = "4d8f0a6c2e4b540d4d8f0a6c2e4b540d4d8f0a6c2e4b540d4d8f0a6c2e4b540d"
-custom_patches = ["patches/llama-lora-hotswap-vram-cap.patch"]
-smoke_test = "--version"
-
-[[tools]]
-id = "unsloth-trainer"
-domain = "14.8_distill_local_models"
-upstream_repo = "unslothai/unsloth"
-contour = 2
-pinned_version = "2026.2.1"
-upstream_latest = "2026.3.0"
-blake3 = "6f0a2c8e4b6d762f6f0a2c8e4b6d762f6f0a2c8e4b6d762f6f0a2c8e4b6d762f"
-custom_patches = ["patches/unsloth-rtx3060-preempt.patch"]
-smoke_test = "python -m omni_distill_trainer --smoke"
-
-[[tools]]
-id = "llama-factory"
-domain = "14.8_distill_local_models"
-upstream_repo = "hiyouga/LLaMA-Factory"
-contour = 2
-pinned_version = "0.9.3"
-upstream_latest = "0.9.4"
-blake3 = "8a2c4e0f6d8b984a8a2c4e0f6d8b984a8a2c4e0f6d8b984a8a2c4e0f6d8b984a"
+integration = "Rust/Dart FFI v2"
+pinned_version = "2.8.0"
+upstream_latest = "2.9.0"
+blake3 = "467af222f3dc2777a998a0a88f1157298678cae2925f96c95f87636e49d6a509"
 custom_patches = []
-smoke_test = "llamafactory-cli version"
+smoke_test = "flutter_rust_bridge_codegen --version"
+what_we_take = "Нулевой-оверхед FFI мост ядра Rust в Flutter Android APK"
+
+[[tools]]
+id = "iroh"
+domain = "14.5"
+domain_label = "14.5 APK, 3D/Медиа, Сеть, Апдейтер"
+upstream_repo = "n0-computer/iroh"
+contour = 1
+integration = "Rust Крейт"
+pinned_version = "0.32.0"
+upstream_latest = "0.32.1"
+blake3 = "72696b6c81ca3942966fa02e087b006d3b21a7e80ffc4499119ab1e9d10fd13a"
+custom_patches = ["patches/iroh-noise-ik-qr.patch"]
+smoke_test = "iroh --version"
+what_we_take = "QUIC P2P связь ПК <-> Android с Noise_IK и OTA LoRA"
+
+[[tools]]
+id = "happy"
+domain = "14.5"
+domain_label = "14.5 APK, 3D/Медиа, Сеть, Апдейтер"
+upstream_repo = "slopus/happy"
+contour = 1
+integration = "Паттерн Mobile PTY"
+pinned_version = "0.6.0"
+upstream_latest = "0.6.1"
+blake3 = "181e0293d62c2a0cae35e22076e85308b22de1ddf3bd9289c528be8dd8fc730f"
+custom_patches = []
+smoke_test = "happy-pty --check"
+what_we_take = "Интерактивный мобильный PTY/ACP-терминал и свайп Hunk Diff"
+
+[[tools]]
+id = "whisper-cpp"
+domain = "14.5"
+domain_label = "14.5 APK, 3D/Медиа, Сеть, Апдейтер"
+upstream_repo = "ggml-org/whisper.cpp"
+contour = 1
+integration = "C++/Rust (К1)"
+pinned_version = "1.7.4"
+upstream_latest = "1.7.5"
+blake3 = "f37fa977ddfc96a41b9e7616bb61b698c3c0b0ef3394f7b0ee36e2202e4f40ec"
+custom_patches = []
+smoke_test = "whisper-cli --help"
+what_we_take = "Офлайн STT распознавание речи на ПК и Android"
+
+[[tools]]
+id = "sherpa-onnx"
+domain = "14.5"
+domain_label = "14.5 APK, 3D/Медиа, Сеть, Апдейтер"
+upstream_repo = "k2-fsa/sherpa-onnx"
+contour = 1
+integration = "C++/Dart (К1)"
+pinned_version = "1.11.0"
+upstream_latest = "1.11.2"
+blake3 = "fcf316e07169b9ae2231a8e94707259aa6513fd690d9b9134f4e1d1e8400c0e1"
+custom_patches = []
+smoke_test = "sherpa-onnx --version"
+what_we_take = "Офлайн VAD и нейро-TTS для дуплексного Hands-Free голоса"
+
+[[tools]]
+id = "truck"
+domain = "14.5"
+domain_label = "14.5 APK, 3D/Медиа, Сеть, Апдейтер"
+upstream_repo = "ricosjp/truck"
+contour = 1
+integration = "Rust Крейт"
+pinned_version = "0.5.0"
+upstream_latest = "0.5.0"
+blake3 = "0221e498e44823f3be0e243c4f092c284df73bba17ed364506946eb64efef3b0"
+custom_patches = []
+smoke_test = "truck --smoke"
+what_we_take = "Чистый Rust B-Rep CAD движок для параметрических 3D-моделей"
+
+[[tools]]
+id = "meshoptimizer"
+domain = "14.5"
+domain_label = "14.5 APK, 3D/Медиа, Сеть, Апдейтер"
+upstream_repo = "zeux/meshoptimizer"
+contour = 1
+integration = "C++/Rust (К1)"
+pinned_version = "0.22.0"
+upstream_latest = "0.22.0"
+blake3 = "162e844ec4a9100a9e2a057ce0f48a52e1de224df3baab1253c7b678ca31c625"
+custom_patches = []
+smoke_test = "gltfpack --version"
+what_we_take = "Оптимизация и квантование GLB/glTF мешей для Android и BodyBuildHealth"
 
 [[tools]]
 id = "blender-mcp"
-domain = "14.5_apk_media_net_updater"
+domain = "14.5"
+domain_label = "14.5 APK, 3D/Медиа, Сеть, Апдейтер"
 upstream_repo = "ahujasid/mcp-for-blender"
 contour = 2
+integration = "Контур 2 uv"
 pinned_version = "1.3.0"
 upstream_latest = "1.3.2"
-blake3 = "a1c3e507b9d1f357a1c3e507b9d1f357a1c3e507b9d1f357a1c3e507b9d1f357"
+blake3 = "814ade5934944a95205abefe71205fc2443b9e1abedd9f0f8ca66a15610c045e"
 custom_patches = ["patches/blender-6view-vlm.patch"]
 smoke_test = "mcp tools/list"
+what_we_take = "6 ракурсов, wireframe, X-ray и Turntable Diff для VLM-проверки"
+
+[[tools]]
+id = "resvg"
+domain = "14.5"
+domain_label = "14.5 APK, 3D/Медиа, Сеть, Апдейтер"
+upstream_repo = "linebender/resvg"
+contour = 1
+integration = "Rust Крейт"
+pinned_version = "0.45.0"
+upstream_latest = "0.45.1"
+blake3 = "5833835e948ca122c60e239ea27496eb4eb99ed5f7b8fe16441ed8ab2ca2fd47"
+custom_patches = []
+smoke_test = "resvg --version"
+what_we_take = "Детерминированный рендер SVG->WebP/AVIF и проверка графики"
 
 [[tools]]
 id = "comfyui-mcp"
-domain = "14.5_apk_media_net_updater"
+domain = "14.5"
+domain_label = "14.5 APK, 3D/Медиа, Сеть, Апдейтер"
 upstream_repo = "artokun/comfyui-mcp"
 contour = 2
+integration = "Контур 2 uv"
 pinned_version = "0.7.4"
 upstream_latest = "0.8.0"
-blake3 = "c3e50729d1f3a579c3e50729d1f3a579c3e50729d1f3a579c3e50729d1f3a579"
+blake3 = "0c6b079a86b3faab7e2299be2e633dc445e0661ef3e424c7f8b7a0466d4e137c"
 custom_patches = ["patches/comfyui-vram-reaper.patch"]
 smoke_test = "mcp tools/list"
+what_we_take = "ComfyUI workflow, comfy-debugger и автоочистка VRAM <=5.2 ГБ"
+
+[[tools]]
+id = "opencut"
+domain = "14.5"
+domain_label = "14.5 APK, 3D/Медиа, Сеть, Апдейтер"
+upstream_repo = "OpenCut-app/OpenCut"
+contour = 1
+integration = "Видео-пайплайн"
+pinned_version = "0.4.0"
+upstream_latest = "0.4.2"
+blake3 = "8c5e571215b2f241ee14fc9686fc3df9df5b4242202e4b98e5a396c08d2b85fb"
+custom_patches = []
+smoke_test = "opencut --check"
+what_we_take = "Монтажные таймлайны, ASS/SRT и интеграция с FFmpeg NVENC"
+
+[[tools]]
+id = "sing-box"
+domain = "14.5"
+domain_label = "14.5 APK, 3D/Медиа, Сеть, Апдейтер"
+upstream_repo = "SagerNet/sing-box"
+contour = 1
+integration = "Go Бинарь"
+pinned_version = "1.11.4"
+upstream_latest = "1.11.6"
+blake3 = "96acfe5ca9d14eb59a8d6d3a8041e5d0ce5377ae69e707c16448ce16994f36d6"
+custom_patches = ["patches/sing-box-sticky-ip.patch"]
+smoke_test = "sing-box version"
+what_we_take = "RoadShield VLESS/Reality, Hysteria2, TUIC, WireGuard + Sticky IP"
+
+[[tools]]
+id = "amneziawg-go"
+domain = "14.5"
+domain_label = "14.5 APK, 3D/Медиа, Сеть, Апдейтер"
+upstream_repo = "amnezia-vpn/amneziawg-go"
+contour = 1
+integration = "Go Бинарь"
+pinned_version = "0.2.12"
+upstream_latest = "0.2.13"
+blake3 = "bc5c8d3e1fcc539e1df1676a8ffb63afaa004d01ca6ba585eb105c07081e4cbc"
+custom_patches = []
+smoke_test = "amneziawg-go --version"
+what_we_take = "Обфусцированный WireGuard-туннель для устойчивого RoadShield"
+
+[[tools]]
+id = "zapret"
+domain = "14.5"
+domain_label = "14.5 APK, 3D/Медиа, Сеть, Апдейтер"
+upstream_repo = "bol-van/zapret"
+contour = 1
+integration = "C/WinDivert"
+pinned_version = "70.3"
+upstream_latest = "70.5"
+blake3 = "7730c58355ebc1c9ca844678fd31b8dc79f5a694242db0f04c6844a1caa24033"
+custom_patches = []
+smoke_test = "winws --version"
+what_we_take = "DPI Bypass без VPN на уровне WinDivert Windows x64"
+
+[[tools]]
+id = "byedpi"
+domain = "14.5"
+domain_label = "14.5 APK, 3D/Медиа, Сеть, Апдейтер"
+upstream_repo = "hufrea/byedpi"
+contour = 1
+integration = "C Бинарь"
+pinned_version = "0.16.4"
+upstream_latest = "0.16.6"
+blake3 = "b6fa1b8ef79dd5b880b8c4aa99dff4db55f98e1ccf223a348a1619389c0c8586"
+custom_patches = []
+smoke_test = "ciadpi --version"
+what_we_take = "Локальный SOCKS5 DPI Bypass без VPN для ПК и Android"
+
+[[tools]]
+id = "uv"
+domain = "14.5"
+domain_label = "14.5 APK, 3D/Медиа, Сеть, Апдейтер"
+upstream_repo = "astral-sh/uv"
+contour = 1
+integration = "Rust Бинарь"
+pinned_version = "0.6.10"
+upstream_latest = "0.6.14"
+blake3 = "757f2313d40a954703496642ca40ac6d8f2fe58e61a3203d1b9fe4a74041fa69"
+custom_patches = []
+smoke_test = "uv --version"
+what_we_take = "Нативный менеджер изолированных песочниц Контура 2 OmniPyLab"
+
+[[tools]]
+id = "mise"
+domain = "14.5"
+domain_label = "14.5 APK, 3D/Медиа, Сеть, Апдейтер"
+upstream_repo = "jdx/mise"
+contour = 1
+integration = "Rust Паттерн"
+pinned_version = "2026.2"
+upstream_latest = "2026.3"
+blake3 = "8d3467b065e97535a0fbdc01ce202ef7fd7d2c3b5db19421c8a998b054345d13"
+custom_patches = []
+smoke_test = "mise --version"
+what_we_take = "Механика lock-файлов инструментов, версий и атомарного отката"
+
+[[tools]]
+id = "cargo-nextest"
+domain = "14.6"
+domain_label = "14.6 Автономный QA и Профилирование"
+upstream_repo = "nextest-rs/nextest"
+contour = 1
+integration = "Rust Бинарь"
+pinned_version = "0.9.92"
+upstream_latest = "0.9.95"
+blake3 = "65f7e11ac82da9f9e8410468622c31f50095951c898409d47508159469eee635"
+custom_patches = []
+smoke_test = "cargo nextest --version"
+what_we_take = "Изолированный сверхбыстрый раннер тестов и Test-Impact"
+
+[[tools]]
+id = "insta"
+domain = "14.6"
+domain_label = "14.6 Автономный QA и Профилирование"
+upstream_repo = "mitsuhiko/insta"
+contour = 1
+integration = "Rust Крейт"
+pinned_version = "1.42.0"
+upstream_latest = "1.42.2"
+blake3 = "3dbbeae4f0f28ff5059d5fc7ec188550078f4f530769eabf3554d5db07006a10"
+custom_patches = []
+smoke_test = "cargo insta --version"
+what_we_take = "Детерминированные snapshot-тесты структур, diff и JSON"
+
+[[tools]]
+id = "cargo-fuzz"
+domain = "14.6"
+domain_label = "14.6 Автономный QA и Профилирование"
+upstream_repo = "rust-fuzz/cargo-fuzz"
+contour = 1
+integration = "Rust Бинарь"
+pinned_version = "0.12.0"
+upstream_latest = "0.12.0"
+blake3 = "021d0be66ffb7de1675371b7e6decdd8fe0382a620b125d53fa934f2924977e1"
+custom_patches = []
+smoke_test = "cargo fuzz --version"
+what_we_take = "Покрытие парсеров и шлюзов непрерывным фаззингом"
+
+[[tools]]
+id = "bolero"
+domain = "14.6"
+domain_label = "14.6 Автономный QA и Профилирование"
+upstream_repo = "camshaft/bolero"
+contour = 1
+integration = "Rust Крейт"
+pinned_version = "0.13.0"
+upstream_latest = "0.13.1"
+blake3 = "335e066eff9b187ac97716f25242cf8db8aa503786ec6f8520a40ac2e86550a1"
+custom_patches = []
+smoke_test = "cargo bolero --version"
+what_we_take = "Property-based и fuzz-тестирование инвариантов PrivacyGate"
+
+[[tools]]
+id = "uiautomation-rs"
+domain = "14.6"
+domain_label = "14.6 Автономный QA и Профилирование"
+upstream_repo = "leexgone/uiautomation-rs"
+contour = 1
+integration = "Rust Крейт"
+pinned_version = "0.18.0"
+upstream_latest = "0.18.1"
+blake3 = "bebbbc9f095d7a39fa5816b6c71c0c8e6357174aaaa7e8a2e0b0f4dfe58bdb49"
+custom_patches = []
+smoke_test = "uia-win --smoke"
+what_we_take = "Нативный Windows UI Automation для автономного QA десктопа"
+
+[[tools]]
+id = "xcap"
+domain = "14.6"
+domain_label = "14.6 Автономный QA и Профилирование"
+upstream_repo = "nashaofu/xcap"
+contour = 1
+integration = "Rust Крейт"
+pinned_version = "0.4.0"
+upstream_latest = "0.4.1"
+blake3 = "7661b218332e0f4e99871371c5d87343ea4b8b511645928ed3f8222f5ca98f17"
+custom_patches = []
+smoke_test = "xcap --probe"
+what_we_take = "Быстрый захват окон и мониторов для VLM и Golden Master"
+
+[[tools]]
+id = "dssim"
+domain = "14.6"
+domain_label = "14.6 Автономный QA и Профилирование"
+upstream_repo = "kornelski/dssim"
+contour = 1
+integration = "Rust Крейт"
+pinned_version = "3.3.1"
+upstream_latest = "3.3.1"
+blake3 = "33e272f88bf57bf0632118794aa403f7216fec4b65c61cd90cfe6a76bcd5dfb7"
+custom_patches = []
+smoke_test = "dssim --version"
+what_we_take = "Перцептивная SSIM Golden Master визуальная регрессия UI"
+
+[[tools]]
+id = "scrcpy"
+domain = "14.6"
+domain_label = "14.6 Автономный QA и Профилирование"
+upstream_repo = "Genymobile/scrcpy"
+contour = 1
+integration = "C Бинарь"
+pinned_version = "3.1.0"
+upstream_latest = "3.2.0"
+blake3 = "cf6d3a13bd86caaa411466cb62323b71bbf23320f58c850e9a480a7780dde440"
+custom_patches = []
+smoke_test = "scrcpy --version"
+what_we_take = "Запись видео падений Android APK и поток в Contact-Sheets"
+
+[[tools]]
+id = "flutter-device-agent"
+domain = "14.6"
+domain_label = "14.6 Автономный QA и Профилирование"
+upstream_repo = "kohnejn3/flutter-device-agent"
+contour = 1
+integration = "Dart/ADB Агент"
+pinned_version = "0.5.0"
+upstream_latest = "0.5.1"
+blake3 = "735d7f2a56a72fa1d2b7aa1124894a91c87cda435408765528cbe88c94b9c3dc"
+custom_patches = []
+smoke_test = "fda --ping"
+what_we_take = "Инспекция дерева виджетов Flutter на реальном смартфоне"
+
+[[tools]]
+id = "maestro"
+domain = "14.6"
+domain_label = "14.6 Автономный QA и Профилирование"
+upstream_repo = "mobile-dev-inc/Maestro"
+contour = 1
+integration = "YAML E2E QA"
+pinned_version = "1.39.0"
+upstream_latest = "1.39.2"
+blake3 = "e38fba47982fc4391d08ddb0b2289797421abb67cc84d953aa1653909c0ca99e"
+custom_patches = []
+smoke_test = "maestro --version"
+what_we_take = "Декларативные E2E сценарии и Chaos-прогоны Android APK"
+
+[[tools]]
+id = "tokio-console"
+domain = "14.6"
+domain_label = "14.6 Автономный QA и Профилирование"
+upstream_repo = "tokio-rs/console"
+contour = 1
+integration = "Rust Инспектор"
+pinned_version = "0.1.13"
+upstream_latest = "0.1.13"
+blake3 = "6aa6cbfa99b8dff8042c4bf77ff10495d731b44721a07c28070364956767271b"
+custom_patches = []
+smoke_test = "tokio-console --version"
+what_we_take = "Live Async Deadlock Inspector и диагностика задач Tokio"
+
+[[tools]]
+id = "typst"
+domain = "14.7"
+domain_label = "14.7 Презентации и Инфографика"
+upstream_repo = "typst/typst"
+contour = 1
+integration = "Rust Бинарь"
+pinned_version = "0.13.1"
+upstream_latest = "0.13.1"
+blake3 = "62fcdea42e4f94edf89c7a8448e0d56c0cf4a4e445fdad3555a7b8a9b05567dd"
+custom_patches = ["patches/typst-touying-wcag.patch"]
+smoke_test = "typst --version"
+what_we_take = "Миллисекундная вёрстка PDF/PNG слайдов (touying/polylux)"
+
+[[tools]]
+id = "quick-xml-zip"
+domain = "14.7"
+domain_label = "14.7 Презентации и Инфографика"
+upstream_repo = "quick-xml+zip"
+contour = 1
+integration = "Rust Крейты"
+pinned_version = "0.37.2"
+upstream_latest = "0.37.4"
+blake3 = "90e7d6a98c4d00ef6d72a8168ab3bea54a6f8edf1bd373413ce9099014493786"
+custom_patches = []
+smoke_test = "omni-slides --selftest"
+what_we_take = "Нативный Pure Rust OOXML .pptx экспорт без Python (0% python-pptx)"
+
+[[tools]]
+id = "d2"
+domain = "14.7"
+domain_label = "14.7 Презентации и Инфографика"
+upstream_repo = "terrastruct/d2"
+contour = 1
+integration = "Go Бинарь"
+pinned_version = "0.6.9"
+upstream_latest = "0.7.0"
+blake3 = "a6bb444b6b09f9ed69b74b6faebce5b0c58caa52bfdb5ad3c018381943df6976"
+custom_patches = []
+smoke_test = "d2 --version"
+what_we_take = "Векторные схемы архитектуры и инфографика SVG из кода"
+
+[[tools]]
+id = "marp"
+domain = "14.7"
+domain_label = "14.7 Презентации и Инфографика"
+upstream_repo = "marp-team/marp"
+contour = 1
+integration = "DSL Паттерн"
+pinned_version = "4.1.0"
+upstream_latest = "4.1.2"
+blake3 = "caa507c18313c5e46932509f47128e260125c8438c304c8c033b05ab173c39c2"
+custom_patches = []
+smoke_test = "marp --version"
+what_we_take = "Декларативные директивы фоновых картинок и split-bg в слайдах"
+
+[[tools]]
+id = "reveal-js"
+domain = "14.7"
+domain_label = "14.7 Презентации и Инфографика"
+upstream_repo = "hakimel/reveal.js"
+contour = 1
+integration = "HTML5 Экспорт"
+pinned_version = "5.1.0"
+upstream_latest = "5.1.0"
+blake3 = "8fec66cb23cae36f8730ad1a601e4d58cd8d61c477557896174db2b28d723eba"
+custom_patches = []
+smoke_test = "reveal --check"
+what_we_take = "Автономный HTML5-экспорт презентаций и пульт докладчика"
+
+[[tools]]
+id = "unsloth-trainer"
+domain = "14.8"
+domain_label = "14.8 Дистилляция и локальные модели"
+upstream_repo = "unslothai/unsloth"
+contour = 2
+integration = "Контур 2 uv"
+pinned_version = "2026.2.1"
+upstream_latest = "2026.3.0"
+blake3 = "395acf10b341c08219f81b4694e65cd07afce065a01cd1359a7b204e9ac26f77"
+custom_patches = ["patches/unsloth-rtx3060-preempt.patch"]
+smoke_test = "python trainer.py --smoke"
+what_we_take = "2x скорость и -70% VRAM для QLoRA/ORPO/DPO на RTX 3060 6 ГБ"
+
+[[tools]]
+id = "llama-factory"
+domain = "14.8"
+domain_label = "14.8 Дистилляция и локальные модели"
+upstream_repo = "hiyouga/LLaMA-Factory"
+contour = 2
+integration = "Контур 2 uv"
+pinned_version = "0.9.3"
+upstream_latest = "0.9.4"
+blake3 = "d94aa5b7976caf7f90bf969cf6b1fdd2faa98000e6ccacd93e139bf3b331d8cd"
+custom_patches = []
+smoke_test = "llamafactory-cli version"
+what_we_take = "Шаблоны для 100+ семейств моделей (Qwen/Gemma/Llama/DeepSeek)"
+
+[[tools]]
+id = "trl"
+domain = "14.8"
+domain_label = "14.8 Дистилляция и локальные модели"
+upstream_repo = "huggingface/trl"
+contour = 2
+integration = "Контур 2 uv"
+pinned_version = "0.15.2"
+upstream_latest = "0.16.0"
+blake3 = "04b40c3e1914d50c3fd941ee25b5d3ad2c02152102e0de2d0c91ba16e0c91f5d"
+custom_patches = []
+smoke_test = "python -c \"import trl\""
+what_we_take = "Двухфазные тренеры SFTTrainer и ORPOTrainer/DPOTrainer"
+
+[[tools]]
+id = "peft"
+domain = "14.8"
+domain_label = "14.8 Дистилляция и локальные модели"
+upstream_repo = "huggingface/peft"
+contour = 2
+integration = "Контур 2 uv"
+pinned_version = "0.14.0"
+upstream_latest = "0.14.1"
+blake3 = "019eb4eea94673fc22a9749fdc12af092d0c5969eea57d1159bcd580e3582a52"
+custom_patches = []
+smoke_test = "python -c \"import peft\""
+what_we_take = "Низкоранговые доменные адаптеры LoRA (r=16..32, alpha=32)"
+
+[[tools]]
+id = "bitsandbytes"
+domain = "14.8"
+domain_label = "14.8 Дистилляция и локальные модели"
+upstream_repo = "bitsandbytes-foundation/bitsandbytes"
+contour = 2
+integration = "Контур 2 uv"
+pinned_version = "0.45.2"
+upstream_latest = "0.45.3"
+blake3 = "2bfd00bdd9cf743d72c7fc3e1e80d150ba7898167e04d22741799c589f9b4608"
+custom_patches = []
+smoke_test = "python -c \"import bitsandbytes\""
+what_we_take = "4-bit NF4 квантование и Paged AdamW 8-bit с RAM-оффлоадом"
+
+[[tools]]
+id = "liger-kernel"
+domain = "14.8"
+domain_label = "14.8 Дистилляция и локальные модели"
+upstream_repo = "linkedin/Liger-Kernel"
+contour = 2
+integration = "Контур 2 uv"
+pinned_version = "0.5.3"
+upstream_latest = "0.5.3"
+blake3 = "fdfc44adae7e2df8f58b09ae82f0a936c53240e02de75c580027368195e7a1cb"
+custom_patches = []
+smoke_test = "python -c \"import liger_kernel\""
+what_we_take = "Fused Triton-ядра: снижение пикового VRAM на 40–60%"
+
+[[tools]]
+id = "llama-cpp"
+domain = "14.8"
+domain_label = "14.8 Дистилляция и локальные модели"
+upstream_repo = "ggml-org/llama.cpp"
+contour = 1
+integration = "C++/Rust (К1)"
+pinned_version = "b4890"
+upstream_latest = "b4942"
+blake3 = "681c6dba8ff31e12b744da4ebf079eb3c55a166ca4d48603096655a4d016a613"
+custom_patches = ["patches/llama-lora-hotswap-vram-cap.patch"]
+smoke_test = "llama-cli --version"
+what_we_take = "Инференс, convert_lora_to_gguf, --lora hot-swap, llama-quantize Q4_K_M"

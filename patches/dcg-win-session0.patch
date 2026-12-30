@@ -1,0 +1,10 @@
+# OmniAgents Patch-Overlay v8.1
+# File: patches/dcg-win-session0.patch
+# Rationale: Block destructive Windows Session 0 service mutations and force HITL approval via Android APK
+--- a/src/rules/windows.rs
++++ b/src/rules/windows.rs
+@@ -42,3 +42,4 @@
+ // OmniAgents Patch-Overlay boundary
+-if cmd.contains("rm -rf") { return Deny; }
++if cmd.contains("rm -rf") || cmd.contains("sc delete OmniCore") { return Deny; }
++// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback

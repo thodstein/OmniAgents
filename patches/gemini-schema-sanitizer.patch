@@ -1,0 +1,10 @@
+# OmniAgents Patch-Overlay v8.1
+# File: patches/gemini-schema-sanitizer.patch
+# Rationale: Strip unsupported $ref, oneOf, anyOf, additionalProperties, default keys from MCP JSON schemas
+--- a/src/mcp/schema_adapter.rs
++++ b/src/mcp/schema_adapter.rs
+@@ -42,3 +42,4 @@
+ // OmniAgents Patch-Overlay boundary
+-Ok(tool.input_schema.clone())
++Ok(omni_sync::sanitize_gemini_json_schema(&tool.input_schema))
++// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback

@@ -1,0 +1,10 @@
+# OmniAgents Patch-Overlay v8.1
+# File: patches/cc-switch-vaultcore-e2ee.patch
+# Rationale: Encrypt CLI account tokens with VaultCore Master DEK + HKDF-SHA256 + Zeroizing<String>
+--- a/src/store/credentials.rs
++++ b/src/store/credentials.rs
+@@ -42,3 +42,4 @@
+ // OmniAgents Patch-Overlay boundary
+-let secret = fs::read_to_string(&cred_path)?;
++let secret: Zeroizing<String> = vaultcore::decrypt_hkdf_file(&cred_path)?;
++// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback

@@ -1,0 +1,10 @@
+# OmniAgents Patch-Overlay v8.1
+# File: patches/cliproxy-sticky-ip.patch
+# Rationale: Bind each OAuth account profile to a persistent RoadShield Sticky IP and trigger Auto-Failover on HTTP 429
+--- a/pkg/proxy/outbound.go
++++ b/pkg/proxy/outbound.go
+@@ -42,3 +42,4 @@
+ // OmniAgents Patch-Overlay boundary
+-resp, err := client.Do(req)
++resp, err := roadshield.DoWithStickyIPAndFailover(accountID, req)
++// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback

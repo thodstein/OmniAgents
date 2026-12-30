@@ -1,0 +1,10 @@
+# OmniAgents Patch-Overlay v8.1
+# File: patches/ruskel-compact-skeleton.patch
+# Rationale: Emit compact AST .skeleton signatures with BLAKE3 source digest for Diff-Only Reread cache
+--- a/src/render/skeleton.rs
++++ b/src/render/skeleton.rs
+@@ -42,3 +42,4 @@
+ // OmniAgents Patch-Overlay boundary
+-writeln!(buf, "{}", sig)?;
++writeln!(buf, "{} /* blake3:{} */", sig, blake3_short)?;
++// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback

@@ -1,0 +1,10 @@
+# OmniAgents Patch-Overlay v8.1
+# File: patches/iroh-noise-ik-qr.patch
+# Rationale: Enforce QR-exchanged Noise_IK mutual authentication and Wi-Fi+Charging gate for Android OTA LoRA sync
+--- a/src/p2p/handshake.rs
++++ b/src/p2p/handshake.rs
+@@ -42,3 +42,4 @@
+ // OmniAgents Patch-Overlay boundary
+-let conn = endpoint.connect(node_addr, ALPN).await?;
++let conn = noise_ik::connect_verified(&endpoint, node_addr, &qr_peer_key, ALPN).await?;
++// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback

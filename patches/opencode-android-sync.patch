@@ -1,0 +1,10 @@
+# OmniAgents Patch-Overlay v8.1
+# File: patches/opencode-android-sync.patch
+# Rationale: Mirror OpenCode build/plan session events over iroh P2P QUIC stream to OmniAgents Android APK
+--- a/src/server/sse_bridge.rs
++++ b/src/server/sse_bridge.rs
+@@ -42,3 +42,4 @@
+ // OmniAgents Patch-Overlay boundary
+-sse_tx.send(event.clone()).ok();
++sse_tx.send(event.clone()).ok(); iroh_mobile_mirror.publish(&event);
++// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback

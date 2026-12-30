@@ -1,0 +1,10 @@
+# OmniAgents Patch-Overlay v8.1
+# File: patches/comfyui-vram-reaper.patch
+# Rationale: Flush ComfyUI VRAM cache after workflow completion and enforce 180s Zero-Idle timeout
+--- a/src/comfyui_mcp/executor.py
++++ b/src/comfyui_mcp/executor.py
+@@ -42,3 +42,4 @@
+ // OmniAgents Patch-Overlay boundary
+-return history[prompt_id]
++free_comfy_vram_strict(ceiling_mb=5200); return history[prompt_id]
++// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback

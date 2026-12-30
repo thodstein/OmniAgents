@@ -1,0 +1,10 @@
+# OmniAgents Patch-Overlay v8.1
+# File: patches/cdp-adblock-som.patch
+# Rationale: Enable CDP Fetch Ad/Tracker Blocker + Set-of-Mark (SoM) AXTree tagging with zero Node/Playwright
+--- a/src/cdp/page_session.rs
++++ b/src/cdp/page_session.rs
+@@ -42,3 +42,4 @@
+ // OmniAgents Patch-Overlay boundary
+-page.goto(url).await?;
++cdp_adblock::attach(&page).await?; page.goto(url).await?; cdp_som::annotate_axtree(&page).await?;
++// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback

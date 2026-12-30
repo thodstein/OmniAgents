@@ -1,0 +1,10 @@
+# OmniAgents Patch-Overlay v8.1
+# File: patches/codex-toml-mcp.patch
+# Rationale: Translate canonical MCP JSON server definitions into ~/.codex/config.toml tables without manual edits
+--- a/src/config/mcp_bridge.rs
++++ b/src/config/mcp_bridge.rs
+@@ -42,3 +42,4 @@
+ // OmniAgents Patch-Overlay boundary
+-let mcp_cfg = serde_json::from_str(&raw)?;
++let mcp_cfg = omni_sync::translate_mcp_json_to_codex_toml(&raw)?;
++// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback

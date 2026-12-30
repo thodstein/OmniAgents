@@ -1,0 +1,24 @@
+{
+  "schema": "omni-archive/v8.1",
+  "hashAlgorithm": "blake3",
+  "entries": [
+    {
+      "id": "arch-init-01",
+      "kind": "app_release",
+      "name": "OmniAgents",
+      "version": "v8.0.4",
+      "archivePath": "archive/releases/omniagents-v8.0.4.omnimod",
+      "blake3": "8d99320a0026fab015adab491a7faf2cc6479c0984fb2d0a7357b737e0420bd1",
+      "archivedAt": "2026-12-28T18:20:00Z"
+    },
+    {
+      "id": "arch-init-02",
+      "kind": "lora_adapter",
+      "name": "lora-rust-v1.gguf",
+      "version": "1.0.2",
+      "archivePath": "archive/loras/lora-rust-1.0.2.gguf",
+      "blake3": "0e3205175af1d7a57caa0222c90a641ee70d9b54851950291e6d8bfd77e09c23",
+      "archivedAt": "2026-12-29T03:15:00Z"
+    }
+  ]
+}

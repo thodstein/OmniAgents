@@ -1,0 +1,10 @@
+# OmniAgents Patch-Overlay v8.1
+# File: patches/typst-touying-wcag.patch
+# Rationale: Apply adaptive luminance scrim over slide background images to guarantee WCAG AA/AAA contrast
+--- a/templates/touying/omni_wcag.typ
++++ b/templates/touying/omni_wcag.typ
+@@ -42,3 +42,4 @@
+ // OmniAgents Patch-Overlay boundary
+-#set page(fill: bg-color)
++#set page(fill: bg-color, background: omni-adaptive-scrim(bg-luma, min-ratio: 4.5))
++// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback

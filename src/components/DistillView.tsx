@@ -31,10 +31,12 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
     pkg: PortableDistillPackage;
     targetModel: TargetModelFamily;
     compiled: Array<{ id: string; kind: string; renderedPrompt: string }>;
+    diskBundle?: { archivePath: string; bytes: number };
   } | null>(null);
 
   // Training & Shadow Exam state
   const [examResult, setExamResult] = useState<ShadowExamResult | null>(null);
+  const [sidecarSmoke, setSidecarSmoke] = useState<{ ok: boolean; output?: Record<string, unknown>; error?: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -74,13 +76,15 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
         pkg: PortableDistillPackage;
         targetModel: TargetModelFamily;
         compiled: Array<{ id: string; kind: string; renderedPrompt: string }>;
+        diskBundle?: { archivePath: string; bytes: number };
       }>('/api/distill/recompile', {
         targetModel: targetTemplate,
         testAirgapViolation,
       });
       setCompiledResult(res);
+      const diskNote = res.diskBundle ? ` Записан реальный архив: ${res.diskBundle.archivePath} (${res.diskBundle.bytes} Б).` : '';
       setNotice(
-        `Пакет ${res.pkg.filename} (${res.pkg.recordCount} записей, включая ${res.pkg.replayBufferCount} Replay Buffer 25%) перекомпилирован под шаблон ${res.targetModel}.`,
+        `Пакет ${res.pkg.filename} (${res.pkg.recordCount} записей, включая ${res.pkg.replayBufferCount} Replay Buffer 25%) перекомпилирован под шаблон ${res.targetModel}.${diskNote}`,
       );
     } catch (err) {
       setError((err as Error).message);
@@ -110,12 +114,17 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
         const res = await apiPost<{ message: string }>('/api/distill/train-and-exam', { preemptTest: true });
         setNotice(res.message);
       } else {
-        const res = await apiPost<{ exam: ShadowExamResult; lora: { filename: string } }>('/api/distill/train-and-exam', {
+        const res = await apiPost<{
+          exam: ShadowExamResult;
+          lora: { filename: string };
+          sidecarResult?: { ok: boolean; output?: Record<string, unknown>; error?: string };
+        }>('/api/distill/train-and-exam', {
           baseModel: modelInfo.baseModel,
           template: targetTemplate,
           domain: domainTag,
         });
         setExamResult(res.exam);
+        setSidecarSmoke(res.sidecarResult ?? null);
         setNotice(`Контур 2 QLoRA (<=5.2 ГБ VRAM) завершён -> ${res.lora.filename}. ${res.exam.verdict}`);
       }
       await onRefresh();
@@ -246,6 +255,12 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
               </div>
             </div>
           </div>
+        )}
+
+        {sidecarSmoke && (
+          <pre className="p-3 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 text-[11px] font-mono overflow-x-auto text-emerald-700 dark:text-emerald-400">
+            {`python3 sidecar/omni-distill-trainer/trainer.py --smoke (${sidecarSmoke.ok ? 'EXIT 0' : 'FAIL'}):\n${JSON.stringify(sidecarSmoke.output ?? sidecarSmoke.error, null, 2)}`}
+          </pre>
         )}
       </section>
 

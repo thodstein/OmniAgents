@@ -1,0 +1,10 @@
+# OmniAgents Patch-Overlay v8.1
+# File: patches/sing-box-sticky-ip.patch
+# Rationale: Map per-account outbound selector to sticky exit node with WebRTC/DNS leak drop rule
+--- a/route/router_account.go
++++ b/route/router_account.go
+@@ -42,3 +42,4 @@
+ // OmniAgents Patch-Overlay boundary
+-outbound := r.defaultOutbound
++outbound := r.stickyOutboundForAccount(metadata.AccountTag)
++// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback

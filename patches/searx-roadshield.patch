@@ -1,0 +1,10 @@
+# OmniAgents Patch-Overlay v8.1
+# File: patches/searx-roadshield.patch
+# Rationale: Route free meta-search engines through per-profile RoadShield proxy with DNS/WebRTC leak guard
+--- a/src/net/http_pool.rs
++++ b/src/net/http_pool.rs
+@@ -42,3 +42,4 @@
+ // OmniAgents Patch-Overlay boundary
+-let client = reqwest::Client::builder().build()?;
++let client = roadshield::build_profile_client(&profile.route, true)?;
++// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback

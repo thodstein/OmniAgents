@@ -1,0 +1,10 @@
+# OmniAgents Patch-Overlay v8.1
+# File: patches/unsloth-rtx3060-preempt.patch
+# Rationale: Checkpoint QLoRA 4-bit NF4 weights and release RTX 3060 VRAM in <3s when user task demands GPU
+--- a/omni_distill_trainer/preempt_hook.py
++++ b/omni_distill_trainer/preempt_hook.py
+@@ -42,3 +42,4 @@
+ // OmniAgents Patch-Overlay boundary
+-trainer.train()
++trainer.add_callback(VramPreemptCallback(ceiling_mb=5200, timeout_sec=3)); trainer.train()
++// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback

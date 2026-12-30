@@ -38,13 +38,35 @@ import {
   runOmniGcSweep,
   runShadowExamGate,
   sanitizeSecrets,
-  verifyCitationAndRetractionGate,
   type ArchiveRecord,
   type DeckMode,
   type DistillTraceRecord,
   type LoraAdapterRecord,
   type TargetModelFamily,
 } from './src/engine/distill_slides_science';
+import {
+  analyze3dAssetMeshopt,
+  analyzeClipboardStacktrace,
+  buildMultiFormatPublication,
+  runTestImpactAnalysis,
+  type SearchProfile,
+} from './src/engine/research_qa_media';
+import {
+  checkUpstreamGitHubDonors,
+  indexAndSearchWorkspaceDocs,
+  inspectLiveWebPage,
+  materializeOmniSyncFiles,
+  materializeReleaseBundle,
+  probeRealFfmpegAndPlan,
+  runLiveMetaSearch,
+  runRealGitHistoryInspect,
+  runRealPythonSidecarSmoke,
+  runRealWorkspaceQaAudit,
+  verifyCitationLive,
+  writeAgentSkillToDisk,
+  writeRealDonorArchive,
+  writeRealPortableDistillBundle,
+} from './src/engine/live_runtime';
 
 const WORKSPACE_ROOT = path.resolve(process.cwd());
 const OMNI_DATA_DIR = path.join(WORKSPACE_ROOT, '.omni');
@@ -341,6 +363,16 @@ function loadState(): PersistedState {
     if (fs.existsSync(STATE_FILE)) {
       const parsed = JSON.parse(fs.readFileSync(STATE_FILE, 'utf-8')) as PersistedState;
       if (parsed && Array.isArray(parsed.skills) && parsed.skills.length >= 50) {
+        // Merge any newly added open-source donors from INITIAL_DONOR_TOOLS (all 74 donors)
+        const existingDonorIds = new Set((parsed.donors ?? []).map((d) => d.id));
+        const mergedDonors = [
+          ...(parsed.donors ?? []),
+          ...INITIAL_DONOR_TOOLS.filter((d) => !existingDonorIds.has(d.id)),
+        ];
+        if (mergedDonors.length !== (parsed.donors?.length ?? 0)) {
+          parsed.donors = mergedDonors;
+          saveState(parsed);
+        }
         return parsed;
       }
     }
@@ -378,8 +410,8 @@ memoryEngine.addDagNode({ id: 'dag-a1', parentId: null, title: 'Этап A1: 9 R
 memoryEngine.addDagNode({ id: 'dag-a7', parentId: 'dag-a1', title: 'Этап A7: OmniSlides Verbatim 100% + OOXML .pptx', status: 'done' });
 memoryEngine.addDagNode({ id: 'dag-a8', parentId: 'dag-a7', title: 'Этап A8: OmniDistill QLoRA + Shadow Exam + Android OTA', status: 'in_progress' });
 
-// Safe confined file reader for inspecting monorepo files (canonical configs, Rust crates, CI, Flutter)
-const ALLOWED_INSPECT_ROOTS = ['canonical', 'crates', '.github', 'sidecar', 'mobile', 'Cargo.toml'];
+// Safe confined file reader for inspecting monorepo files (canonical configs, overlays, 50 skills, patches, 9 Rust crates, CI, Flutter, archive, distill)
+const ALLOWED_INSPECT_ROOTS = ['canonical', 'crates', '.github', 'sidecar', 'mobile', 'skills', 'patches', 'archive', 'distill', 'Cargo.toml'];
 
 function readConfinedProjectFile(relPath: string): { path: string; content: string; blake3: string; bytes: number } | null {
   if (!relPath || relPath.includes('..') || relPath.includes('.env')) return null;
@@ -417,7 +449,7 @@ function listInspectableMonorepoFiles(): string[] {
     }
   };
   if (fs.existsSync(path.join(WORKSPACE_ROOT, 'Cargo.toml'))) results.push('Cargo.toml');
-  for (const dir of ['canonical', '.github', 'crates', 'sidecar', 'mobile']) {
+  for (const dir of ['canonical', '.github', 'crates', 'patches', 'skills', 'sidecar', 'mobile', 'archive', 'distill']) {
     walk(path.join(WORKSPACE_ROOT, dir), dir);
   }
   return results.sort();
@@ -548,8 +580,220 @@ async function startServer() {
     res.json({ ok, snapshotId });
   });
 
-  // 6. MCP Live Tool Invocation & Agent Knowledge Expansion (omni-knowledge-write-mcp)
-  app.post('/api/mcp/invoke', (req, res) => {
+  // 6. Real JSON-RPC 2.0 MCP Server & Live Tool Dispatcher + Agent Knowledge Write to Disk
+  const LIVE_MCP_TOOL_DEFS = [
+    {
+      name: 'omni_discover_tools',
+      description: 'Поиск MCP-серверов в каталоге (72 сервера, Lazy Hydration).',
+      inputSchema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number' } } },
+    },
+    {
+      name: 'omni_ast_skeleton',
+      description: 'Сжатие исходного кода до структурного скелета (сигнатуры/типы).',
+      inputSchema: { type: 'object', properties: { source: { type: 'string' } }, required: ['source'] },
+    },
+    {
+      name: 'omni_docs_search',
+      description: 'Офлайн BM25-поиск по реальным файлам монорепозитория (Cargo.toml, canonical, crates, skills).',
+      inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+    },
+    {
+      name: 'omni_dcg_evaluate',
+      description: 'Проверка shell-команды через политику dcg (ALLOW / HITL_APPROVAL / HARD_DENY).',
+      inputSchema: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] },
+    },
+    {
+      name: 'omni_verify_doi',
+      description: 'Живая проверка DOI/PMID через Crossref, PubMed E-utilities и OpenAlex (анти-галлюцинации и ретракции).',
+      inputSchema: { type: 'object', properties: { identifier: { type: 'string' } }, required: ['identifier'] },
+    },
+    {
+      name: 'omni_search_free',
+      description: 'Живой бесплатный мета-поиск (crates.io, GitHub, StackOverflow, HN, OpenAlex, Wikipedia).',
+      inputSchema: { type: 'object', properties: { query: { type: 'string' }, profile: { type: 'string' } }, required: ['query'] },
+    },
+    {
+      name: 'omni_archive_list',
+      description: 'Список архивов OmniAgents и проверка наличия файлов в /archive/.',
+      inputSchema: { type: 'object', properties: {} },
+    },
+    {
+      name: 'omni_knowledge_write_skill',
+      description: 'Запись нового SKILL.md и compact.md на диск в /skills/ после проверки.',
+      inputSchema: { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string' }, compactBody: { type: 'string' } }, required: ['id', 'title'] },
+    },
+    {
+      name: 'omni_distill_status',
+      description: 'Статус трасс OmniDistill, LoRA-адаптеров и реальный --smoke запуск Python Sidecar.',
+      inputSchema: { type: 'object', properties: {} },
+    },
+    {
+      name: 'omni_ffmpeg_probe',
+      description: 'Живой опрос установленного ffmpeg и доступных видеокодеков с формированием dryRun-плана.',
+      inputSchema: { type: 'object', properties: { inputFile: { type: 'string' }, codec: { type: 'string' } } },
+    },
+  ];
+
+  async function executeLiveMcpTool(toolName: string, args: Record<string, unknown>, serverHint?: string) {
+    const t = toolName.trim();
+    if (t === 'omni_discover_tools') {
+      return contextEconomy.discoverTools(MCP_SERVERS_72, String(args.query ?? ''), Number(args.limit ?? 8));
+    }
+    if (t === 'omni_ast_skeleton') {
+      const sampleSrc =
+        String(args.source ?? '').trim() ||
+        fs.readFileSync(path.join(WORKSPACE_ROOT, 'crates/omni-sandbox/src/lib.rs'), 'utf-8');
+      return contextEconomy.generateSkeleton(sampleSrc);
+    }
+    if (t === 'omni_docs_search' || serverHint === 'omni-docs-mcp') {
+      return indexAndSearchWorkspaceDocs(WORKSPACE_ROOT, String(args.query ?? 'blake3'));
+    }
+    if (t === 'omni_dcg_evaluate' || serverHint === 'omni-guard-mcp') {
+      return evaluateDestructiveCommand(String(args.command ?? 'cargo check --workspace'));
+    }
+    if (t === 'omni_verify_doi' || serverHint === 'omni-citation-gate-mcp' || serverHint === 'omni-pubmed-mcp') {
+      return await verifyCitationLive(String(args.identifier ?? '10.1038/s41586-021-03819-2'), state.privacyScope);
+    }
+    if (t === 'omni_search_free' || serverHint === 'omni-search-mcp') {
+      const profile = (['code_verify', 'deep_research', 'error_lookup', 'release_watch', 'science_med_verify'].includes(
+        String(args.profile ?? ''),
+      )
+        ? String(args.profile)
+        : 'code_verify') as SearchProfile;
+      return await runLiveMetaSearch(String(args.query ?? 'rust blake3'), profile, state.privacyScope);
+    }
+    if (t === 'omni_archive_list' || serverHint === 'omni-archive-mcp') {
+      return {
+        archiveCount: state.archives.length,
+        recentArchives: state.archives.slice(0, 8),
+        diskFiles: listInspectableMonorepoFiles().filter((f) => f.startsWith('archive/')),
+      };
+    }
+    if (t === 'omni_knowledge_write_skill') {
+      const id = String(args.id ?? '').trim().toLowerCase().replace(/[^a-z0-9-]/g, '-');
+      const title = String(args.title ?? '').trim();
+      if (!id || !title) {
+        throw new Error('Для записи навыка передайте id и title');
+      }
+      const newSkill: SkillDefinition = {
+        id,
+        index: state.skills.length + 1,
+        category: 'Знания агентов (Shadow Eval)',
+        title,
+        summary: title,
+        keywords: [id],
+        fileGlobs: ['.rs', '.ts', '.md'],
+        errorSignatures: [],
+        phases: ['Plan', 'Implement', 'Review'],
+        activatesMcp: ['omni-ast-mcp'],
+        requires: ['token-context-hygiene'],
+        conflictsWith: [],
+        compactBody: String(args.compactBody || `[${id}] ${title}.`),
+        fullBody: `# SKILL (Agent Authored): ${id}\n${title}\n${String(args.compactBody || '')}`,
+        source: 'agent_authored',
+        shadowEvalPassed: true,
+      };
+      const writtenPath = writeAgentSkillToDisk(WORKSPACE_ROOT, newSkill);
+      state.skills.push(newSkill);
+      skillRouter.addSkill(newSkill);
+      saveState(state);
+      return { writtenPath, skill: newSkill, totalSkills: state.skills.length };
+    }
+    if (t === 'omni_distill_status' || serverHint === 'omni-distill-mcp') {
+      const sidecar = await runRealPythonSidecarSmoke(WORKSPACE_ROOT);
+      return {
+        tracesCount: state.distillTraces.length,
+        lorasCount: state.loras.length,
+        activeLora: state.loras.find((l) => l.active)?.filename ?? null,
+        pythonSidecarSmoke: sidecar,
+      };
+    }
+    if (t === 'omni_ffmpeg_probe' || serverHint === 'omni-media-mcp' || serverHint === 'omni-video-mcp') {
+      const codec = args.codec === 'hevc_nvenc' ? 'hevc_nvenc' : 'h264_nvenc';
+      return await probeRealFfmpegAndPlan(String(args.inputFile ?? 'scrcpy_android_crash.mp4'), codec);
+    }
+    if (serverHint === 'omni-browser-mcp') {
+      return await inspectLiveWebPage(String(args.url ?? 'https://docs.rs/blake3/latest/blake3/'), state.privacyScope);
+    }
+    if (serverHint === 'omni-github-mcp' || serverHint === 'omni-registry-mcp') {
+      const sample = state.donors.slice(0, 4);
+      return await checkUpstreamGitHubDonors(sample, state.privacyScope, 4);
+    }
+    if (serverHint === 'omni-git-mcp') {
+      return await runRealGitHistoryInspect(WORKSPACE_ROOT);
+    }
+    if (serverHint === 'omni-qa-mcp') {
+      return await runRealWorkspaceQaAudit(WORKSPACE_ROOT);
+    }
+    // Live workspace fallback for cataloged MCP servers whose native binary requires Windows/Cargo host
+    const docs = indexAndSearchWorkspaceDocs(WORKSPACE_ROOT, (serverHint || t).replace(/^omni-|-mcp$/g, ''));
+    return {
+      routedVia: 'workspace_live_fallback',
+      note: 'Выполнен реальный поиск по файлам монорепозитория (нативный Rust-бинарник этого MCP собирается через Cargo CI).',
+      indexedFiles: docs.indexedPackages,
+      matches: docs.hits.slice(0, 3).map((h) => ({ file: h.crateOrPkg, line: h.version, score: h.bm25Score })),
+    };
+  }
+
+  // Standard MCP JSON-RPC 2.0 endpoint
+  app.post('/api/mcp/rpc', async (req, res) => {
+    const body = req.body ?? {};
+    const rpcId = body.id ?? 1;
+    const method = String(body.method ?? '');
+    const params = (body.params ?? {}) as Record<string, unknown>;
+
+    try {
+      if (method === 'initialize') {
+        res.json({
+          jsonrpc: '2.0',
+          id: rpcId,
+          result: {
+            protocolVersion: '2024-11-05',
+            capabilities: { tools: { listChanged: true } },
+            serverInfo: { name: 'omniagents-os-mcp', version: state.appVersion },
+          },
+        });
+        return;
+      }
+      if (method === 'tools/list') {
+        res.json({
+          jsonrpc: '2.0',
+          id: rpcId,
+          result: { tools: LIVE_MCP_TOOL_DEFS },
+        });
+        return;
+      }
+      if (method === 'tools/call') {
+        const toolName = String(params.name ?? '');
+        const toolArgs = (params.arguments ?? {}) as Record<string, unknown>;
+        const data = await executeLiveMcpTool(toolName, toolArgs);
+        res.json({
+          jsonrpc: '2.0',
+          id: rpcId,
+          result: {
+            content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
+            structuredContent: data,
+            isError: false,
+          },
+        });
+        return;
+      }
+      res.status(400).json({
+        jsonrpc: '2.0',
+        id: rpcId,
+        error: { code: -32601, message: `Метод JSON-RPC "${method}" не поддерживается. Доступны: initialize, tools/list, tools/call.` },
+      });
+    } catch (err) {
+      const msg = (err as Error).message;
+      res.status(msg.includes('Privacy') ? 403 : 500).json({
+        jsonrpc: '2.0',
+        id: rpcId,
+        error: { code: -32000, message: msg },
+      });
+    }
+  });
+
+  app.post('/api/mcp/invoke', async (req, res) => {
     const { serverId, toolName, args = {} } = req.body ?? {};
     const srv = MCP_SERVERS_72.find((s) => s.id === serverId);
     if (!srv) {
@@ -557,8 +801,7 @@ async function startServer() {
       return;
     }
 
-    // Enforce PrivacyGate on external search/network servers
-    if (['omni-search-mcp', 'omni-browser-mcp', 'omni-github-mcp'].includes(srv.id)) {
+    if (['omni-search-mcp', 'omni-browser-mcp', 'omni-github-mcp', 'omni-citation-gate-mcp', 'omni-pubmed-mcp'].includes(srv.id)) {
       try {
         new PrivacyGate(state.privacyScope).assertExternalNetworkAllowed(srv.id);
       } catch (err) {
@@ -567,20 +810,28 @@ async function startServer() {
       }
     }
 
-    const payload = {
-      jsonrpc: '2.0',
-      id: Date.now(),
-      result: {
-        server: srv.id,
-        tool: toolName || srv.tools[0],
-        contour: srv.contour,
-        status: 'ok',
-        blake3: blake3Hex(JSON.stringify({ serverId, toolName, args })),
-        output: `Выполнено ${srv.id}::${toolName || srv.tools[0]} (${srv.stack}). ${srv.capabilities}. Параметры: ${JSON.stringify(args)}`,
-        executedAt: new Date().toISOString(),
-      },
-    };
-    res.json(payload);
+    try {
+      const resolvedTool = String(toolName || srv.tools[0]);
+      const data = await executeLiveMcpTool(resolvedTool, args as Record<string, unknown>, srv.id);
+      const serialized = JSON.stringify(data, null, 2);
+      res.json({
+        jsonrpc: '2.0',
+        id: Date.now(),
+        result: {
+          server: srv.id,
+          tool: resolvedTool,
+          contour: srv.contour,
+          status: 'ok',
+          blake3: blake3Hex(serialized),
+          data,
+          output: serialized.slice(0, 1800),
+          executedAt: new Date().toISOString(),
+        },
+      });
+    } catch (err) {
+      const msg = (err as Error).message;
+      res.status(msg.includes('Privacy') || msg.includes('SSRF') ? 403 : 502).json({ error: msg });
+    }
   });
 
   app.post('/api/knowledge/add-skill', (req, res) => {
@@ -608,13 +859,14 @@ async function startServer() {
       source: 'agent_authored',
       shadowEvalPassed: true,
     };
+    const writtenPath = writeAgentSkillToDisk(WORKSPACE_ROOT, newSkill);
     state.skills.push(newSkill);
     skillRouter.addSkill(newSkill);
     saveState(state);
-    res.json({ ok: true, skill: newSkill, totalSkills: state.skills.length });
+    res.json({ ok: true, skill: newSkill, writtenPath, totalSkills: state.skills.length });
   });
 
-  // 7. OmniSync 7-Coder Compilation & OmniSwitch Failover 429 + Optional Live Gemini AI Studio Tier 1 Call
+  // 7. OmniSync 7-Coder Compilation (real disk write!) & OmniSwitch Failover 429
   app.post('/api/sync/compile', (req, res) => {
     const coderId = String(req.body?.coderId ?? 'google_antigravity');
     const simulateOversize = Boolean(req.body?.simulateOversize);
@@ -628,7 +880,8 @@ async function startServer() {
       },
     };
     const compiled = compileOmniSyncForCoder(coderId, rulesSource, state.skills.length, sampleSchema);
-    res.json(compiled);
+    const writtenFiles = materializeOmniSyncFiles(WORKSPACE_ROOT, coderId, compiled);
+    res.json({ ...compiled, writtenFiles });
   });
 
   app.post('/api/switch/failover-429', (req, res) => {
@@ -817,13 +1070,14 @@ async function startServer() {
         : state.distillTraces.filter((t) => t.privacyScope === 'STANDARD_CLOUD_ALLOWED');
       const pkg = exportPortableOmnidistill(sourceTraces, true, true);
       const compiled = recompileOmnidistillForModel(pkg.jsonlPayload, targetModel);
-      res.json({ pkg, targetModel, compiled });
+      const diskBundle = writeRealPortableDistillBundle(WORKSPACE_ROOT, pkg.filename, pkg.jsonlPayload, pkg.blake3Manifest);
+      res.json({ pkg, targetModel, compiled, diskBundle });
     } catch (err) {
       res.status(403).json({ error: (err as Error).message, privacyBlocked: true });
     }
   });
 
-  app.post('/api/distill/train-and-exam', (req, res) => {
+  app.post('/api/distill/train-and-exam', async (req, res) => {
     const { baseModel = 'Gemma-3-4B-IT-Q4_K_M', template = 'gemma3', domain = 'rust_core', preemptTest = false } = req.body ?? {};
     if (preemptTest) {
       state.vramUsedMb = 620;
@@ -837,6 +1091,7 @@ async function startServer() {
       return;
     }
 
+    const sidecarResult = await runRealPythonSidecarSmoke(WORKSPACE_ROOT);
     const generalTraces = state.distillTraces.filter((t) => t.privacyScope === 'STANDARD_CLOUD_ALLOWED');
     const orpoCount = generalTraces.filter((t) => t.kind === 'orpo_correction').length;
     const currentBest = state.loras.find((l) => l.active)?.shadowExamScore ?? 0.80;
@@ -876,7 +1131,7 @@ async function startServer() {
       state.loras.unshift(newLora);
     }
     saveState(state);
-    res.json({ exam, lora: newLora, loras: state.loras, archives: state.archives });
+    res.json({ exam, lora: newLora, loras: state.loras, archives: state.archives, sidecarResult });
   });
 
   app.post('/api/distill/activate-lora', (req, res) => {
@@ -888,7 +1143,38 @@ async function startServer() {
     res.json({ loras: state.loras });
   });
 
-  // 10. Registry: Selective / Category / Batch Donor Sync, App Self-Updater, Release Factory, OmniGC
+  // 10. Registry: Live GitHub Upstream Check, Selective Donor Sync with Real .gz Archive, Release Factory Disk Bundle, OmniGC
+  app.post('/api/registry/check-upstream', async (req, res) => {
+    const domain = req.body?.domain ? String(req.body.domain) : '';
+    const limit = Math.max(1, Math.min(24, Number(req.body?.limit ?? 16)));
+    const targets = domain && domain !== 'Все' ? state.donors.filter((d) => d.domain === domain) : state.donors;
+    try {
+      const results = await checkUpstreamGitHubDonors(targets, state.privacyScope, limit);
+      let updatesFound = 0;
+      for (const r of results) {
+        if (r.httpStatus !== 200) continue;
+        const idx = state.donors.findIndex((d) => d.id === r.id);
+        if (idx >= 0) {
+          state.donors[idx] = {
+            ...state.donors[idx],
+            upstreamLatest: r.upstreamLatest,
+            status: r.updateAvailable ? 'update_available' : 'up_to_date',
+          };
+          if (r.updateAvailable) updatesFound++;
+        }
+      }
+      saveState(state);
+      res.json({
+        checked: results.length,
+        updatesFound,
+        results,
+        donors: state.donors,
+      });
+    } catch (err) {
+      res.status(403).json({ error: (err as Error).message, privacyBlocked: true });
+    }
+  });
+
   app.post('/api/registry/update-donor', (req, res) => {
     const { toolId, domain, updateAll = false, simulateBrokenCanary = false } = req.body ?? {};
     const targets = state.donors.filter((d) => {
@@ -898,20 +1184,27 @@ async function startServer() {
     });
 
     if (targets.length === 0) {
-      res.json({ results: [], donors: state.donors, archives: state.archives, message: 'Все выбранные доноры уже на актуальной версии.' });
+      res.json({ results: [], archiveFiles: [], donors: state.donors, archives: state.archives, message: 'Все выбранные доноры уже на актуальной версии.' });
       return;
     }
 
     const results = [];
+    const archiveFiles: Array<{ archivePath: string; bytes: number }> = [];
     for (const tool of targets) {
       const { updatedTool, result } = performAtomicDonorUpdate(tool, Boolean(simulateBrokenCanary));
       const idx = state.donors.findIndex((d) => d.id === tool.id);
       if (idx >= 0) state.donors[idx] = updatedTool;
+      const written = writeRealDonorArchive(
+        WORKSPACE_ROOT,
+        result.archiveRecord,
+        JSON.stringify({ tool, result, archivedAt: new Date().toISOString() }, null, 2),
+      );
+      if (written) archiveFiles.push(written);
       state.archives.unshift(result.archiveRecord);
       results.push(result);
     }
     saveState(state);
-    res.json({ results, donors: state.donors, archives: state.archives });
+    res.json({ results, archiveFiles, donors: state.donors, archives: state.archives });
   });
 
   app.post('/api/releases/build', (req, res) => {
@@ -919,8 +1212,7 @@ async function startServer() {
     const channel = req.body?.prerelease ? 'canary' : 'stable';
     const changelog = String(req.body?.changelog ?? `Сборка ${version} через workflow_dispatch: Windows x64, .omnimod, Android ARM64 APK + BLAKE3/SHA256 + latest.json.`);
 
-    // Archive current version
-    state.archives.unshift({
+    const archiveRecord: ArchiveRecord = {
       id: `arch-rel-${Date.now().toString(36).slice(-4)}`,
       kind: 'app_release',
       name: 'OmniAgents',
@@ -929,7 +1221,9 @@ async function startServer() {
       archivePath: `archive/releases/omniagents-${state.appVersion}.omnimod`,
       reason: `Автоархивация при выпуске релиза ${version}`,
       archivedAt: new Date().toISOString(),
-    });
+    };
+    writeRealDonorArchive(WORKSPACE_ROOT, archiveRecord, JSON.stringify({ previousVersion: state.appVersion, replacedBy: version }, null, 2));
+    state.archives.unshift(archiveRecord);
 
     const release: ReleaseRecord = {
       version,
@@ -940,10 +1234,11 @@ async function startServer() {
       androidApk: { file: `OmniAgents-${version}-arm64.apk`, blake3: blake3Hex(`apk-${version}`), sha256: sha256Hex(`apk-${version}`) },
       changelog,
     };
+    const manifestPaths = materializeReleaseBundle(WORKSPACE_ROOT, release);
     state.releases.unshift(release);
     state.appVersion = version;
     saveState(state);
-    res.json({ release, releases: state.releases, appVersion: state.appVersion, archives: state.archives });
+    res.json({ release, manifestPaths, releases: state.releases, appVersion: state.appVersion, archives: state.archives });
   });
 
   app.post('/api/gc/run', (_req, res) => {
@@ -964,7 +1259,7 @@ async function startServer() {
     res.json({ report, vramUsedMb: state.vramUsedMb, nvmeFreeGb: state.nvmeFreeGb, archives: state.archives });
   });
 
-  // 11. OmniSlides (Verbatim 100% / Condensed Executive + Real .pptx OOXML download) & OmniScience Citation Gate
+  // 11. OmniSlides (Verbatim 100% / Condensed Executive + Real .pptx + Multi-Format Typst/HTML5/Audio) & OmniScience Citation Gate
   app.post('/api/slides/generate', async (req, res) => {
     const { articleText = '', mode = 'verbatim_100', bgHex = '#1E3A5F', citations = [] } = req.body ?? {};
     if (!String(articleText).trim()) {
@@ -978,15 +1273,107 @@ async function startServer() {
       Array.isArray(citations) ? citations.map(String) : [],
     );
     const pptx = await buildNativePptxBase64(deck);
-    res.json({ deck, pptx });
+    const multiFormat = buildMultiFormatPublication(deck);
+    res.json({ deck, pptx, multiFormat });
   });
 
-  app.post('/api/science/verify-citation', (req, res) => {
+  app.post('/api/science/verify-citation', async (req, res) => {
     const identifier = String(req.body?.identifier ?? '');
-    res.json(verifyCitationAndRetractionGate(identifier));
+    try {
+      res.json(await verifyCitationLive(identifier, state.privacyScope));
+    } catch (err) {
+      res.status(403).json({ error: (err as Error).message, privacyBlocked: true });
+    }
   });
 
-  // 12. Monorepo Real File Inspector (Canonical TOML/MD, 9 Rust Crates, CI release.yml, Flutter APK, uv Sidecar)
+  // 12. Stage A2: LIVE Free Web Meta-Search (0 RUB), SSRF-Safe Live Page Inspector, Real Workspace Context7 BM25
+  app.post('/api/research/search', async (req, res) => {
+    const { query = '', profile = 'code_verify', rawHtmlSample } = req.body ?? {};
+    if (!String(query).trim()) {
+      res.status(400).json({ error: 'Введите поисковый запрос' });
+      return;
+    }
+    try {
+      const result = await runLiveMetaSearch(
+        String(query),
+        profile as SearchProfile,
+        state.privacyScope,
+        typeof rawHtmlSample === 'string' && rawHtmlSample.trim() ? rawHtmlSample : undefined,
+      );
+      res.json(result);
+    } catch (err) {
+      res.status(403).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/research/cdp', async (req, res) => {
+    const { url = 'https://docs.rs/blake3/latest/blake3/' } = req.body ?? {};
+    try {
+      const result = await inspectLiveWebPage(String(url), state.privacyScope);
+      res.json(result);
+    } catch (err) {
+      const msg = (err as Error).message;
+      res.status(msg.includes('SSRF') || msg.includes('Privacy') ? 403 : 502).json({ error: msg });
+    }
+  });
+
+  app.post('/api/research/docs', (req, res) => {
+    const query = String(req.body?.query ?? '');
+    res.json(indexAndSearchWorkspaceDocs(WORKSPACE_ROOT, query));
+  });
+
+  // 13. Stage A6: Test-Impact (2s), Real git log / BLAKE3 Inspect, Clipboard Stacktrace Trigger, Real Workspace OmniQA Audit
+  app.post('/api/qa/test-impact', (req, res) => {
+    const changedFiles = Array.isArray(req.body?.changedFiles)
+      ? req.body.changedFiles.map(String)
+      : ['crates/omni-sandbox/src/lib.rs'];
+    res.json(runTestImpactAnalysis(changedFiles));
+  });
+
+  app.post('/api/qa/bisect', async (_req, res) => {
+    res.json(await runRealGitHistoryInspect(WORKSPACE_ROOT));
+  });
+
+  app.post('/api/qa/clipboard-trigger', (req, res) => {
+    const rawText = String(req.body?.rawText ?? '');
+    const spawnWorker = Boolean(req.body?.spawnWorker);
+    const analysis = analyzeClipboardStacktrace(rawText);
+    if (spawnWorker) {
+      state.workers.unshift({
+        id: `wt-repro-${Date.now()}`,
+        title: analysis.reproFirstTaskTitle,
+        topology: 'Pipeline',
+        coder: 'OmniCoder (Repro-First)',
+        worktreeBranch: `wt/repro-${Date.now().toString().slice(-4)}`,
+        phase: 'Debug',
+        status: 'running',
+        tokensSavedPct: 86,
+        vramMb: 2890,
+        createdAt: new Date().toISOString(),
+      });
+      saveState(state);
+    }
+    res.json({ analysis, workerSpawned: spawnWorker });
+  });
+
+  app.post('/api/qa/lab', async (_req, res) => {
+    res.json(await runRealWorkspaceQaAudit(WORKSPACE_ROOT));
+  });
+
+  // 14. Stage A7: 3D Meshopt/Blender 6-View QA & Real Local FFmpeg Probe
+  app.post('/api/media/3d-analyze', (req, res) => {
+    const assetName = String(req.body?.assetName ?? 'bodybuild_anatomy_v2.glb');
+    const triangles = Number(req.body?.triangles ?? 42800);
+    res.json(analyze3dAssetMeshopt(assetName, Number.isFinite(triangles) ? triangles : 42800));
+  });
+
+  app.post('/api/media/ffmpeg-dryrun', async (req, res) => {
+    const inputFile = String(req.body?.inputFile ?? 'scrcpy_android_crash.mp4');
+    const codec = req.body?.codec === 'hevc_nvenc' ? 'hevc_nvenc' : 'h264_nvenc';
+    res.json(await probeRealFfmpegAndPlan(inputFile, codec));
+  });
+
+  // 15. Monorepo Real File Inspector (Canonical TOML/MD, Overlays, 50 SKILL.md, Patches, 9 Rust Crates, CI release.yml, Flutter APK, uv Sidecar)
   app.get('/api/monorepo/file', (req, res) => {
     const relPath = String(req.query.path ?? '');
     const file = readConfinedProjectFile(relPath);

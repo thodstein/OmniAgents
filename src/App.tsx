@@ -8,6 +8,7 @@ import {
   Menu,
   Moon,
   Presentation,
+  Search,
   Smartphone,
   Sun,
   Terminal,
@@ -16,6 +17,7 @@ import {
 import { apiGet, type OmniAppState } from './api/client';
 import { FleetView } from './components/FleetView';
 import { CoderEconomyView } from './components/CoderEconomyView';
+import { ResearchQaLabView } from './components/ResearchQaLabView';
 import { McpSkillsView } from './components/McpSkillsView';
 import { SyncSwitchView } from './components/SyncSwitchView';
 import { DistillView } from './components/DistillView';
@@ -23,16 +25,17 @@ import { ReleasesRegistryView } from './components/ReleasesRegistryView';
 import { StudioScienceView } from './components/StudioScienceView';
 import { MobileApkView } from './components/MobileApkView';
 
-type TabId = 'fleet' | 'coder' | 'mcp' | 'sync' | 'distill' | 'releases' | 'studio' | 'mobile';
+type TabId = 'fleet' | 'coder' | 'research_qa' | 'mcp' | 'sync' | 'distill' | 'releases' | 'studio' | 'mobile';
 
 const NAV_ITEMS: Array<{ id: TabId; label: string; breadcrumb: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'fleet', label: 'Флот и Рой', breadcrumb: 'Оркестратор / Флот и 48 фич', icon: Layers },
   { id: 'coder', label: 'OmniCoder и Контекст', breadcrumb: 'Ядро / SkillRouter v2 и Экономия', icon: Terminal },
+  { id: 'research_qa', label: 'Поиск, CDP и OmniQA', breadcrumb: 'Этапы A2 & A6 / Поиск, Context7, QA Lab', icon: Search },
   { id: 'mcp', label: 'MCP и 50 Навыков', breadcrumb: 'Инструменты / 72 MCP и SKILL.md', icon: Blocks },
   { id: 'sync', label: 'OmniSync и Сеть', breadcrumb: 'Кодеры / OmniSync, Switch, RoadShield', icon: Cpu },
   { id: 'distill', label: 'OmniDistill Trainer', breadcrumb: 'Модели / Дистилляция и LoRA', icon: FlaskConical },
-  { id: 'releases', label: 'Релизы, Доноры и GC', breadcrumb: 'Реестр / Release Factory и Архив', icon: HardDriveDownload },
-  { id: 'studio', label: 'Презентации и Наука', breadcrumb: 'Студия / OmniSlides и MedVerify', icon: Presentation },
+  { id: 'releases', label: 'Релизы, Доноры и GC', breadcrumb: 'Реестр / Release Factory и 74 донора', icon: HardDriveDownload },
+  { id: 'studio', label: 'Студия, 3D и Наука', breadcrumb: 'Студия / OmniSlides, 3D/Видео и MedVerify', icon: Presentation },
   { id: 'mobile', label: 'Android APK Пульт', breadcrumb: 'Мобильный клиент / OmniAgents APK', icon: Smartphone },
 ];
 
@@ -216,6 +219,7 @@ export default function App() {
             <>
               {activeTab === 'fleet' && <FleetView state={state} onRefresh={fetchState} onNavigateTab={handleNavigate} />}
               {activeTab === 'coder' && <CoderEconomyView state={state} onRefresh={fetchState} />}
+              {activeTab === 'research_qa' && <ResearchQaLabView state={state} onRefresh={fetchState} />}
               {activeTab === 'mcp' && <McpSkillsView state={state} onRefresh={fetchState} />}
               {activeTab === 'sync' && <SyncSwitchView state={state} onRefresh={fetchState} />}
               {activeTab === 'distill' && <DistillView state={state} onRefresh={fetchState} />}

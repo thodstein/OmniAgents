@@ -11,7 +11,7 @@ interface Props {
 export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
   const [selectedCoder, setSelectedCoder] = useState('google_antigravity');
   const [simulateOversize, setSimulateOversize] = useState(true);
-  const [compiled, setCompiled] = useState<CompiledCoderOutput | null>(null);
+  const [compiled, setCompiled] = useState<(CompiledCoderOutput & { writtenFiles?: Array<{ path: string; bytes: number; blake3: string }> }) | null>(null);
   const [switchMsg, setSwitchMsg] = useState<string | null>(null);
 
   // Live Google AI Studio / Gemini Tier 1 console
@@ -21,7 +21,7 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
   const [geminiLoading, setGeminiLoading] = useState(false);
 
   const handleCompile = async () => {
-    const res = await apiPost<CompiledCoderOutput>('/api/sync/compile', {
+    const res = await apiPost<CompiledCoderOutput & { writtenFiles?: Array<{ path: string; bytes: number; blake3: string }> }>('/api/sync/compile', {
       coderId: selectedCoder,
       simulateOversize,
     });
@@ -138,6 +138,16 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
             {compiled.warnings.map((w, i) => (
               <div key={i} className="text-xs text-amber-700 dark:text-amber-400">{w}</div>
             ))}
+            {compiled.writtenFiles && compiled.writtenFiles.length > 0 && (
+              <div className="p-2.5 rounded bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-xs font-mono text-emerald-800 dark:text-emerald-200 space-y-0.5">
+                <div className="font-sans font-semibold">Записано на диск (.omni/synced/{compiled.coderId}/):</div>
+                {compiled.writtenFiles.map((wf) => (
+                  <div key={wf.path}>
+                    {wf.path} · {wf.bytes} Б · BLAKE3 {wf.blake3.slice(0, 12)}…
+                  </div>
+                ))}
+              </div>
+            )}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
               {compiled.files.map((f) => (
                 <div key={f.path} className="rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F17] p-3">

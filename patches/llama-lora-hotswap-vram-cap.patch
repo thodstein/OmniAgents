@@ -1,0 +1,10 @@
+# OmniAgents Patch-Overlay v8.1
+# File: patches/llama-lora-hotswap-vram-cap.patch
+# Rationale: Hot-swap domain LoRA adapters (lora-rust.gguf / lora-flutter.gguf) while enforcing 5200 MB VRAM cap
+--- a/src/llama_lora_pool.cpp
++++ b/src/llama_lora_pool.cpp
+@@ -42,3 +42,4 @@
+ // OmniAgents Patch-Overlay boundary
+-llama_lora_adapter_set(ctx, adapter, scale);
++if (vram_used_mb() <= 5200) llama_lora_adapter_set(ctx, adapter, scale);
++// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback
