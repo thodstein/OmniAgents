@@ -1,0 +1,41 @@
+# skill-router.toml — OmniSkillRouter v2 (<15ms, 6 Signals, 50 Skills)
+
+[router]
+latency_budget_ms = 15
+max_active_skills = 5
+max_active_mcp_tools = 10
+meta_tool = "omni_discover_tools"
+bm25_engine = "tantivy"
+vector_engine = "sqlite-vec"
+shadow_eval_required = true
+
+[signals]
+repo_fingerprint_weight = 0.22
+active_diff_globs_weight = 0.20
+semantic_intent_weight = 0.25
+lifecycle_phase_weight = 0.13
+error_signature_weight = 0.15
+coder_tier_adaptation_weight = 0.05
+
+[prompt_cache_guard]
+freeze_static_prefix = true
+static_layers = ["AGENTS.core.md", "contract_freeze.md"]
+dynamic_suffix_only = true
+
+[budget_runway_guard]
+max_steps = 40
+max_tokens = 250000
+max_duration_minutes = 30
+pause_on_limit = true
+require_hitl_resume = true
+
+[phase_bundles]
+explore = ["arch-spec-to-contract", "token-context-hygiene", "offline-knowledge-packing"]
+plan = ["arch-spec-to-contract", "spec-traceability-guard", "api-contract-mocking"]
+implement = ["rust-systems-strict", "flutter-rust-bridge-ui", "crypto-sqlcipher-zeroize"]
+debug = ["root-cause-debugger", "git-bisect-archaeology", "win-crashdump-forensics"]
+verify = ["mutation-property-testing", "windows-uia-desktop-qa", "visual-golden-regression"]
+review = ["cross-model-reviewer", "security-redteam-audit", "ai-slop-cleanup-refactor"]
+release = ["release-factory-ci", "release-omnimod-factory", "archive-version-governance"]
+presentations = ["slides-verbatim-lossless", "slides-executive-storytelling", "slides-visual-bg-wcag", "diagram-chart-visualizer"]
+distillation = ["local-model-distillation", "dataset-curation-orpo", "lora-gguf-mobile-deploy", "model-migration-retrain"]

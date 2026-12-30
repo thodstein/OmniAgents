@@ -1,0 +1,68 @@
+# sync-policy.toml — OmniSync Compiler & 7-Coder Adapter Rules (v8.1)
+
+[compiler]
+base_contract = "AGENTS.core.md"
+stack_overlays_dir = "overlays/stack"
+coder_overlays_dir = "overlays/coder"
+merge_strategy = "three_way_merge"
+token_budget_max_window_pct = 10
+adopt_existing_rules = true
+
+[coders.omnicoder]
+mode = "native_harness"
+config_format = "canonical_registry"
+supports_lora_hot_swap = true
+max_context_overhead_tokens = 1200
+
+[coders.opencode]
+mode = "acp_http_sse"
+rules_file = "AGENTS.md"
+config_file = "opencode.json"
+skills_dir = ".opencode/skills/"
+modes = ["build", "plan"]
+android_bidirectional_sync = true
+
+[coders.claude_code]
+mode = "acp_json_stream"
+rules_file = "CLAUDE.md"
+settings_file = ".claude/settings.json"
+skills_dir = ".claude/skills/"
+mcp_file = ".mcp.json"
+hooks = ["PreToolUse", "PostToolUse", "Stop"]
+
+[coders.openai_codex]
+mode = "codex_acp_app_server"
+rules_file = "AGENTS.md"
+config_file = "~/.codex/config.toml"
+translate_mcp_json_to_toml = true
+windows_sandbox = true
+reasoning_effort_levels = ["low", "medium", "high"]
+
+[coders.gemini_cli]
+mode = "acp_experimental"
+rules_file = "GEMINI.md"
+settings_file = ".gemini/settings.json"
+sanitize_json_schema_strip = ["$ref", "oneOf", "anyOf", "additionalProperties", "default"]
+
+[coders.google_ai_studio]
+mode = "generative_language_api"
+key_pool_strategy = "round_robin"
+track_quotas = ["rpm", "rpd", "tpm"]
+tier_role = "tier_1_fast_vision_ocr"
+
+[coders.google_antigravity]
+mode = "agy_cli_ide"
+rules_file = "AGENTS.md"
+rules_split_dir = ".agents/rules/"
+skills_dir = ".agents/skills/"
+mcp_file = "~/.gemini/config/mcp_config.json"
+max_rule_bytes = 24576
+max_skills_count = 128
+sync_permissions = ["Allow", "Ask", "Deny"]
+
+[coders.local_omnimodels]
+mode = "llama_cpp_native"
+backends = ["cuda", "vulkan", "arm64"]
+vram_ceiling_mb = 5200
+compact_skill_max_tokens = 1200
+offline_only = true

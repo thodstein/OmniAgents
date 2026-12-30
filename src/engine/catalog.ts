@@ -1,0 +1,385 @@
+export type LifecyclePhase =
+  | 'Explore'
+  | 'Plan'
+  | 'Implement'
+  | 'Debug'
+  | 'Verify'
+  | 'Review'
+  | 'Release';
+
+export type CoderTier = 'Tier0Local' | 'Tier1Fast' | 'Tier2Frontier';
+
+export interface SkillDefinition {
+  id: string;
+  index: number;
+  category: string;
+  title: string;
+  summary: string;
+  keywords: string[];
+  fileGlobs: string[];
+  errorSignatures: string[];
+  phases: LifecyclePhase[];
+  activatesMcp: string[];
+  requires: string[];
+  conflictsWith: string[];
+  compactBody: string;
+  fullBody: string;
+  source: 'core_pack' | 'agent_authored';
+  shadowEvalPassed: boolean;
+}
+
+export interface McpServerDefinition {
+  id: string;
+  domainId: number;
+  domainName: string;
+  contour: 1 | 2;
+  stack: string;
+  capabilities: string;
+  tools: string[];
+}
+
+export interface AutonomyFeature {
+  id: number;
+  group: string;
+  title: string;
+  description: string;
+  targetTab: string;
+}
+
+export interface DonorToolRecord {
+  id: string;
+  domain: string;
+  domainLabel: string;
+  upstreamRepo: string;
+  contour: 1 | 2;
+  integration: string;
+  whatWeTake: string;
+  pinnedVersion: string;
+  upstreamLatest: string;
+  customPatches: string[];
+  smokeTestCmd: string;
+  blake3: string;
+  status: 'up_to_date' | 'update_available' | 'rolled_back';
+  lastCheckedAt: string;
+}
+
+export interface CoderPlatformDefinition {
+  id: string;
+  name: string;
+  connectionMode: string;
+  configFiles: string[];
+  adaptationSummary: string;
+  tier: CoderTier;
+  maxRuleBytes?: number;
+  maxSkills?: number;
+}
+
+// Complete 50 SKILL.md Core Pack (exact 1-50 from Spec v8.1 Section 4)
+const RAW_SKILLS: Array<[number, string, string, string, string[], string[], string[], LifecyclePhase[], string[]]> = [
+  // 1-3 Architecture & Hygiene
+  [1, 'arch-spec-to-contract', 'Архитектура и гигиена', 'Трансляция ТЗ в строгий Contract Freeze, трейты и схемы', ['spec', 'contract', 'architecture', 'schema', 'тз', 'контракт'], ['Cargo.toml', 'schema', '.md'], [], ['Explore', 'Plan'], ['omni-spec-mcp', 'omni-ast-mcp']],
+  [2, 'spec-traceability-guard', 'Архитектура и гигиена', 'Трассировка требований [REQ-ID] через tracey без потерь', ['tracey', 'req-id', 'traceability', 'требования'], ['.rs', '.md'], ['REQ-MISSING'], ['Plan', 'Verify', 'Review'], ['omni-spec-mcp', 'omni-fs-mcp']],
+  [3, 'token-context-hygiene', 'Архитектура и гигиена', '8-уровневая экономия токенов (Prompt Cache, .skeleton, rtk, Spill)', ['token', 'context', 'skeleton', 'rtk', 'spill', 'экономия'], ['.rs', '.ts'], [], ['Explore', 'Plan', 'Implement'], ['omni-ast-mcp', 'omni-memory-mcp']],
+
+  // 4-10 Rust / Win32 / Flutter / Android
+  [4, 'rust-systems-strict', 'Rust / Win32 / Flutter / Android', 'Pure Rust 2021, 0 unwrap/expect, thiserror, lifetimes и borrow checker', ['rust', 'cargo', 'clippy', 'lifetime', 'borrow', 'ownership'], ['.rs', 'Cargo.toml'], ['E0597', 'E0382', 'E0502', 'clippy::unwrap_used'], ['Implement', 'Debug', 'Review'], ['omni-ast-mcp', 'omni-lsp-mcp', 'omni-build-mcp']],
+  [5, 'win32-session0-services', 'Rust / Win32 / Flutter / Android', 'Службы Windows Session 0, Job Objects, Event Viewer и IPC', ['win32', 'session0', 'windows', 'service', 'job object'], ['.rs', 'win32'], ['ERROR_ACCESS_DENIED', 'Win32'], ['Implement', 'Debug'], ['omni-win-sys-mcp', 'omni-build-mcp']],
+  [6, 'win-crashdump-forensics', 'Rust / Win32 / Flutter / Android', 'Анализ Windows crash dumps, PDB-символов и stack trace', ['crash', 'dump', 'minidump', 'pdb', 'access violation'], ['.dmp', '.rs'], ['STATUS_ACCESS_VIOLATION', '0xC0000005'], ['Debug'], ['omni-debug-mcp', 'omni-win-sys-mcp']],
+  [7, 'flutter-rust-bridge-ui', 'Rust / Win32 / Flutter / Android', 'Flutter 3.x + Impeller + flutter_rust_bridge v2 FFI генерация', ['flutter', 'dart', 'frb', 'impeller', 'widget', 'apk'], ['.dart', 'pubspec.yaml'], ['RenderFlex overflow', 'FrbException'], ['Implement', 'Debug'], ['omni-lsp-mcp', 'omni-adb-mcp']],
+  [8, 'ui-design-system-wcag', 'Rust / Win32 / Flutter / Android', 'Дизайн-система omnicore_theme, контраст WCAG AA/AAA и типографика', ['wcag', 'contrast', 'theme', 'ui', 'design', 'дизайн'], ['.dart', '.tsx', '.css'], ['WCAG_FAIL'], ['Plan', 'Implement', 'Review'], ['omni-design-mcp', 'omni-visual-qa-mcp']],
+  [9, 'android-ndk-adb-loop', 'Rust / Win32 / Flutter / Android', 'Сборка ARM64 NDK, Wi-Fi/USB ADB hot-reload и logcat диагностика', ['android', 'ndk', 'adb', 'arm64', 'logcat', 'apk'], ['.dart', 'build.gradle', '.rs'], ['UnsatisfiedLinkError', 'INSTALL_FAILED'], ['Implement', 'Debug', 'Verify'], ['omni-adb-mcp', 'omni-android-qa-mcp']],
+  [10, 'adb-perf-battery-audit', 'Rust / Win32 / Flutter / Android', 'Профилирование dumpsys gfxinfo, jank frames и батареи на Android', ['gfxinfo', 'jank', 'battery', 'perf', 'android'], ['.dart'], ['Choreographer: Skipped'], ['Verify', 'Review'], ['omni-adb-mcp', 'omni-perf-mcp']],
+
+  // 11-17 Protocols, DB, Crypto, Search, Browser
+  [11, 'protocol-quic-p2p-mcp', 'Протоколы, БД, Крипто, Поиск', 'iroh QUIC P2P, Noise_IK спаривание, JSON-RPC 2.0 ACP и MCP', ['quic', 'iroh', 'p2p', 'noise', 'mcp', 'acp'], ['.rs', '.toml'], ['ConnectionReset', 'MCP_TIMEOUT'], ['Plan', 'Implement'], ['omni-net-diag-mcp', 'omni-api-mcp']],
+  [12, 'api-contract-mocking', 'Протоколы, БД, Крипто, Поиск', 'Контрактное тестирование HTTP/gRPC/WS и детерминированные моки', ['api', 'grpc', 'websocket', 'http', 'mock', 'contract'], ['.rs', '.proto', '.ts'], ['429', '503'], ['Plan', 'Verify'], ['omni-api-mcp', 'omni-test-gen-mcp']],
+  [13, 'crypto-sqlcipher-zeroize', 'Протоколы, БД, Крипто, Поиск', 'Master DEK, HKDF-SHA256, SQLCipher, zeroize::Zeroizing и BLAKE3', ['crypto', 'sqlcipher', 'zeroize', 'hkdf', 'blake3', 'encryption', 'крипто'], ['.rs', '.sql'], ['SQLITE_NOTADB', 'ZEROIZE_LEAK'], ['Implement', 'Review'], ['omni-crypto-audit-mcp', 'omni-sec-mcp']],
+  [14, 'db-sqlite-migrations-perf', 'Протоколы, БД, Крипто, Поиск', 'SQLite WAL, FTS5, sqlite-vec индексы, EXPLAIN QUERY PLAN и миграции', ['sqlite', 'fts5', 'sqlite-vec', 'sql', 'migration', 'explain'], ['.sql', '.rs'], ['SQLITE_BUSY', 'SQLITE_LOCKED'], ['Implement', 'Debug'], ['omni-db-mcp', 'omni-perf-mcp']],
+  [15, 'free-web-research-verify', 'Протоколы, БД, Крипто, Поиск', 'Бесплатный мета-поиск (0 ₽) с HTML->Markdown и защитой от injection', ['search', 'web', 'research', 'поиск', 'searxng'], ['.toml'], [], ['Explore', 'Plan'], ['omni-search-mcp', 'omni-docs-mcp']],
+  [16, 'browser-cdp-automation', 'Протоколы, БД, Крипто, Поиск', 'Чистый Rust chromiumoxide CDP, AdBlock, AXTree + Set-of-Mark и HAR', ['browser', 'cdp', 'chromiumoxide', 'axtree', 'som', 'браузер'], ['.rs'], ['CDP_DETACHED'], ['Explore', 'Verify'], ['omni-browser-mcp', 'omni-visual-qa-mcp']],
+  [17, 'offline-knowledge-packing', 'Протоколы, БД, Крипто, Поиск', 'Упаковка документации из lock-файлов в Tantivy + Zstd Offline Packs', ['offline', 'docs', 'context7', 'tantivy', 'zstd', 'lock'], ['Cargo.lock', 'pubspec.lock'], [], ['Explore', 'Release'], ['omni-docs-mcp', 'omni-archive-mcp']],
+
+  // 18-26 Security, Debug, Quality, Perf
+  [18, 'security-redteam-audit', 'Безопасность, Отладка, Качество', 'Red-Team аудит уязвимостей, SSRF, path traversal, gitleaks и PrivacyGate', ['security', 'redteam', 'gitleaks', 'privacy', 'audit', 'безопасность'], ['.rs', '.ts'], ['PrivacyViolation'], ['Review', 'Verify'], ['omni-sec-mcp', 'omni-guard-mcp', 'omni-crypto-audit-mcp']],
+  [19, 'dependency-supply-chain-audit', 'Безопасность, Отладка, Качество', 'Проверка CVE, лицензий и неиспользуемых крейтов (cargo-deny/udeps/bloat)', ['cve', 'cargo-deny', 'supply-chain', 'dependencies', 'bloat'], ['Cargo.toml', 'Cargo.lock', 'package.json'], ['RUSTSEC'], ['Review', 'Release'], ['omni-dep-graph-mcp', 'omni-sec-mcp']],
+  [20, 'root-cause-debugger', 'Безопасность, Отладка, Качество', 'Repro-First отладка: минимальный тест воспроизведения -> фикс первопричины', ['debug', 'bug', 'repro', 'panic', 'отладка', 'ошибка'], ['.rs', '.ts', '.dart'], ['panicked at', 'Error:'], ['Debug'], ['omni-debug-mcp', 'omni-repl-mcp', 'omni-build-mcp']],
+  [21, 'git-bisect-archaeology', 'Безопасность, Отладка, Качество', 'Автоматический git bisect Hunter через gitoxide для поиска регрессий', ['bisect', 'regression', 'git', 'history', 'commit'], ['.git'], [], ['Debug'], ['omni-git-mcp', 'omni-build-mcp']],
+  [22, 'mutation-property-testing', 'Безопасность, Отладка, Качество', 'Property-based тесты (proptest), мутационное тестирование и Test-Impact', ['proptest', 'mutants', 'test', 'impact', 'nextest', 'тесты'], ['.rs', '.test.ts'], ['test result: FAILED'], ['Verify'], ['omni-test-gen-mcp', 'omni-build-mcp']],
+  [23, 'cross-model-reviewer', 'Безопасность, Отладка, Качество', 'Кросс-модельное ревью патчей и Best-of-N арбитраж без предвзятости', ['review', 'best-of-n', 'swarm', 'diff', 'ревью'], ['.rs', '.ts'], [], ['Review'], ['omni-git-mcp', 'omni-switch-mcp']],
+  [24, 'ai-slop-cleanup-refactor', 'Безопасность, Отладка, Качество', 'Вычищение AI slop (tmp_*, dbg!, todo!, мёртвый код) и ast-grep рефакторинг', ['slop', 'cleanup', 'refactor', 'ast-grep', 'gc'], ['.rs', '.ts'], ['dbg!(', 'todo!('], ['Review', 'Release'], ['omni-refactor-mcp', 'omni-gc-mcp']],
+  [25, 'vram-ram-perf-guard', 'Безопасность, Отладка, Качество', 'Контроль потолка <= 5.2 ГБ VRAM RTX 3060, RAM 32 ГБ и Zero-Idle выгрузка', ['vram', 'rtx', '3060', 'gpu', 'oom', 'ram', 'memory'], ['.toml', '.py', '.rs'], ['CUDA out of memory', 'VRAM_CEILING'], ['Implement', 'Verify'], ['omni-perf-mcp', 'omni-gc-mcp']],
+  [26, 'local-llm-prompt-tuning', 'Безопасность, Отладка, Качество', 'Сжатие промптов под compact.md <= 1200 токенов для локальных 3B–8B моделей', ['local', 'llama', 'gguf', 'prompt', 'compact', 'qwen', 'gemma'], ['.md', '.toml'], [], ['Plan', 'Implement'], ['omni-promptlab-mcp', 'omni-distill-mcp']],
+
+  // 27-30 3D, Photo, Video, Releases
+  [27, 'media-3d-cad-mesh-qa', '3D, Фото, Видео, Релизы', 'B-Rep CAD (truck) и оптимизация GLB/glTF через meshopt для Android', ['3d', 'cad', 'glb', 'gltf', 'meshopt', 'truck'], ['.glb', '.gltf', '.step'], [], ['Implement', 'Verify'], ['omni-3d-cad-mcp', 'omni-3d-kit-mcp']],
+  [28, 'media-blender-vlm-loop', '3D, Фото, Видео, Релизы', 'Контур 2 Blender 6 ракурсов, wireframe, X-ray и Turntable Diff для VLM', ['blender', 'turntable', 'wireframe', 'vlm', '3d'], ['.blend', '.glb'], [], ['Implement', 'Verify'], ['omni-blender-mcp', 'omni-visual-qa-mcp']],
+  [29, 'media-photo-video-nvenc', '3D, Фото, Видео, Релизы', 'FFmpeg NVENC (dryRun + Contact-Sheets), resvg, ComfyUI (<=5.2 ГБ) и whisper', ['ffmpeg', 'nvenc', 'video', 'audio', 'comfyui', 'resvg', 'видео'], ['.mp4', '.wav', '.svg'], ['NVENC', 'h264_nvenc'], ['Implement', 'Verify'], ['omni-ffmpeg-mcp', 'omni-image-mcp', 'omni-audio-mcp', 'omni-comfyui-mcp']],
+  [30, 'release-omnimod-factory', '3D, Фото, Видео, Релизы', 'Упаковка подключаемого модуля .omnimod для omnicore_hub с BLAKE3', ['omnimod', 'package', 'release', 'hub'], ['.omnimod', 'Cargo.toml'], [], ['Release'], ['omni-release-factory-mcp', 'omni-archive-mcp']],
+
+  // 31-35 Autonomous QA & Cross-Repo
+  [31, 'windows-uia-desktop-qa', 'Автономный QA и Кросс-репо', 'Автономное UI-тестирование Windows через uiautomation-rs и xcap', ['uia', 'windows', 'desktop', 'xcap', 'qa'], ['.rs'], [], ['Verify'], ['omni-uia-win-mcp', 'omni-visual-qa-mcp']],
+  [32, 'android-chaos-offline-qa', 'Автономный QA и Кросс-репо', 'ADB Chaos, обрывы сети, scrcpy-запись падений и Maestro сценарии', ['chaos', 'scrcpy', 'maestro', 'offline', 'android'], ['.yaml', '.dart'], ['ANR in'], ['Verify'], ['omni-adb-chaos-mcp', 'omni-android-qa-mcp']],
+  [33, 'visual-golden-regression', 'Автономный QA и Кросс-репо', 'Сравнение скриншотов Golden Master по dssim-core и Before/After слайдер', ['dssim', 'ssim', 'golden', 'visual', 'screenshot'], ['.png', '.webp'], ['DSSIM_EXCEEDED'], ['Verify', 'Review'], ['omni-visual-qa-mcp', 'omni-image-mcp']],
+  [34, 'fuzz-chaos-resilience', 'Автономный QA и Кросс-репо', 'Фаззинг cargo-fuzz/bolero, insta snapshot-тесты и tokio-console deadlock audit', ['fuzz', 'bolero', 'insta', 'deadlock', 'tokio'], ['.rs'], ['TOKIO_DEADLOCK'], ['Verify', 'Debug'], ['omni-fuzz-mcp', 'omni-chaos-mcp', 'omni-async-trace-mcp']],
+  [35, 'cross-repo-polyglot-sync', 'Автономный QA и Кросс-репо', 'Кросс-репозиторные полиглот-транзакции Rust + Dart + TS с откатом', ['polyglot', 'cross-repo', 'monorepo', 'sync'], ['Cargo.toml', 'pubspec.yaml', 'package.json'], [], ['Implement', 'Verify'], ['omni-git-mcp', 'omni-fs-mcp', 'omni-workspace-bridge-mcp']],
+
+  // 36-38 Science & Medicine
+  [36, 'science-evidence-factcheck', 'Наука и Медицина', 'Фактчекинг по PubMed, OpenAlex, Semantic Scholar, arXiv с грейдингом 1A–4', ['science', 'pubmed', 'openalex', 'arxiv', 'evidence', 'наука'], ['.md'], [], ['Explore', 'Verify'], ['omni-science-mcp', 'omni-citation-gate-mcp']],
+  [37, 'medical-literature-audit', 'Наука и Медицина', 'Аудит клинических исследований Cochrane, ClinicalTrials.gov, OpenFDA, EMA, ГРЛС', ['medical', 'clinical', 'cochrane', 'openfda', 'медицина'], ['.md'], [], ['Explore', 'Verify'], ['omni-med-verify-mcp', 'omni-citation-gate-mcp']],
+  [38, 'citation-doi-integrity', 'Наука и Медицина', 'Анти-галлюцинаторный HTTP-гейт DOI/PMID и проверка статуса ретракции', ['doi', 'pmid', 'citation', 'retraction', 'ссылки'], ['.md'], ['FAKE_DOI', 'RETRACTED_PAPER'], ['Verify', 'Review'], ['omni-citation-gate-mcp', 'omni-science-mcp']],
+
+  // 39-42 Presentations & Infographics
+  [39, 'slides-verbatim-lossless', 'Презентации и Инфографика', '100% дословная вёрстка статей в .pptx/.pdf с Zero-Truncation Integrity Gate', ['slides', 'verbatim', 'pptx', 'презентация', 'дословно', 'статья'], ['.pptx', '.typ', '.md'], ['TRUNCATION_DETECTED'], ['Implement', 'Verify'], ['omni-article-ingest-mcp', 'omni-slides-mcp', 'omni-typst-mcp']],
+  [40, 'slides-executive-storytelling', 'Презентации и Инфографика', 'Сокращённый Executive-режим презентаций с тезисами и Speaker Notes', ['executive', 'deck', 'storytelling', 'speaker notes', 'слайды'], ['.pptx', '.typ'], [], ['Plan', 'Implement'], ['omni-slides-mcp', 'omni-briefing-mcp']],
+  [41, 'slides-visual-bg-wcag', 'Презентации и Инфографика', 'Адаптивные фоны слайдов, карта яркости на Rust, авто-scrim и WCAG AA/AAA', ['scrim', 'background', 'wcag', 'luminance', 'фон', 'слайд'], ['.pptx', '.png'], ['LOW_CONTRAST'], ['Implement', 'Verify'], ['omni-slides-mcp', 'omni-design-mcp', 'omni-visual-qa-mcp']],
+  [42, 'diagram-chart-visualizer', 'Презентации и Инфографика', 'Векторные схемы, диаграммы архитектуры и инфографика через D2 и SVG', ['diagram', 'd2', 'svg', 'chart', 'инфографика', 'схема'], ['.d2', '.svg'], [], ['Plan', 'Implement'], ['omni-diagram-mcp', 'omni-image-mcp']],
+
+  // 43-50 Updates, Archive, Knowledge & Model Distillation
+  [43, 'release-factory-ci', 'Обновления, Архив и Дистилляция', 'Настройка вкладки GitHub Releases, workflow_dispatch, BLAKE3 и latest.json', ['release', 'workflow_dispatch', 'github', 'ci', 'релиз', 'latest.json'], ['.github/workflows/release.yml'], [], ['Release'], ['omni-release-factory-mcp', 'omni-github-mcp', 'omni-ci-local-mcp']],
+  [44, 'upstream-donor-sync', 'Обновления, Архив и Дистилляция', 'Выборочное/пакетное обновление доноров, Patch-Overlay, Canary и Rollback', ['donor', 'upstream', 'patch', 'rollback', 'донор', 'обновление'], ['tools.lock.toml', '.patch'], ['CANARY_SMOKE_FAILED'], ['Release', 'Verify'], ['omni-updater-mcp', 'omni-archive-mcp']],
+  [45, 'archive-version-governance', 'Обновления, Архив и Дистилляция', 'Автоархивация старых версий бинарей, конфигов, навыков и LoRA в archive/', ['archive', 'version', 'rollback', 'blake3', 'архив'], ['archive/'], [], ['Release'], ['omni-archive-mcp', 'omni-gc-mcp']],
+  [46, 'agent-knowledge-curation', 'Обновления, Архив и Дистилляция', 'Дозапись агентами новых знаний, навыков и доноров через Shadow Eval', ['knowledge', 'skill', 'curation', 'shadow eval', 'знания'], ['SKILL.md'], [], ['Review', 'Release'], ['omni-knowledge-write-mcp', 'omni-eval-mcp']],
+  [47, 'local-model-distillation', 'Обновления, Архив и Дистилляция', 'Сбор золотых SFT-трасс и ORPO-пар исправлений от Tier 2 моделей', ['distill', 'sft', 'orpo', 'dpo', 'lora', 'обучение', 'дистилляция'], ['omni-distill.toml', '.omnidistill.zst'], [], ['Implement', 'Review'], ['omni-distill-mcp', 'omni-memory-mcp']],
+  [48, 'dataset-curation-orpo', 'Обновления, Архив и Дистилляция', 'Дедупликация >0.92, Replay Buffer 25%, gitleaks и изоляция airgapped', ['dataset', 'replay', 'dedup', 'airgapped', 'датасет'], ['.omnidistill.zst'], ['PrivacyViolation'], ['Verify', 'Release'], ['omni-distill-mcp', 'omni-sec-mcp']],
+  [49, 'lora-gguf-mobile-deploy', 'Обновления, Архив и Дистилляция', 'Конвертация adapter.gguf, Shadow Exam Gate, --lora и Wi-Fi/iroh OTA на Android', ['gguf', 'lora', 'ota', 'shadow exam', 'q4_k_m', 'android'], ['.gguf'], ['SHADOW_EXAM_FAILED'], ['Verify', 'Release'], ['omni-distill-mcp', 'omni-eval-mcp', 'omni-adb-mcp']],
+  [50, 'model-migration-retrain', 'Обновления, Архив и Дистилляция', 'Model-Swap Re-Compile: перенос .omnidistill.zst на новую локальную модель в 1 клик', ['migration', 'retrain', 'template', 'qwen', 'gemma', 'llama', 'deepseek', 'перенос'], ['.omnidistill.zst'], [], ['Release', 'Implement'], ['omni-distill-mcp', 'omni-eval-mcp']],
+];
+
+export const CORE_SKILLS_50: SkillDefinition[] = RAW_SKILLS.map(
+  ([index, id, category, title, keywords, fileGlobs, errorSignatures, phases, activatesMcp]) => ({
+    id,
+    index,
+    category,
+    title,
+    summary: title,
+    keywords,
+    fileGlobs,
+    errorSignatures,
+    phases,
+    activatesMcp,
+    requires: index > 3 ? ['token-context-hygiene'] : [],
+    conflictsWith: id === 'slides-verbatim-lossless' ? ['slides-executive-storytelling'] : id === 'slides-executive-storytelling' ? ['slides-verbatim-lossless'] : [],
+    compactBody: `[${id}] ${title}. Активирует MCP: ${activatesMcp.join(', ')}. Соблюдать PrivacyGate и Zero-Unwrap.`,
+    fullBody: `# SKILL ${String(index).padStart(2, '0')}: ${id}\nКатегория: ${category}\nНазначение: ${title}\nТриггеры фаз: ${phases.join(', ')}\nСигнатуры ошибок: ${errorSignatures.length ? errorSignatures.join(', ') : 'нет'}\nПодключаемые MCP: ${activatesMcp.join(', ')}\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.`,
+    source: 'core_pack',
+    shadowEvalPassed: true,
+  }),
+);
+
+// Complete 72 MCP Servers across all 10 Domains (exact Spec v8.1 Section 7)
+export const MCP_SERVERS_72: McpServerDefinition[] = [
+  // Domain 1: Code, AST, LSP, Spec (5)
+  { id: 'omni-ast-mcp', domainId: 1, domainName: 'Код, AST, LSP, ТЗ', contour: 1, stack: 'Rust (К1)', capabilities: 'tree-sitter + ruskel .skeleton, replace_symbol_body', tools: ['generate_skeleton', 'replace_symbol_body', 'list_ast_symbols'] },
+  { id: 'omni-lsp-mcp', domainId: 1, domainName: 'Код, AST, LSP, ТЗ', contour: 1, stack: 'Rust (К1)', capabilities: 'rust-analyzer / dart / clangd диагностика и go-to-def', tools: ['lsp_diagnostics', 'lsp_definition', 'lsp_references'] },
+  { id: 'omni-refactor-mcp', domainId: 1, domainName: 'Код, AST, LSP, ТЗ', contour: 1, stack: 'Rust (К1)', capabilities: 'ast-grep структурный рефакторинг по дереву', tools: ['ast_grep_search', 'ast_grep_rewrite'] },
+  { id: 'omni-spec-mcp', domainId: 1, domainName: 'Код, AST, LSP, ТЗ', contour: 1, stack: 'Rust (К1)', capabilities: 'tracey [REQ-ID] матрица трассировки ТЗ', tools: ['tracey_verify', 'extract_requirements'] },
+  { id: 'omni-dep-graph-mcp', domainId: 1, domainName: 'Код, AST, LSP, ТЗ', contour: 1, stack: 'Rust (К1)', capabilities: 'cargo-udeps / cargo-bloat / cargo-deny граф зависимостей', tools: ['dep_audit', 'bloat_report', 'unused_deps'] },
+
+  // Domain 2: FS, Git, GitHub, CI/Releases (5)
+  { id: 'omni-fs-mcp', domainId: 2, domainName: 'ФС, Git, GitHub, CI/Releases', contour: 1, stack: 'Rust (К1)', capabilities: 'Песочница ФС + атомарные патчи + Diff-Only чтение', tools: ['read_file_diff', 'atomic_batch_write', 'read_slice'] },
+  { id: 'omni-git-mcp', domainId: 2, domainName: 'ФС, Git, GitHub, CI/Releases', contour: 1, stack: 'Rust (К1)', capabilities: 'gitoxide: git worktree, automated bisect Hunter', tools: ['git_worktree_create', 'git_bisect_run', 'git_diff_names'] },
+  { id: 'omni-github-mcp', domainId: 2, domainName: 'ФС, Git, GitHub, CI/Releases', contour: 1, stack: 'Rust (К1)', capabilities: 'octocrab: PR, Issues, Releases и Actions', tools: ['gh_list_releases', 'gh_create_pr', 'gh_trigger_workflow'] },
+  { id: 'omni-ci-local-mcp', domainId: 2, domainName: 'ФС, Git, GitHub, CI/Releases', contour: 1, stack: 'Rust (К1)', capabilities: 'Локальный прогон CI Stop-Gates до push', tools: ['ci_run_gates', 'ci_validate_yaml'] },
+  { id: 'omni-release-factory-mcp', domainId: 2, domainName: 'ФС, Git, GitHub, CI/Releases', contour: 1, stack: 'Rust (К1)', capabilities: 'Сборка и публикация релизов по кнопке (workflow_dispatch, latest.json, BLAKE3)', tools: ['build_release_manifest', 'dispatch_release', 'verify_checksums'] },
+
+  // Domain 3: Search, Browser, Docs, Science (7)
+  { id: 'omni-search-mcp', domainId: 3, domainName: 'Поиск, Браузер, Доки, Наука', contour: 1, stack: 'Rust (К1)', capabilities: 'Бесплатный мета-поиск (5 профилей, RoadShield, HTML->MD, SQLite кэш)', tools: ['meta_search', 'fetch_clean_md'] },
+  { id: 'omni-browser-mcp', domainId: 3, domainName: 'Поиск, Браузер, Доки, Наука', contour: 1, stack: 'Rust (К1)', capabilities: 'chromiumoxide CDP, AdBlock, AXTree + Set-of-Mark, HAR', tools: ['cdp_navigate', 'cdp_axtree_som', 'cdp_capture_har'] },
+  { id: 'omni-docs-mcp', domainId: 3, domainName: 'Поиск, Браузер, Доки, Наука', contour: 1, stack: 'Rust (К1)', capabilities: 'Офлайн Context7 (Tantivy + sqlite-vec + Zstd Knowledge Packs)', tools: ['docs_search_offline', 'pack_lockfile_docs'] },
+  { id: 'omni-doc-parse-mcp', domainId: 3, domainName: 'Поиск, Браузер, Доки, Наука', contour: 1, stack: 'Rust (К1)', capabilities: 'Парсинг PDF, DOCX, XLSX, EPUB и OCR без Python', tools: ['parse_document', 'extract_tables'] },
+  { id: 'omni-science-mcp', domainId: 3, domainName: 'Поиск, Браузер, Доки, Наука', contour: 1, stack: 'Rust (К1)', capabilities: 'PubMed, Europe PMC, Semantic Scholar, OpenAlex, arXiv, Grading 1A–4', tools: ['science_search', 'grade_evidence'] },
+  { id: 'omni-med-verify-mcp', domainId: 3, domainName: 'Поиск, Браузер, Доки, Наука', contour: 1, stack: 'Rust (К1)', capabilities: 'Cochrane, ClinicalTrials.gov, OpenFDA, EMA, ГРЛС верификация', tools: ['med_trial_lookup', 'drug_safety_check'] },
+  { id: 'omni-citation-gate-mcp', domainId: 3, domainName: 'Поиск, Браузер, Доки, Наука', contour: 1, stack: 'Rust (К1)', capabilities: 'HTTP-проверка каждого DOI/PMID и блокировка отозванных статей', tools: ['verify_doi_pmid', 'check_retraction_status'] },
+
+  // Domain 4: Build, Debug, Tests, Perf (8)
+  { id: 'omni-build-mcp', domainId: 4, domainName: 'Сборка, Отладка, Тесты, Перф', contour: 1, stack: 'Rust (К1)', capabilities: 'cargo / flutter / cmake с CLI-компрессором rtk (-60..90%)', tools: ['build_rtk', 'cluster_compiler_errors'] },
+  { id: 'omni-debug-mcp', domainId: 4, domainName: 'Сборка, Отладка, Тесты, Перф', contour: 1, stack: 'Rust (К1)', capabilities: 'DAP-отладка и разбор Windows crash dumps', tools: ['analyze_crashdump', 'dap_step'] },
+  { id: 'omni-perf-mcp', domainId: 4, domainName: 'Сборка, Отладка, Тесты, Перф', contour: 1, stack: 'Rust (К1)', capabilities: 'Flamegraphs, контроль <=5.2 ГБ VRAM и 32 ГБ RAM', tools: ['profile_flamegraph', 'vram_budget_check'] },
+  { id: 'omni-test-gen-mcp', domainId: 4, domainName: 'Сборка, Отладка, Тесты, Перф', contour: 1, stack: 'Rust (К1)', capabilities: 'proptest, cargo-mutants, cargo-nextest и Test-Impact за 2 с', tools: ['run_test_impact', 'run_mutation_suite'] },
+  { id: 'omni-repl-mcp', domainId: 4, domainName: 'Сборка, Отладка, Тесты, Перф', contour: 1, stack: 'Rust (К1)', capabilities: 'Live Interactive Sandbox REPL с автоочисткой', tools: ['repl_eval', 'repl_reset'] },
+  { id: 'omni-fuzz-mcp', domainId: 4, domainName: 'Сборка, Отладка, Тесты, Перф', contour: 1, stack: 'Rust (К1)', capabilities: 'cargo-fuzz, bolero и insta snapshot-тесты', tools: ['fuzz_target', 'insta_review'] },
+  { id: 'omni-chaos-mcp', domainId: 4, domainName: 'Сборка, Отладка, Тесты, Перф', contour: 1, stack: 'Rust (К1)', capabilities: 'Chaos-инъекция сетевых, дисковых и OOM сбоев', tools: ['inject_fault', 'verify_recovery'] },
+  { id: 'omni-async-trace-mcp', domainId: 4, domainName: 'Сборка, Отладка, Тесты, Перф', contour: 1, stack: 'Rust (К1)', capabilities: 'tokio-console Live Async Deadlock Inspector', tools: ['inspect_tokio_tasks', 'detect_deadlocks'] },
+
+  // Domain 5: DB, API, Network, Crypto (4)
+  { id: 'omni-db-mcp', domainId: 5, domainName: 'БД, API, Сеть, Крипто', contour: 1, stack: 'Rust (К1)', capabilities: 'SQLite / SQLCipher / Postgres / DuckDB + EXPLAIN QUERY PLAN', tools: ['db_explain', 'db_migrate_dryrun'] },
+  { id: 'omni-api-mcp', domainId: 5, domainName: 'БД, API, Сеть, Крипто', contour: 1, stack: 'Rust (К1)', capabilities: 'HTTP / gRPC / WebSocket клиент и локальный mock-сервер', tools: ['api_probe', 'mock_server_start'] },
+  { id: 'omni-net-diag-mcp', domainId: 5, domainName: 'БД, API, Сеть, Крипто', contour: 1, stack: 'Rust (К1)', capabilities: 'Диагностика RoadShield (sing-box, Zapret, ByeDPI, Sticky IP, DNS/WebRTC leak)', tools: ['roadshield_route_test', 'check_dns_webrtc_leak'] },
+  { id: 'omni-crypto-audit-mcp', domainId: 5, domainName: 'БД, API, Сеть, Крипто', contour: 1, stack: 'Rust (К1)', capabilities: 'Аудит omnicore_crypto, Master DEK, HKDF-SHA256 и zeroize', tools: ['audit_zeroize', 'verify_blake3_tree'] },
+
+  // Domain 6: Windows & Environment (3)
+  { id: 'omni-win-sys-mcp', domainId: 6, domainName: 'Windows и Окружение', contour: 1, stack: 'Rust (К1)', capabilities: 'Службы Session 0, Job Objects, Event Viewer и WinDivert', tools: ['win_service_status', 'job_object_kill'] },
+  { id: 'omni-env-doctor-mcp', domainId: 6, domainName: 'Windows и Окружение', contour: 1, stack: 'Rust (К1)', capabilities: 'Self-Healing Dev Environment диагностика тулчейна', tools: ['doctor_check', 'doctor_heal'] },
+  { id: 'omni-uia-win-mcp', domainId: 6, domainName: 'Windows и Окружение', contour: 1, stack: 'Rust (К1)', capabilities: 'Windows UI Automation (uiautomation-rs + xcap скриншоты)', tools: ['uia_tree', 'uia_click', 'xcap_window'] },
+
+  // Domain 7: Android, ADB & UI QA (4)
+  { id: 'omni-adb-mcp', domainId: 7, domainName: 'Android, ADB и UI QA', contour: 1, stack: 'Rust / Dart (К1)', capabilities: 'USB/Wi-Fi ADB, dumpsys gfxinfo, logcat и Hot-Reload', tools: ['adb_devices', 'adb_gfxinfo', 'adb_hot_reload'] },
+  { id: 'omni-android-qa-mcp', domainId: 7, domainName: 'Android, ADB и UI QA', contour: 1, stack: 'Rust / Dart (К1)', capabilities: 'flutter-device-agent и Maestro E2E сценарии', tools: ['maestro_run', 'flutter_tree'] },
+  { id: 'omni-visual-qa-mcp', domainId: 7, domainName: 'Android, ADB и UI QA', contour: 1, stack: 'Rust (К1)', capabilities: 'dssim-core Golden Master регрессия и Before/After', tools: ['dssim_compare', 'golden_update'] },
+  { id: 'omni-adb-chaos-mcp', domainId: 7, domainName: 'Android, ADB и UI QA', contour: 1, stack: 'Rust (К1)', capabilities: 'scrcpy-видео падений и Android Offline Chaos тесты', tools: ['scrcpy_record_crash', 'adb_toggle_airplane'] },
+
+  // Domain 8: Memory, Security, Archive, Hygiene (6)
+  { id: 'omni-memory-mcp', domainId: 8, domainName: 'Память, Безопасность, Архив, Гигиена', contour: 1, stack: 'Rust (К1)', capabilities: '4-уровневая память (DAG, Episodic, AST, Procedural) + Handoff', tools: ['memory_query', 'memory_handoff', 'dag_update'] },
+  { id: 'omni-guard-mcp', domainId: 8, domainName: 'Память, Безопасность, Архив, Гигиена', contour: 1, stack: 'Rust (К1)', capabilities: 'dcg SIMD-фильтр команд <10 мкс и Pre-Tool CAS снапшоты', tools: ['dcg_evaluate', 'cas_snapshot', 'cas_rollback'] },
+  { id: 'omni-sec-mcp', domainId: 8, domainName: 'Память, Безопасность, Архив, Гигиена', contour: 1, stack: 'Rust (К1)', capabilities: 'gitleaks санитайзер, CVE аудит и PrivacyGate', tools: ['gitleaks_scan', 'privacy_gate_check'] },
+  { id: 'omni-gc-mcp', domainId: 8, domainName: 'Память, Безопасность, Архив, Гигиена', contour: 1, stack: 'Rust (К1)', capabilities: 'OmniGC: чистка CAS, tmp, сиротских worktree, cargo-sweep, VRAM Reaper', tools: ['gc_run_sweep', 'gc_reap_vram'] },
+  { id: 'omni-archive-mcp', domainId: 8, domainName: 'Память, Безопасность, Архив, Гигиена', contour: 1, stack: 'Rust (К1)', capabilities: 'Автоархивация версий приложений, доноров, конфигов и LoRA в archive/', tools: ['archive_version', 'archive_list', 'archive_restore'] },
+  { id: 'omni-knowledge-write-mcp', domainId: 8, domainName: 'Память, Безопасность, Архив, Гигиена', contour: 1, stack: 'Rust (К1)', capabilities: 'Дозапись агентами новых навыков, рецептов и доноров через Shadow Eval', tools: ['knowledge_propose_skill', 'knowledge_commit'] },
+
+  // Domain 9: 3D, Photo, Video, Audio, Presentations (14)
+  { id: 'omni-3d-cad-mcp', domainId: 9, domainName: '3D, Фото, Видео, Аудио, Презентации', contour: 1, stack: 'Rust (К1)', capabilities: 'B-Rep CAD моделирование и экспорт STEP/OBJ на truck', tools: ['cad_build_solid', 'cad_export_mesh'] },
+  { id: 'omni-3d-kit-mcp', domainId: 9, domainName: '3D, Фото, Видео, Аудио, Презентации', contour: 1, stack: 'Rust (К1)', capabilities: 'Валидатор и оптимизатор GLB/glTF через meshopt для Android', tools: ['glb_validate', 'glb_meshopt'] },
+  { id: 'omni-image-mcp', domainId: 9, domainName: '3D, Фото, Видео, Аудио, Презентации', contour: 1, stack: 'Rust (К1)', capabilities: 'resvg / image-rs: SVG->WebP/AVIF, очистка EXIF, PII-блюр', tools: ['svg_to_webp', 'strip_exif_blur_pii'] },
+  { id: 'omni-design-mcp', domainId: 9, domainName: '3D, Фото, Видео, Аудио, Презентации', contour: 1, stack: 'Rust (К1)', capabilities: 'Аудит omnicore_theme и проверка контрастности WCAG AA/AAA', tools: ['wcag_contrast_audit', 'compute_scrim'] },
+  { id: 'omni-ffmpeg-mcp', domainId: 9, domainName: '3D, Фото, Видео, Аудио, Презентации', contour: 1, stack: 'Rust (К1)', capabilities: 'FFmpeg NVENC RTX 3060, обязательный dryRun, ffprobe и Contact-Sheets', tools: ['ffmpeg_dry_run', 'generate_contact_sheet', 'detect_scenes'] },
+  { id: 'omni-audio-mcp', domainId: 9, domainName: '3D, Фото, Видео, Аудио, Презентации', contour: 1, stack: 'Rust (К1)', capabilities: 'Офлайн whisper.cpp STT, sherpa-onnx VAD/TTS и EBU R128', tools: ['whisper_transcribe', 'sherpa_tts', 'normalize_r128'] },
+  { id: 'omni-slides-mcp', domainId: 9, domainName: '3D, Фото, Видео, Аудио, Презентации', contour: 1, stack: 'Rust (К1)', capabilities: 'Нативный Rust OOXML .pptx (Verbatim 100% / Condensed + WCAG + VLM QA)', tools: ['build_pptx_verbatim', 'build_pptx_executive', 'verify_zero_truncation'] },
+  { id: 'omni-typst-mcp', domainId: 9, domainName: '3D, Фото, Видео, Аудио, Презентации', contour: 1, stack: 'Rust (К1)', capabilities: 'Миллисекундный рендер PDF/PNG слайдов на typst (touying/polylux)', tools: ['typst_compile_pdf', 'typst_render_png'] },
+  { id: 'omni-diagram-mcp', domainId: 9, domainName: '3D, Фото, Видео, Аудио, Презентации', contour: 1, stack: 'Rust + d2 (К1)', capabilities: 'Векторные схемы и графики из кода (D2 -> SVG)', tools: ['d2_render_svg', 'chart_to_svg'] },
+  { id: 'omni-article-ingest-mcp', domainId: 9, domainName: '3D, Фото, Видео, Аудио, Презентации', contour: 1, stack: 'Rust (К1)', capabilities: 'Извлечение структуры и иллюстраций из URL/PDF/DOCX/MD/EPUB', tools: ['ingest_article', 'extract_sections'] },
+  { id: 'omni-briefing-mcp', domainId: 9, domainName: '3D, Фото, Видео, Аудио, Презентации', contour: 1, stack: 'Rust (К1)', capabilities: 'Multi-Format Publishing: 1 источник -> Deck + PDF + SVG + Audio Briefing', tools: ['publish_multi_format', 'generate_audio_briefing'] },
+  { id: 'omni-blender-mcp', domainId: 9, domainName: '3D, Фото, Видео, Аудио, Презентации', contour: 2, stack: 'uv Sidecar (К2)', capabilities: 'Blender Bridge: 6 ракурсов, wireframe, X-ray, Turntable Diff (<=5.2 ГБ)', tools: ['blender_render_6views', 'blender_turntable_diff'] },
+  { id: 'omni-comfyui-mcp', domainId: 9, domainName: '3D, Фото, Видео, Аудио, Презентации', contour: 2, stack: 'uv Sidecar (К2)', capabilities: 'ComfyUI workflow, автоочистка VRAM и comfy-debugger (<=5.2 ГБ)', tools: ['comfy_run_graph', 'comfy_free_vram'] },
+  { id: 'omni-3d-gen-mcp', domainId: 9, domainName: '3D, Фото, Видео, Аудио, Презентации', contour: 2, stack: 'uv Sidecar (К2)', capabilities: 'Адаптеры Tripo3D / Meshy / локальных 3D-генераторов (<=5.2 ГБ)', tools: ['gen_3d_mesh', 'retopo_preview'] },
+
+  // Domain 10: Ecosystem, Updater, Distillation & Meta (16 -> total 72 servers!)
+  { id: 'omni-workspace-bridge-mcp', domainId: 10, domainName: 'Экосистема, Апдейтер и Дистилляция', contour: 1, stack: 'Rust (К1)', capabilities: 'Мост с OmniOffice/DocRadar, VaultCore, Live Notch и BodyBuildHealth', tools: ['bridge_sync_hub', 'live_notch_notify'] },
+  { id: 'omni-promptlab-mcp', domainId: 10, domainName: 'Экосистема, Апдейтер и Дистилляция', contour: 1, stack: 'Rust (К1)', capabilities: 'Бенчмарки системных промптов и token budget inspector', tools: ['prompt_bench', 'token_budget_check'] },
+  { id: 'omni-switch-mcp', domainId: 10, domainName: 'Экосистема, Апдейтер и Дистилляция', contour: 1, stack: 'Rust (К1)', capabilities: 'OmniSwitch: пул аккаунтов, 5h/7d квоты, Round-Robin, Auto-Failover 429', tools: ['switch_select_account', 'switch_failover_429'] },
+  { id: 'omni-triggers-mcp', domainId: 10, domainName: 'Экосистема, Апдейтер и Дистилляция', contour: 1, stack: 'Rust (К1)', capabilities: 'Event-Driven OS Triggers, Clipboard Watch и перехват стектрейсов', tools: ['trigger_register', 'clipboard_parse_stacktrace'] },
+  { id: 'omni-voice-pair-mcp', domainId: 10, domainName: 'Экосистема, Апдейтер и Дистилляция', contour: 1, stack: 'Rust (К1)', capabilities: 'Дуплексный Voice-First Pair Programming (Hands-Free + биометрия)', tools: ['voice_session_start', 'voice_command_dispatch'] },
+  { id: 'omni-updater-mcp', domainId: 10, domainName: 'Экосистема, Апдейтер и Дистилляция', contour: 1, stack: 'Rust (К1)', capabilities: 'One-Click App Self-Updater (latest.json) и Selective Upstream Donor Sync', tools: ['check_app_update', 'sync_donor_tool', 'rollback_donor_tool'] },
+  { id: 'omni-distill-mcp', domainId: 10, domainName: 'Экосистема, Апдейтер и Дистилляция', contour: 2, stack: 'Rust (К1) + uv (К2)', capabilities: 'Сбор SFT/ORPO трасс, .omnidistill.zst экспорт, Model-Swap и QLoRA <=5.2 ГБ', tools: ['distill_collect', 'distill_export_zst', 'distill_recompile_model', 'distill_train_qlora'] },
+  { id: 'omni-eval-mcp', domainId: 10, domainName: 'Экосистема, Апдейтер и Дистилляция', contour: 1, stack: 'Rust (К1)', capabilities: 'Automated Shadow Exam Gate для новых LoRA-адаптеров и навыков', tools: ['eval_shadow_exam', 'eval_promote_lora'] },
+  { id: 'omni-swarm-mcp', domainId: 10, domainName: 'Экосистема, Апдейтер и Дистилляция', contour: 1, stack: 'Rust (К1)', capabilities: 'Оркестрация 4 топологий OmniSwarm (Pipeline, Worktree, Best-of-N, Red-Team)', tools: ['swarm_dispatch', 'swarm_arbitrate'] },
+  { id: 'omni-sync-mcp', domainId: 10, domainName: 'Экосистема, Апдейтер и Дистилляция', contour: 1, stack: 'Rust (К1)', capabilities: 'Компилятор правил OmniSync для всех 7 кодеров + 3-Way Merge', tools: ['omnisync_compile', 'omnisync_validate_antigravity'] },
+  { id: 'omni-replay-mcp', domainId: 10, domainName: 'Экосистема, Апдейтер и Дистилляция', contour: 1, stack: 'Rust (К1)', capabilities: 'Детерминированный Replay .omnisess и Fork from Step N на другого кодера', tools: ['session_replay', 'session_fork_step'] },
+  { id: 'omni-mobile-sync-mcp', domainId: 10, domainName: 'Экосистема, Апдейтер и Дистилляция', contour: 1, stack: 'Rust (К1)', capabilities: 'LAN mDNS / iroh P2P QUIC синхронизация, QR Noise_IK и Android OTA LoRA', tools: ['mobile_pair_qr', 'mobile_ota_push'] },
+  { id: 'omni-budget-mcp', domainId: 10, domainName: 'Экосистема, Апдейтер и Дистилляция', contour: 1, stack: 'Rust (К1)', capabilities: 'Policy-as-Code BudgetRunwayGuard (шаги/токены/время) и Cost ROI', tools: ['budget_status', 'budget_resume_hitl'] },
+  { id: 'omni-context-xray-mcp', domainId: 10, domainName: 'Экосистема, Апдейтер и Дистилляция', contour: 1, stack: 'Rust (К1)', capabilities: 'Context X-Ray инспектор и Live Pruning веток контекста', tools: ['xray_breakdown', 'xray_prune_node'] },
+  { id: 'omni-watcher-mcp', domainId: 10, domainName: 'Экосистема, Апдейтер и Дистилляция', contour: 1, stack: 'Rust (К1)', capabilities: 'Background Watchers файловой системы, CI и алертов NVMe/VRAM', tools: ['watcher_list', 'watcher_trigger'] },
+  { id: 'omni-discover-meta-mcp', domainId: 10, domainName: 'Экосистема, Апдейтер и Дистилляция', contour: 1, stack: 'Rust (К1)', capabilities: 'Мета-инструмент omni_discover_tools для Lazy Hydration (75–92% экономии)', tools: ['omni_discover_tools'] },
+];
+
+// Complete 48 Autonomy Features (exact 1-48 from Spec v8.1 Section 9)
+export const AUTONOMY_FEATURES_48: AutonomyFeature[] = [
+  // 1-18 Core, Swarm & Economy
+  { id: 1, group: 'Ядро, рой и экономия', title: '4 топологии OmniSwarm', description: 'Pipeline, Parallel Worktree, Competitive Best-of-N и Red-Team арбитраж', targetTab: 'fleet' },
+  { id: 2, group: 'Ядро, рой и экономия', title: 'Multi-File Atomic Transactions', description: 'Атомарная запись пачки файлов с откатом при синтаксической ошибке tree-sitter', targetTab: 'coder' },
+  { id: 3, group: 'Ядро, рой и экономия', title: 'Test-Impact Analysis за 2 с', description: 'Запуск только затронутых тестов по AST-графу изменений', targetTab: 'fleet' },
+  { id: 4, group: 'Ядро, рой и экономия', title: 'Automated git bisect Hunter', description: 'Автоматический бинарный поиск коммита-виновника регрессии через gitoxide', targetTab: 'coder' },
+  { id: 5, group: 'Ядро, рой и экономия', title: 'Spec-Driven Living Contract', description: 'Трассировка каждого требования ТЗ по тегам [REQ-ID] через tracey', targetTab: 'mcp' },
+  { id: 6, group: 'Ядро, рой и экономия', title: 'Pre-Flight Deep Prompt Enhancer', description: 'Локальная Tier 0 доработка промпта до отправки в облако', targetTab: 'coder' },
+  { id: 7, group: 'Ядро, рой и экономия', title: 'Shadow Speculative Pre-Warming', description: 'Упреждающий прогрев .skeleton и индексов до первого шага агента', targetTab: 'coder' },
+  { id: 8, group: 'Ядро, рой и экономия', title: 'Smart Model Router & Quota Shield', description: 'Автомаршрутизация Tier 0 / Tier 1 / Tier 2 с защитой 5h/7d квот', targetTab: 'sync' },
+  { id: 9, group: 'Ядро, рой и экономия', title: 'Policy-as-Code Budget & Runway Guard', description: 'Жёсткие лимиты 40 шагов / 250k токенов / 30 мин с HITL-паузой', targetTab: 'coder' },
+  { id: 10, group: 'Ядро, рой и экономия', title: 'Live Flutter Hot-Reload + Wi-Fi ADB', description: 'Автоцикл визуальной проверки правок Flutter на реальном смартфоне', targetTab: 'mobile' },
+  { id: 11, group: 'Ядро, рой и экономия', title: 'Windows Job Objects + BLAKE3 Snapshots', description: 'Принудительное завершение дерева процессов и Time-Travel Rollback', targetTab: 'coder' },
+  { id: 12, group: 'Ядро, рой и экономия', title: 'Детерминированный Replay & Fork', description: 'Воспроизведение .omnisess и ветвление Fork from Step N на другого кодера', targetTab: 'coder' },
+  { id: 13, group: 'Ядро, рой и экономия', title: 'Context X-Ray & Live Pruning', description: 'Визуализация распределения токенов и точечное обрезание узлов', targetTab: 'coder' },
+  { id: 14, group: 'Ядро, рой и экономия', title: 'Live Interactive Sandbox REPL', description: 'Безопасная песочница проверки гипотез с автоочисткой при закрытии', targetTab: 'mcp' },
+  { id: 15, group: 'Ядро, рой и экономия', title: 'Project Brain vs Global Brain', description: 'Изолированная память проекта под PrivacyGate против глобального опыта', targetTab: 'coder' },
+  { id: 16, group: 'Ядро, рой и экономия', title: 'Self-Healing Dev Environment', description: 'Самолечение тулчейна Rust/Flutter/ADB через omni-env-doctor-mcp', targetTab: 'releases' },
+  { id: 17, group: 'Ядро, рой и экономия', title: 'Профили автономности и Workspace', description: 'Autopilot / Standard / Paranoid и изоляция профилей проектов', targetTab: 'fleet' },
+  { id: 18, group: 'Ядро, рой и экономия', title: 'Background Watchers + Cost & ROI', description: 'Фоновые наблюдатели и подсчёт сэкономленных токенов и бюджета', targetTab: 'fleet' },
+
+  // 19-30 Autonomous QA, Triggers, Voice & Science
+  { id: 19, group: 'Автономный QA, голос и наука', title: 'Repro-First Bug Fixing', description: 'Сначала падающий тест воспроизведения, затем минимальный фикс', targetTab: 'coder' },
+  { id: 20, group: 'Автономный QA, голос и наука', title: 'Мультимодальная видео-отладка', description: 'Screen Recording -> Contact-Sheets с таймкодами -> Code Fix', targetTab: 'studio' },
+  { id: 21, group: 'Автономный QA, голос и наука', title: 'Full-Spectrum Autonomous QA', description: 'Windows UIA, Android scrcpy/Maestro, Web CDP, dssim-core, Fuzzing, Chaos', targetTab: 'fleet' },
+  { id: 22, group: 'Автономный QA, голос и наука', title: 'Event-Driven OS Triggers & Clipboard', description: 'Перехват стектрейсов из буфера обмена и системных событий', targetTab: 'mcp' },
+  { id: 23, group: 'Автономный QA, голос и наука', title: 'Voice-First Pair Programming', description: 'Дуплексный голосовой цикл sherpa-onnx VAD + whisper.cpp + TTS', targetTab: 'mobile' },
+  { id: 24, group: 'Автономный QA, голос и наука', title: 'Cross-Repo Polyglot Transactions', description: 'Согласованные правки Rust + Flutter + TypeScript как единый коммит', targetTab: 'coder' },
+  { id: 25, group: 'Автономный QA, голос и наука', title: 'Smart Dependency Upgrade Assistant', description: 'Безопасный апгрейд зависимостей с проверкой CVE и тестов', targetTab: 'releases' },
+  { id: 26, group: 'Автономный QA, голос и наука', title: 'Live Async Deadlock Inspector', description: 'Инспекция зависших async-задач через tokio-console', targetTab: 'mcp' },
+  { id: 27, group: 'Автономный QA, голос и наука', title: 'Scientific & Medical Fact-Check Gate', description: 'Грейдинг доказательности 1A–4 и HTTP-проверка DOI/PMID + ретракции', targetTab: 'studio' },
+  { id: 28, group: 'Автономный QA, голос и наука', title: 'Interactive Mobile Terminal & Code', description: 'PTY/ACP терминал, .skeleton проводник и свайп Hunk Diff в Android APK', targetTab: 'mobile' },
+  { id: 29, group: 'Автономный QA, голос и наука', title: 'Android Widgets & Quick Settings', description: 'Glance виджеты статуса флота/обучения и плитка быстрой задачи', targetTab: 'mobile' },
+  { id: 30, group: 'Автономный QA, голос и наука', title: 'Multimodal Mobile Bug Reporter', description: 'Отправка фото, видео, PDF или GLB со смартфона сразу в задачу агента', targetTab: 'mobile' },
+
+  // 31-36 Presentations Studio
+  { id: 31, group: 'Студия презентаций из статей', title: 'Article-to-Presentation (Verbatim 100%)', description: '100% текста без обрезаний + Zero-Truncation Integrity Gate vs Executive', targetTab: 'studio' },
+  { id: 32, group: 'Студия презентаций из статей', title: 'Adaptive Background & Scrim Engine', description: 'Карта яркости фона, авто-scrim и строгий контраст WCAG AA/AAA', targetTab: 'studio' },
+  { id: 33, group: 'Студия презентаций из статей', title: 'Automated Visual Infographics (D2/SVG)', description: 'Генерация чистых векторных архитектурных схем и графиков', targetTab: 'studio' },
+  { id: 34, group: 'Студия презентаций из статей', title: 'Multi-Format Knowledge Publishing', description: '1 источник -> .pptx + Typst PDF + SVG + Audio Briefing', targetTab: 'studio' },
+  { id: 35, group: 'Студия презентаций из статей', title: 'Zero-Hallucination Grounded Deck Mode', description: 'Автовынос проверенных DOI/PMID и уровней 1A–4 в футер каждого слайда', targetTab: 'studio' },
+  { id: 36, group: 'Студия презентаций из статей', title: 'Live Slide Preview & Presenter Remote', description: 'Предпросмотр слайдов и мобильный пульт докладчика в Android APK', targetTab: 'mobile' },
+
+  // 37-42 Self-Updater, Releases, Archive & Knowledge
+  { id: 37, group: 'Самообновление, релизы и архив', title: 'One-Click App Self-Updater', description: 'Обновление Windows .exe/.omnimod и Android .apk по latest.json + BLAKE3', targetTab: 'releases' },
+  { id: 38, group: 'Самообновление, релизы и архив', title: 'Selective & Batch Upstream Donor Sync', description: 'Обновление 1 донора, категории или всех сразу с Patch-Overlay и Rollback', targetTab: 'releases' },
+  { id: 39, group: 'Самообновление, релизы и архив', title: 'One-Click GitHub Release Factory', description: '.github/workflows/release.yml с workflow_dispatch, SHA256/BLAKE3 и Releases', targetTab: 'releases' },
+  { id: 40, group: 'Самообновление, релизы и архив', title: 'Automated Version Archiver', description: 'Ни одна версия не пропадает: архив бинарей, конфигов и LoRA в archive/', targetTab: 'releases' },
+  { id: 41, group: 'Самообновление, релизы и архив', title: 'Agent Self-Knowledge Expansion', description: 'Агенты сами добавляют новые SKILL.md и паттерны через Shadow Eval', targetTab: 'mcp' },
+  { id: 42, group: 'Самообновление, релизы и архив', title: 'Unified Release & Donor Health Matrix', description: 'Единая матрица локальных версий, upstream доноров, патчей и архивов', targetTab: 'releases' },
+
+  // 43-48 OmniDistill Local Trainer
+  { id: 43, group: 'OmniDistill: обучение локальных моделей', title: 'Verified Golden Trace & ORPO Collector', description: 'Захват только верифицированных решений Tier 2 и пар rejected -> chosen', targetTab: 'distill' },
+  { id: 44, group: 'OmniDistill: обучение локальных моделей', title: 'Portable .omnidistill.zst Datasets', description: 'Модель-независимый формат с 1-клик перекомпиляцией под новую локальную модель', targetTab: 'distill' },
+  { id: 45, group: 'OmniDistill: обучение локальных моделей', title: 'VRAM-Safe Idle GPU Trainer (<=5.2 ГБ)', description: 'QLoRA 4-bit NF4 SFT->ORPO на RTX 3060 с preemption и освобождением за <3 с', targetTab: 'distill' },
+  { id: 46, group: 'OmniDistill: обучение локальных моделей', title: 'Replay Buffer 25% & Hot-Swap LoRAs', description: 'Защита от забывания, доменные адаптеры и изоляция lora-airgap.gguf', targetTab: 'distill' },
+  { id: 47, group: 'OmniDistill: обучение локальных моделей', title: 'Automated Shadow Exam Gate', description: 'Контрольный экзамен нового adapter.gguf на реальных задачах до прода', targetTab: 'distill' },
+  { id: 48, group: 'OmniDistill: обучение локальных моделей', title: 'Seamless PC & Android ARM64 OTA Sync', description: 'Горячий --lora на ПК и Q4_K_M доставка на смартфон по Wi-Fi/iroh P2P', targetTab: 'distill' },
+];
+
+// Complete 8 Open-Source Donor Domains (exact Spec v8.1 Section 14)
+export const INITIAL_DONOR_TOOLS: DonorToolRecord[] = [
+  // 14.1 Orchestration & ACP
+  { id: 'agent-client-protocol', domain: '14.1', domainLabel: '14.1 Оркестрация и ACP', upstreamRepo: 'agentclientprotocol/agent-client-protocol', contour: 1, integration: 'Rust Крейт', whatWeTake: 'Единая шина JSON-RPC 2.0 ACP', pinnedVersion: '0.9.4', upstreamLatest: '0.9.5', customPatches: ['patches/acp-win-job-object.patch'], smokeTestCmd: 'acp --version', blake3: '8f4e2a1c9d7b3056e12a44c8f901b23d', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
+  { id: 'codex-acp', domain: '14.1', domainLabel: '14.1 Оркестрация и ACP', upstreamRepo: 'zed-industries/codex-acp', contour: 1, integration: 'Rust Бинарь', whatWeTake: 'ACP адаптер OpenAI Codex + Windows sandbox', pinnedVersion: '0.5.2', upstreamLatest: '0.5.2', customPatches: ['patches/codex-toml-mcp.patch'], smokeTestCmd: 'codex-acp --health', blake3: '2a7c9e4f1b8d3056a12e44f8c901d23b', status: 'up_to_date', lastCheckedAt: '2026-12-30T11:40:00Z' },
+  { id: 'opencode', domain: '14.1', domainLabel: '14.1 Оркестрация и ACP', upstreamRepo: 'anomalyco/opencode', contour: 1, integration: 'ACP + HTTP/SSE', whatWeTake: 'Режимы build/plan и двусторонняя синхронизация', pinnedVersion: '1.2.8', upstreamLatest: '1.3.0', customPatches: ['patches/opencode-android-sync.patch'], smokeTestCmd: 'opencode --version', blake3: '7b1d4e9a2c5f8013e6a9c2d5f814b703', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
+  { id: 'vibe-kanban', domain: '14.1', domainLabel: '14.1 Оркестрация и ACP', upstreamRepo: 'BloopAI/vibe-kanban', contour: 1, integration: 'Паттерн Worktree', whatWeTake: 'Канбан «1 задача = 1 git worktree»', pinnedVersion: '0.4.1', upstreamLatest: '0.4.1', customPatches: [], smokeTestCmd: 'worktree --check', blake3: '91a4c7e0b3d6f925a8c1e407b0d3f629', status: 'up_to_date', lastCheckedAt: '2026-12-30T11:40:00Z' },
+
+  // 14.2 Search, Browser, Docs
+  { id: 'searxng', domain: '14.2', domainLabel: '14.2 Поиск, Браузер, Доки', upstreamRepo: 'searxng/searxng', contour: 1, integration: 'Агрегатор 0 ₽', whatWeTake: 'Бесплатный мета-поиск по 5 профилям', pinnedVersion: '2026.11', upstreamLatest: '2026.12', customPatches: ['patches/searx-roadshield.patch'], smokeTestCmd: 'search --probe', blake3: '3c6f9a2d5e8b1470c3f6a9d2e5b81470', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
+  { id: 'chromiumoxide', domain: '14.2', domainLabel: '14.2 Поиск, Браузер, Доки', upstreamRepo: 'mattsse/chromiumoxide', contour: 1, integration: 'Rust Крейт', whatWeTake: 'Чистый Rust CDP-браузер, AdBlock, AXTree+SoM, HAR', pinnedVersion: '0.7.0', upstreamLatest: '0.7.2', customPatches: ['patches/cdp-adblock-som.patch'], smokeTestCmd: 'cdp --smoke', blake3: '6e9b2d5f8a1c4703e6b9d2f5a8c14703', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
+  { id: 'tantivy', domain: '14.2', domainLabel: '14.2 Поиск, Браузер, Доки', upstreamRepo: 'quickwit-oss/tantivy', contour: 1, integration: 'Rust Крейт', whatWeTake: 'Локальный Context7 BM25 индекс за <5 мс', pinnedVersion: '0.22.0', upstreamLatest: '0.22.0', customPatches: [], smokeTestCmd: 'tantivy --bench', blake3: '4d7a0c3f6b9e2581d4a7c0f3b6e92581', status: 'up_to_date', lastCheckedAt: '2026-12-30T11:40:00Z' },
+
+  // 14.3 Rules, Skills, Switcher
+  { id: 'agentsync', domain: '14.3', domainLabel: '14.3 Правила, Навыки, Свитчер', upstreamRepo: 'x0c/agentsync', contour: 1, integration: 'Rust Бинарь', whatWeTake: 'Синхронизация правил на 27 кодеров + split >24 КБ Antigravity', pinnedVersion: '1.2.0', upstreamLatest: '1.2.4', customPatches: ['patches/agentsync-antigravity-24kb.patch'], smokeTestCmd: 'agentsync --version', blake3: '3a6c9e2f5b8d1470a36c9f2e5b8d1470', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
+  { id: 'cc-switch', domain: '14.3', domainLabel: '14.3 Правила, Навыки, Свитчер', upstreamRepo: 'farion1231/cc-switch', contour: 1, integration: 'Rust Бинарь', whatWeTake: 'Нативный свитчер профилей и роутинг квот <1 мс', pinnedVersion: '2.1.0', upstreamLatest: '2.1.3', customPatches: ['patches/cc-switch-vaultcore-e2ee.patch'], smokeTestCmd: 'cc-switch status --json', blake3: '6d2f8a4c0e6b284a6d2f8a4c0e6b284a', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
+  { id: 'superpowers', domain: '14.3', domainLabel: '14.3 Правила, Навыки, Свитчер', upstreamRepo: 'obra/superpowers', contour: 1, integration: 'Markdown Pack', whatWeTake: 'Конвейер боевых навыков SKILL.md', pinnedVersion: '3.4.0', upstreamLatest: '3.4.0', customPatches: [], smokeTestCmd: 'skills validate', blake3: '8f1b4d7a0c3e6925f8b1d4a7c0e36925', status: 'up_to_date', lastCheckedAt: '2026-12-30T11:40:00Z' },
+
+  // 14.4 MCP, Memory, Security, GC
+  { id: 'rtk', domain: '14.4', domainLabel: '14.4 MCP, Память, Безопасность, GC', upstreamRepo: 'rtk-ai/rtk', contour: 1, integration: 'Rust Бинарь', whatWeTake: 'Сжатие CLI-вывода (-60..90%) за <25 мс', pinnedVersion: '1.4.2', upstreamLatest: '1.5.0', customPatches: ['patches/rtk-cargo-cluster.patch'], smokeTestCmd: 'rtk --version', blake3: '5d9f1a3c7e2b4068c14a56e8d912f34a', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
+  { id: 'dcg', domain: '14.4', domainLabel: '14.4 MCP, Память, Безопасность, GC', upstreamRepo: 'Dicklesworthstone/destructive_command_guard', contour: 1, integration: 'Rust Бинарь', whatWeTake: 'SIMD-фильтр разрушительных команд <10 мкс', pinnedVersion: '0.8.1', upstreamLatest: '0.8.2', customPatches: ['patches/dcg-win-session0.patch'], smokeTestCmd: 'dcg check --safe-probe', blake3: '9c3e5b7a1f4d6082e16b78f0a923c45d', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
+  { id: 'ruskel', domain: '14.4', domainLabel: '14.4 MCP, Память, Безопасность, GC', upstreamRepo: 'cortesi/ruskel', contour: 1, integration: 'Rust Крейт', whatWeTake: 'Генерация компактных AST .skeleton', pinnedVersion: '0.1.9', upstreamLatest: '0.2.0', customPatches: ['patches/ruskel-compact-skeleton.patch'], smokeTestCmd: 'ruskel --version', blake3: '7e1a5c9d3f2b6084c26e80a2d457f91b', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
+  { id: 'ast-grep', domain: '14.4', domainLabel: '14.4 MCP, Память, Безопасность, GC', upstreamRepo: 'ast-grep/ast-grep', contour: 1, integration: 'Rust Бинарь', whatWeTake: 'Структурный поиск и рефакторинг по AST', pinnedVersion: '0.36.0', upstreamLatest: '0.36.2', customPatches: [], smokeTestCmd: 'sg --version', blake3: '4b8d2f6a0e3c5179a24c68e0b135d79f', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
+  { id: 'tracey', domain: '14.4', domainLabel: '14.4 MCP, Память, Безопасность, GC', upstreamRepo: 'bearcove/tracey', contour: 1, integration: 'Rust Бинарь', whatWeTake: 'Трассировка [REQ-ID] в живых контрактах', pinnedVersion: '0.4.3', upstreamLatest: '0.4.3', customPatches: [], smokeTestCmd: 'tracey verify --help', blake3: '1f9b3d7e5a4c8206e48a02c4f679b13d', status: 'up_to_date', lastCheckedAt: '2026-12-30T11:40:00Z' },
+  { id: 'gitoxide', domain: '14.4', domainLabel: '14.4 MCP, Память, Безопасность, GC', upstreamRepo: 'GitoxideLabs/gitoxide', contour: 1, integration: 'Rust Крейт', whatWeTake: 'Pure Rust Git, worktree и bisect без libgit2', pinnedVersion: '0.41.0', upstreamLatest: '0.41.0', customPatches: [], smokeTestCmd: 'gix --version', blake3: '2c5f8a1d4e7b0369c2f5a8d1e4b70369', status: 'up_to_date', lastCheckedAt: '2026-12-30T11:40:00Z' },
+
+  // 14.5 APK, 3D/Media, Net, Updater
+  { id: 'iroh', domain: '14.5', domainLabel: '14.5 APK, 3D/Медиа, Сеть, Апдейтер', upstreamRepo: 'n0-computer/iroh', contour: 1, integration: 'Rust Крейт', whatWeTake: 'QUIC P2P связь ПК <-> Android без облачного брокера', pinnedVersion: '0.32.0', upstreamLatest: '0.32.1', customPatches: ['patches/iroh-noise-ik-qr.patch'], smokeTestCmd: 'iroh --version', blake3: '5e8b1d4a7c0f3692e5b8d1a4c7f03692', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
+  { id: 'sing-box', domain: '14.5', domainLabel: '14.5 APK, 3D/Медиа, Сеть, Апдейтер', upstreamRepo: 'SagerNet/sing-box', contour: 1, integration: 'Go Бинарь', whatWeTake: 'RoadShield VLESS/Reality, Hysteria2, TUIC, WireGuard + Sticky IP', pinnedVersion: '1.11.4', upstreamLatest: '1.11.6', customPatches: ['patches/sing-box-sticky-ip.patch'], smokeTestCmd: 'sing-box version', blake3: '8b4e0a6c2f8d406b8b4e0a6c2f8d406b', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
+  { id: 'byedpi', domain: '14.5', domainLabel: '14.5 APK, 3D/Медиа, Сеть, Апдейтер', upstreamRepo: 'hufrea/byedpi', contour: 1, integration: 'C Бинарь', whatWeTake: 'DPI Bypass без VPN', pinnedVersion: '0.16.4', upstreamLatest: '0.16.6', customPatches: [], smokeTestCmd: 'ciadpi --version', blake3: '0e5a1c7f3b9d528e0e5a1c7f3b9d528e', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
+  { id: 'uv', domain: '14.5', domainLabel: '14.5 APK, 3D/Медиа, Сеть, Апдейтер', upstreamRepo: 'astral-sh/uv', contour: 1, integration: 'Rust Бинарь', whatWeTake: 'Нативный менеджер изолированных песочниц Контура 2', pinnedVersion: '0.6.10', upstreamLatest: '0.6.14', customPatches: [], smokeTestCmd: 'uv --version', blake3: '2f7b3d9e5a1c640f2f7b3d9e5a1c640f', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
+  { id: 'blender-mcp', domain: '14.5', domainLabel: '14.5 APK, 3D/Медиа, Сеть, Апдейтер', upstreamRepo: 'ahujasid/mcp-for-blender', contour: 2, integration: 'Контур 2 uv', whatWeTake: '6 ракурсов, wireframe, X-ray и Turntable Diff для VLM', pinnedVersion: '1.3.0', upstreamLatest: '1.3.2', customPatches: ['patches/blender-6view-vlm.patch'], smokeTestCmd: 'mcp tools/list', blake3: 'a1c3e507b9d1f357a1c3e507b9d1f357', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
+  { id: 'comfyui-mcp', domain: '14.5', domainLabel: '14.5 APK, 3D/Медиа, Сеть, Апдейтер', upstreamRepo: 'artokun/comfyui-mcp', contour: 2, integration: 'Контур 2 uv', whatWeTake: 'ComfyUI генерация с автоочисткой VRAM <=5.2 ГБ', pinnedVersion: '0.7.4', upstreamLatest: '0.8.0', customPatches: ['patches/comfyui-vram-reaper.patch'], smokeTestCmd: 'mcp tools/list', blake3: 'c3e50729d1f3a579c3e50729d1f3a579', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
+
+  // 14.6 Autonomous QA & Profiling
+  { id: 'cargo-nextest', domain: '14.6', domainLabel: '14.6 Автономный QA и Профилирование', upstreamRepo: 'nextest-rs/nextest', contour: 1, integration: 'Rust Бинарь', whatWeTake: 'Изолированный быстрый раннер тестов', pinnedVersion: '0.9.92', upstreamLatest: '0.9.95', customPatches: [], smokeTestCmd: 'cargo nextest --version', blake3: '5a0c6e2f8b4d762a5a0c6e2f8b4d762a', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
+  { id: 'scrcpy', domain: '14.6', domainLabel: '14.6 Автономный QA и Профилирование', upstreamRepo: 'Genymobile/scrcpy', contour: 1, integration: 'C Бинарь', whatWeTake: 'Запись видео падений Android APK', pinnedVersion: '3.1.0', upstreamLatest: '3.2.0', customPatches: [], smokeTestCmd: 'scrcpy --version', blake3: '7c2e8a4f0d6b984c7c2e8a4f0d6b984c', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
+  { id: 'dssim', domain: '14.6', domainLabel: '14.6 Автономный QA и Профилирование', upstreamRepo: 'kornelski/dssim', contour: 1, integration: 'Rust Крейт', whatWeTake: 'SSIM Golden Master визуальная регрессия', pinnedVersion: '3.3.1', upstreamLatest: '3.3.1', customPatches: [], smokeTestCmd: 'dssim --version', blake3: '3e6a9c2f5b8d1470e3a6c9f2b5d81470', status: 'up_to_date', lastCheckedAt: '2026-12-30T11:40:00Z' },
+
+  // 14.7 Presentations & Infographics
+  { id: 'typst', domain: '14.7', domainLabel: '14.7 Презентации и Инфографика', upstreamRepo: 'typst/typst', contour: 1, integration: 'Rust Бинарь', whatWeTake: 'Миллисекундная вёрстка PDF/PNG слайдов (touying/polylux)', pinnedVersion: '0.13.1', upstreamLatest: '0.13.1', customPatches: ['patches/typst-touying-wcag.patch'], smokeTestCmd: 'typst --version', blake3: '9e4a0c6f2b8d106e9e4a0c6f2b8d106e', status: 'up_to_date', lastCheckedAt: '2026-12-30T11:40:00Z' },
+  { id: 'd2', domain: '14.7', domainLabel: '14.7 Презентации и Инфографика', upstreamRepo: 'terrastruct/d2', contour: 1, integration: 'Go Бинарь', whatWeTake: 'Векторные схемы архитектуры и диаграммы SVG', pinnedVersion: '0.6.9', upstreamLatest: '0.7.0', customPatches: [], smokeTestCmd: 'd2 --version', blake3: '1b6d2f8a4c0e328b1b6d2f8a4c0e328b', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
+
+  // 14.8 Distillation & Local Models (OmniDistill)
+  { id: 'llama-cpp', domain: '14.8', domainLabel: '14.8 Дистилляция и локальные модели', upstreamRepo: 'ggml-org/llama.cpp', contour: 1, integration: 'C++/Rust (К1)', whatWeTake: 'Инференс, convert_lora_to_gguf, --lora hot-swap, llama-quantize Q4_K_M', pinnedVersion: 'b4890', upstreamLatest: 'b4942', customPatches: ['patches/llama-lora-hotswap-vram-cap.patch'], smokeTestCmd: 'llama-cli --version', blake3: '4d8f0a6c2e4b540d4d8f0a6c2e4b540d', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
+  { id: 'unsloth-trainer', domain: '14.8', domainLabel: '14.8 Дистилляция и локальные модели', upstreamRepo: 'unslothai/unsloth', contour: 2, integration: 'Контур 2 uv', whatWeTake: '2x скорость и -70% VRAM для QLoRA/ORPO/DPO на RTX 3060 6 ГБ', pinnedVersion: '2026.2.1', upstreamLatest: '2026.3.0', customPatches: ['patches/unsloth-rtx3060-preempt.patch'], smokeTestCmd: 'python trainer.py --smoke', blake3: '6f0a2c8e4b6d762f6f0a2c8e4b6d762f', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
+  { id: 'llama-factory', domain: '14.8', domainLabel: '14.8 Дистилляция и локальные модели', upstreamRepo: 'hiyouga/LLaMA-Factory', contour: 2, integration: 'Контур 2 uv', whatWeTake: 'Шаблоны для 100+ семейств моделей (Qwen/Gemma/Llama/DeepSeek)', pinnedVersion: '0.9.3', upstreamLatest: '0.9.4', customPatches: [], smokeTestCmd: 'llamafactory-cli version', blake3: '8a2c4e0f6d8b984a8a2c4e0f6d8b984a', status: 'update_available', lastCheckedAt: '2026-12-30T11:40:00Z' },
+  { id: 'liger-kernel', domain: '14.8', domainLabel: '14.8 Дистилляция и локальные модели', upstreamRepo: 'linkedin/Liger-Kernel', contour: 2, integration: 'Контур 2 uv', whatWeTake: 'Снижение пикового VRAM на 40–60% при QLoRA обучении', pinnedVersion: '0.5.3', upstreamLatest: '0.5.3', customPatches: [], smokeTestCmd: 'python -c "import liger_kernel"', blake3: '7a9c1e305b7d9f1a7a9c1e305b7d9f1a', status: 'up_to_date', lastCheckedAt: '2026-12-30T11:40:00Z' },
+];
+
+// Complete 8 Coders & AI Platforms (exact Spec v8.1 Section 3)
+export const CODER_PLATFORMS_8: CoderPlatformDefinition[] = [
+  { id: 'omnicoder', name: 'OmniCoder (Rust)', connectionMode: 'Нативный цикл OmniHarness (llama.cpp + LoRA + OmniSwitch)', configFiles: ['canonical/AGENTS.core.md', 'canonical/skill-router.toml'], adaptationSummary: 'OmniSkillRouter v2, Smart Router (Tier 0/1/2), Prompt Cache Guard, Atomic Diff, OmniDistill, OmniGC', tier: 'Tier0Local' },
+  { id: 'opencode', name: 'OpenCode', connectionMode: 'ACP + HTTP/SSE сервер / CLI', configFiles: ['AGENTS.md', 'opencode.json', '.opencode/skills/'], adaptationSummary: 'Режимы build/plan, двусторонняя синхронизация с Android APK и OmniMCP Gateway', tier: 'Tier1Fast' },
+  { id: 'claude_code', name: 'Claude Code', connectionMode: 'ACP / JSON stream + lifecycle-хуки', configFiles: ['CLAUDE.md', '.claude/settings.json', '.claude/skills/', '.mcp.json'], adaptationSummary: 'Хуки PreToolUse/PostToolUse/Stop для dcg, BLAKE3-снапшотов, аппрувов и сбора золотых трасс OmniDistill', tier: 'Tier2Frontier' },
+  { id: 'openai_codex', name: 'ChatGPT / OpenAI Codex', connectionMode: 'ACP (codex-acp) + Codex App Server + OAuth/API', configFiles: ['AGENTS.md', '~/.codex/config.toml'], adaptationSummary: 'Автотрансляция MCP JSON -> TOML, reasoning_effort, Windows-песочница, сбор трасс OmniDistill', tier: 'Tier2Frontier' },
+  { id: 'gemini_cli', name: 'Gemini CLI / Web', connectionMode: 'ACP (--experimental-acp) + Google OAuth', configFiles: ['GEMINI.md', '.gemini/settings.json'], adaptationSummary: 'Автосанитизация JSON-схем MCP (удаление $ref, oneOf, anyOf, additionalProperties, default)', tier: 'Tier1Fast' },
+  { id: 'google_ai_studio', name: 'Google AI Studio', connectionMode: 'Generative Language API + System Instructions', configFiles: ['system_instructions.md', 'structured_schema.json'], adaptationSummary: 'Пул ключей (Round-Robin), трекинг RPM/RPD/TPM, роль Tier 1 (поиск, тесты, OCR, Vision)', tier: 'Tier1Fast' },
+  { id: 'google_antigravity', name: 'Google Antigravity', connectionMode: 'agy CLI + Antigravity App/IDE', configFiles: ['AGENTS.md', '.agents/rules/*.md', '.agents/skills/', '~/.gemini/config/mcp_config.json'], adaptationSummary: 'Авторазбиение правил при >24 КБ, лимит <=128 навыков (aas stack validate), Allow/Ask/Deny', tier: 'Tier2Frontier', maxRuleBytes: 24576, maxSkills: 128 },
+  { id: 'local_omnimodels', name: 'Локальные модели (OmniModels)', connectionMode: 'Нативный llama.cpp (CUDA / Vulkan / ARM64)', configFiles: ['compact.md', 'lora-rust.gguf', 'lora-flutter.gguf'], adaptationSummary: 'Квантование под <=5.2 ГБ VRAM, compact.md <=1200 токенов, горячие доменные LoRA, 100% офлайн', tier: 'Tier0Local' },
+];

@@ -1,0 +1,2744 @@
+{
+  "appVersion": "v8.1.0",
+  "privacyScope": "STANDARD_CLOUD_ALLOWED",
+  "autonomyProfile": "Standard",
+  "switchStrategy": "Auto-Failover",
+  "vramUsedMb": 3420,
+  "ramUsedGb": 11.4,
+  "nvmeFreeGb": 148.6,
+  "skills": [
+    {
+      "id": "arch-spec-to-contract",
+      "index": 1,
+      "category": "Архитектура и гигиена",
+      "title": "Трансляция ТЗ в строгий Contract Freeze, трейты и схемы",
+      "summary": "Трансляция ТЗ в строгий Contract Freeze, трейты и схемы",
+      "keywords": [
+        "spec",
+        "contract",
+        "architecture",
+        "schema",
+        "тз",
+        "контракт"
+      ],
+      "fileGlobs": [
+        "Cargo.toml",
+        "schema",
+        ".md"
+      ],
+      "errorSignatures": [],
+      "phases": [
+        "Explore",
+        "Plan"
+      ],
+      "activatesMcp": [
+        "omni-spec-mcp",
+        "omni-ast-mcp"
+      ],
+      "requires": [],
+      "conflictsWith": [],
+      "compactBody": "[arch-spec-to-contract] Трансляция ТЗ в строгий Contract Freeze, трейты и схемы. Активирует MCP: omni-spec-mcp, omni-ast-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 01: arch-spec-to-contract\nКатегория: Архитектура и гигиена\nНазначение: Трансляция ТЗ в строгий Contract Freeze, трейты и схемы\nТриггеры фаз: Explore, Plan\nСигнатуры ошибок: нет\nПодключаемые MCP: omni-spec-mcp, omni-ast-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "spec-traceability-guard",
+      "index": 2,
+      "category": "Архитектура и гигиена",
+      "title": "Трассировка требований [REQ-ID] через tracey без потерь",
+      "summary": "Трассировка требований [REQ-ID] через tracey без потерь",
+      "keywords": [
+        "tracey",
+        "req-id",
+        "traceability",
+        "требования"
+      ],
+      "fileGlobs": [
+        ".rs",
+        ".md"
+      ],
+      "errorSignatures": [
+        "REQ-MISSING"
+      ],
+      "phases": [
+        "Plan",
+        "Verify",
+        "Review"
+      ],
+      "activatesMcp": [
+        "omni-spec-mcp",
+        "omni-fs-mcp"
+      ],
+      "requires": [],
+      "conflictsWith": [],
+      "compactBody": "[spec-traceability-guard] Трассировка требований [REQ-ID] через tracey без потерь. Активирует MCP: omni-spec-mcp, omni-fs-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 02: spec-traceability-guard\nКатегория: Архитектура и гигиена\nНазначение: Трассировка требований [REQ-ID] через tracey без потерь\nТриггеры фаз: Plan, Verify, Review\nСигнатуры ошибок: REQ-MISSING\nПодключаемые MCP: omni-spec-mcp, omni-fs-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "token-context-hygiene",
+      "index": 3,
+      "category": "Архитектура и гигиена",
+      "title": "8-уровневая экономия токенов (Prompt Cache, .skeleton, rtk, Spill)",
+      "summary": "8-уровневая экономия токенов (Prompt Cache, .skeleton, rtk, Spill)",
+      "keywords": [
+        "token",
+        "context",
+        "skeleton",
+        "rtk",
+        "spill",
+        "экономия"
+      ],
+      "fileGlobs": [
+        ".rs",
+        ".ts"
+      ],
+      "errorSignatures": [],
+      "phases": [
+        "Explore",
+        "Plan",
+        "Implement"
+      ],
+      "activatesMcp": [
+        "omni-ast-mcp",
+        "omni-memory-mcp"
+      ],
+      "requires": [],
+      "conflictsWith": [],
+      "compactBody": "[token-context-hygiene] 8-уровневая экономия токенов (Prompt Cache, .skeleton, rtk, Spill). Активирует MCP: omni-ast-mcp, omni-memory-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 03: token-context-hygiene\nКатегория: Архитектура и гигиена\nНазначение: 8-уровневая экономия токенов (Prompt Cache, .skeleton, rtk, Spill)\nТриггеры фаз: Explore, Plan, Implement\nСигнатуры ошибок: нет\nПодключаемые MCP: omni-ast-mcp, omni-memory-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "rust-systems-strict",
+      "index": 4,
+      "category": "Rust / Win32 / Flutter / Android",
+      "title": "Pure Rust 2021, 0 unwrap/expect, thiserror, lifetimes и borrow checker",
+      "summary": "Pure Rust 2021, 0 unwrap/expect, thiserror, lifetimes и borrow checker",
+      "keywords": [
+        "rust",
+        "cargo",
+        "clippy",
+        "lifetime",
+        "borrow",
+        "ownership"
+      ],
+      "fileGlobs": [
+        ".rs",
+        "Cargo.toml"
+      ],
+      "errorSignatures": [
+        "E0597",
+        "E0382",
+        "E0502",
+        "clippy::unwrap_used"
+      ],
+      "phases": [
+        "Implement",
+        "Debug",
+        "Review"
+      ],
+      "activatesMcp": [
+        "omni-ast-mcp",
+        "omni-lsp-mcp",
+        "omni-build-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[rust-systems-strict] Pure Rust 2021, 0 unwrap/expect, thiserror, lifetimes и borrow checker. Активирует MCP: omni-ast-mcp, omni-lsp-mcp, omni-build-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 04: rust-systems-strict\nКатегория: Rust / Win32 / Flutter / Android\nНазначение: Pure Rust 2021, 0 unwrap/expect, thiserror, lifetimes и borrow checker\nТриггеры фаз: Implement, Debug, Review\nСигнатуры ошибок: E0597, E0382, E0502, clippy::unwrap_used\nПодключаемые MCP: omni-ast-mcp, omni-lsp-mcp, omni-build-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "win32-session0-services",
+      "index": 5,
+      "category": "Rust / Win32 / Flutter / Android",
+      "title": "Службы Windows Session 0, Job Objects, Event Viewer и IPC",
+      "summary": "Службы Windows Session 0, Job Objects, Event Viewer и IPC",
+      "keywords": [
+        "win32",
+        "session0",
+        "windows",
+        "service",
+        "job object"
+      ],
+      "fileGlobs": [
+        ".rs",
+        "win32"
+      ],
+      "errorSignatures": [
+        "ERROR_ACCESS_DENIED",
+        "Win32"
+      ],
+      "phases": [
+        "Implement",
+        "Debug"
+      ],
+      "activatesMcp": [
+        "omni-win-sys-mcp",
+        "omni-build-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[win32-session0-services] Службы Windows Session 0, Job Objects, Event Viewer и IPC. Активирует MCP: omni-win-sys-mcp, omni-build-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 05: win32-session0-services\nКатегория: Rust / Win32 / Flutter / Android\nНазначение: Службы Windows Session 0, Job Objects, Event Viewer и IPC\nТриггеры фаз: Implement, Debug\nСигнатуры ошибок: ERROR_ACCESS_DENIED, Win32\nПодключаемые MCP: omni-win-sys-mcp, omni-build-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "win-crashdump-forensics",
+      "index": 6,
+      "category": "Rust / Win32 / Flutter / Android",
+      "title": "Анализ Windows crash dumps, PDB-символов и stack trace",
+      "summary": "Анализ Windows crash dumps, PDB-символов и stack trace",
+      "keywords": [
+        "crash",
+        "dump",
+        "minidump",
+        "pdb",
+        "access violation"
+      ],
+      "fileGlobs": [
+        ".dmp",
+        ".rs"
+      ],
+      "errorSignatures": [
+        "STATUS_ACCESS_VIOLATION",
+        "0xC0000005"
+      ],
+      "phases": [
+        "Debug"
+      ],
+      "activatesMcp": [
+        "omni-debug-mcp",
+        "omni-win-sys-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[win-crashdump-forensics] Анализ Windows crash dumps, PDB-символов и stack trace. Активирует MCP: omni-debug-mcp, omni-win-sys-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 06: win-crashdump-forensics\nКатегория: Rust / Win32 / Flutter / Android\nНазначение: Анализ Windows crash dumps, PDB-символов и stack trace\nТриггеры фаз: Debug\nСигнатуры ошибок: STATUS_ACCESS_VIOLATION, 0xC0000005\nПодключаемые MCP: omni-debug-mcp, omni-win-sys-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "flutter-rust-bridge-ui",
+      "index": 7,
+      "category": "Rust / Win32 / Flutter / Android",
+      "title": "Flutter 3.x + Impeller + flutter_rust_bridge v2 FFI генерация",
+      "summary": "Flutter 3.x + Impeller + flutter_rust_bridge v2 FFI генерация",
+      "keywords": [
+        "flutter",
+        "dart",
+        "frb",
+        "impeller",
+        "widget",
+        "apk"
+      ],
+      "fileGlobs": [
+        ".dart",
+        "pubspec.yaml"
+      ],
+      "errorSignatures": [
+        "RenderFlex overflow",
+        "FrbException"
+      ],
+      "phases": [
+        "Implement",
+        "Debug"
+      ],
+      "activatesMcp": [
+        "omni-lsp-mcp",
+        "omni-adb-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[flutter-rust-bridge-ui] Flutter 3.x + Impeller + flutter_rust_bridge v2 FFI генерация. Активирует MCP: omni-lsp-mcp, omni-adb-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 07: flutter-rust-bridge-ui\nКатегория: Rust / Win32 / Flutter / Android\nНазначение: Flutter 3.x + Impeller + flutter_rust_bridge v2 FFI генерация\nТриггеры фаз: Implement, Debug\nСигнатуры ошибок: RenderFlex overflow, FrbException\nПодключаемые MCP: omni-lsp-mcp, omni-adb-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "ui-design-system-wcag",
+      "index": 8,
+      "category": "Rust / Win32 / Flutter / Android",
+      "title": "Дизайн-система omnicore_theme, контраст WCAG AA/AAA и типографика",
+      "summary": "Дизайн-система omnicore_theme, контраст WCAG AA/AAA и типографика",
+      "keywords": [
+        "wcag",
+        "contrast",
+        "theme",
+        "ui",
+        "design",
+        "дизайн"
+      ],
+      "fileGlobs": [
+        ".dart",
+        ".tsx",
+        ".css"
+      ],
+      "errorSignatures": [
+        "WCAG_FAIL"
+      ],
+      "phases": [
+        "Plan",
+        "Implement",
+        "Review"
+      ],
+      "activatesMcp": [
+        "omni-design-mcp",
+        "omni-visual-qa-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[ui-design-system-wcag] Дизайн-система omnicore_theme, контраст WCAG AA/AAA и типографика. Активирует MCP: omni-design-mcp, omni-visual-qa-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 08: ui-design-system-wcag\nКатегория: Rust / Win32 / Flutter / Android\nНазначение: Дизайн-система omnicore_theme, контраст WCAG AA/AAA и типографика\nТриггеры фаз: Plan, Implement, Review\nСигнатуры ошибок: WCAG_FAIL\nПодключаемые MCP: omni-design-mcp, omni-visual-qa-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "android-ndk-adb-loop",
+      "index": 9,
+      "category": "Rust / Win32 / Flutter / Android",
+      "title": "Сборка ARM64 NDK, Wi-Fi/USB ADB hot-reload и logcat диагностика",
+      "summary": "Сборка ARM64 NDK, Wi-Fi/USB ADB hot-reload и logcat диагностика",
+      "keywords": [
+        "android",
+        "ndk",
+        "adb",
+        "arm64",
+        "logcat",
+        "apk"
+      ],
+      "fileGlobs": [
+        ".dart",
+        "build.gradle",
+        ".rs"
+      ],
+      "errorSignatures": [
+        "UnsatisfiedLinkError",
+        "INSTALL_FAILED"
+      ],
+      "phases": [
+        "Implement",
+        "Debug",
+        "Verify"
+      ],
+      "activatesMcp": [
+        "omni-adb-mcp",
+        "omni-android-qa-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[android-ndk-adb-loop] Сборка ARM64 NDK, Wi-Fi/USB ADB hot-reload и logcat диагностика. Активирует MCP: omni-adb-mcp, omni-android-qa-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 09: android-ndk-adb-loop\nКатегория: Rust / Win32 / Flutter / Android\nНазначение: Сборка ARM64 NDK, Wi-Fi/USB ADB hot-reload и logcat диагностика\nТриггеры фаз: Implement, Debug, Verify\nСигнатуры ошибок: UnsatisfiedLinkError, INSTALL_FAILED\nПодключаемые MCP: omni-adb-mcp, omni-android-qa-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "adb-perf-battery-audit",
+      "index": 10,
+      "category": "Rust / Win32 / Flutter / Android",
+      "title": "Профилирование dumpsys gfxinfo, jank frames и батареи на Android",
+      "summary": "Профилирование dumpsys gfxinfo, jank frames и батареи на Android",
+      "keywords": [
+        "gfxinfo",
+        "jank",
+        "battery",
+        "perf",
+        "android"
+      ],
+      "fileGlobs": [
+        ".dart"
+      ],
+      "errorSignatures": [
+        "Choreographer: Skipped"
+      ],
+      "phases": [
+        "Verify",
+        "Review"
+      ],
+      "activatesMcp": [
+        "omni-adb-mcp",
+        "omni-perf-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[adb-perf-battery-audit] Профилирование dumpsys gfxinfo, jank frames и батареи на Android. Активирует MCP: omni-adb-mcp, omni-perf-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 10: adb-perf-battery-audit\nКатегория: Rust / Win32 / Flutter / Android\nНазначение: Профилирование dumpsys gfxinfo, jank frames и батареи на Android\nТриггеры фаз: Verify, Review\nСигнатуры ошибок: Choreographer: Skipped\nПодключаемые MCP: omni-adb-mcp, omni-perf-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "protocol-quic-p2p-mcp",
+      "index": 11,
+      "category": "Протоколы, БД, Крипто, Поиск",
+      "title": "iroh QUIC P2P, Noise_IK спаривание, JSON-RPC 2.0 ACP и MCP",
+      "summary": "iroh QUIC P2P, Noise_IK спаривание, JSON-RPC 2.0 ACP и MCP",
+      "keywords": [
+        "quic",
+        "iroh",
+        "p2p",
+        "noise",
+        "mcp",
+        "acp"
+      ],
+      "fileGlobs": [
+        ".rs",
+        ".toml"
+      ],
+      "errorSignatures": [
+        "ConnectionReset",
+        "MCP_TIMEOUT"
+      ],
+      "phases": [
+        "Plan",
+        "Implement"
+      ],
+      "activatesMcp": [
+        "omni-net-diag-mcp",
+        "omni-api-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[protocol-quic-p2p-mcp] iroh QUIC P2P, Noise_IK спаривание, JSON-RPC 2.0 ACP и MCP. Активирует MCP: omni-net-diag-mcp, omni-api-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 11: protocol-quic-p2p-mcp\nКатегория: Протоколы, БД, Крипто, Поиск\nНазначение: iroh QUIC P2P, Noise_IK спаривание, JSON-RPC 2.0 ACP и MCP\nТриггеры фаз: Plan, Implement\nСигнатуры ошибок: ConnectionReset, MCP_TIMEOUT\nПодключаемые MCP: omni-net-diag-mcp, omni-api-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "api-contract-mocking",
+      "index": 12,
+      "category": "Протоколы, БД, Крипто, Поиск",
+      "title": "Контрактное тестирование HTTP/gRPC/WS и детерминированные моки",
+      "summary": "Контрактное тестирование HTTP/gRPC/WS и детерминированные моки",
+      "keywords": [
+        "api",
+        "grpc",
+        "websocket",
+        "http",
+        "mock",
+        "contract"
+      ],
+      "fileGlobs": [
+        ".rs",
+        ".proto",
+        ".ts"
+      ],
+      "errorSignatures": [
+        "429",
+        "503"
+      ],
+      "phases": [
+        "Plan",
+        "Verify"
+      ],
+      "activatesMcp": [
+        "omni-api-mcp",
+        "omni-test-gen-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[api-contract-mocking] Контрактное тестирование HTTP/gRPC/WS и детерминированные моки. Активирует MCP: omni-api-mcp, omni-test-gen-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 12: api-contract-mocking\nКатегория: Протоколы, БД, Крипто, Поиск\nНазначение: Контрактное тестирование HTTP/gRPC/WS и детерминированные моки\nТриггеры фаз: Plan, Verify\nСигнатуры ошибок: 429, 503\nПодключаемые MCP: omni-api-mcp, omni-test-gen-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "crypto-sqlcipher-zeroize",
+      "index": 13,
+      "category": "Протоколы, БД, Крипто, Поиск",
+      "title": "Master DEK, HKDF-SHA256, SQLCipher, zeroize::Zeroizing и BLAKE3",
+      "summary": "Master DEK, HKDF-SHA256, SQLCipher, zeroize::Zeroizing и BLAKE3",
+      "keywords": [
+        "crypto",
+        "sqlcipher",
+        "zeroize",
+        "hkdf",
+        "blake3",
+        "encryption",
+        "крипто"
+      ],
+      "fileGlobs": [
+        ".rs",
+        ".sql"
+      ],
+      "errorSignatures": [
+        "SQLITE_NOTADB",
+        "ZEROIZE_LEAK"
+      ],
+      "phases": [
+        "Implement",
+        "Review"
+      ],
+      "activatesMcp": [
+        "omni-crypto-audit-mcp",
+        "omni-sec-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[crypto-sqlcipher-zeroize] Master DEK, HKDF-SHA256, SQLCipher, zeroize::Zeroizing и BLAKE3. Активирует MCP: omni-crypto-audit-mcp, omni-sec-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 13: crypto-sqlcipher-zeroize\nКатегория: Протоколы, БД, Крипто, Поиск\nНазначение: Master DEK, HKDF-SHA256, SQLCipher, zeroize::Zeroizing и BLAKE3\nТриггеры фаз: Implement, Review\nСигнатуры ошибок: SQLITE_NOTADB, ZEROIZE_LEAK\nПодключаемые MCP: omni-crypto-audit-mcp, omni-sec-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "db-sqlite-migrations-perf",
+      "index": 14,
+      "category": "Протоколы, БД, Крипто, Поиск",
+      "title": "SQLite WAL, FTS5, sqlite-vec индексы, EXPLAIN QUERY PLAN и миграции",
+      "summary": "SQLite WAL, FTS5, sqlite-vec индексы, EXPLAIN QUERY PLAN и миграции",
+      "keywords": [
+        "sqlite",
+        "fts5",
+        "sqlite-vec",
+        "sql",
+        "migration",
+        "explain"
+      ],
+      "fileGlobs": [
+        ".sql",
+        ".rs"
+      ],
+      "errorSignatures": [
+        "SQLITE_BUSY",
+        "SQLITE_LOCKED"
+      ],
+      "phases": [
+        "Implement",
+        "Debug"
+      ],
+      "activatesMcp": [
+        "omni-db-mcp",
+        "omni-perf-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[db-sqlite-migrations-perf] SQLite WAL, FTS5, sqlite-vec индексы, EXPLAIN QUERY PLAN и миграции. Активирует MCP: omni-db-mcp, omni-perf-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 14: db-sqlite-migrations-perf\nКатегория: Протоколы, БД, Крипто, Поиск\nНазначение: SQLite WAL, FTS5, sqlite-vec индексы, EXPLAIN QUERY PLAN и миграции\nТриггеры фаз: Implement, Debug\nСигнатуры ошибок: SQLITE_BUSY, SQLITE_LOCKED\nПодключаемые MCP: omni-db-mcp, omni-perf-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "free-web-research-verify",
+      "index": 15,
+      "category": "Протоколы, БД, Крипто, Поиск",
+      "title": "Бесплатный мета-поиск (0 ₽) с HTML->Markdown и защитой от injection",
+      "summary": "Бесплатный мета-поиск (0 ₽) с HTML->Markdown и защитой от injection",
+      "keywords": [
+        "search",
+        "web",
+        "research",
+        "поиск",
+        "searxng"
+      ],
+      "fileGlobs": [
+        ".toml"
+      ],
+      "errorSignatures": [],
+      "phases": [
+        "Explore",
+        "Plan"
+      ],
+      "activatesMcp": [
+        "omni-search-mcp",
+        "omni-docs-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[free-web-research-verify] Бесплатный мета-поиск (0 ₽) с HTML->Markdown и защитой от injection. Активирует MCP: omni-search-mcp, omni-docs-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 15: free-web-research-verify\nКатегория: Протоколы, БД, Крипто, Поиск\nНазначение: Бесплатный мета-поиск (0 ₽) с HTML->Markdown и защитой от injection\nТриггеры фаз: Explore, Plan\nСигнатуры ошибок: нет\nПодключаемые MCP: omni-search-mcp, omni-docs-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "browser-cdp-automation",
+      "index": 16,
+      "category": "Протоколы, БД, Крипто, Поиск",
+      "title": "Чистый Rust chromiumoxide CDP, AdBlock, AXTree + Set-of-Mark и HAR",
+      "summary": "Чистый Rust chromiumoxide CDP, AdBlock, AXTree + Set-of-Mark и HAR",
+      "keywords": [
+        "browser",
+        "cdp",
+        "chromiumoxide",
+        "axtree",
+        "som",
+        "браузер"
+      ],
+      "fileGlobs": [
+        ".rs"
+      ],
+      "errorSignatures": [
+        "CDP_DETACHED"
+      ],
+      "phases": [
+        "Explore",
+        "Verify"
+      ],
+      "activatesMcp": [
+        "omni-browser-mcp",
+        "omni-visual-qa-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[browser-cdp-automation] Чистый Rust chromiumoxide CDP, AdBlock, AXTree + Set-of-Mark и HAR. Активирует MCP: omni-browser-mcp, omni-visual-qa-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 16: browser-cdp-automation\nКатегория: Протоколы, БД, Крипто, Поиск\nНазначение: Чистый Rust chromiumoxide CDP, AdBlock, AXTree + Set-of-Mark и HAR\nТриггеры фаз: Explore, Verify\nСигнатуры ошибок: CDP_DETACHED\nПодключаемые MCP: omni-browser-mcp, omni-visual-qa-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "offline-knowledge-packing",
+      "index": 17,
+      "category": "Протоколы, БД, Крипто, Поиск",
+      "title": "Упаковка документации из lock-файлов в Tantivy + Zstd Offline Packs",
+      "summary": "Упаковка документации из lock-файлов в Tantivy + Zstd Offline Packs",
+      "keywords": [
+        "offline",
+        "docs",
+        "context7",
+        "tantivy",
+        "zstd",
+        "lock"
+      ],
+      "fileGlobs": [
+        "Cargo.lock",
+        "pubspec.lock"
+      ],
+      "errorSignatures": [],
+      "phases": [
+        "Explore",
+        "Release"
+      ],
+      "activatesMcp": [
+        "omni-docs-mcp",
+        "omni-archive-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[offline-knowledge-packing] Упаковка документации из lock-файлов в Tantivy + Zstd Offline Packs. Активирует MCP: omni-docs-mcp, omni-archive-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 17: offline-knowledge-packing\nКатегория: Протоколы, БД, Крипто, Поиск\nНазначение: Упаковка документации из lock-файлов в Tantivy + Zstd Offline Packs\nТриггеры фаз: Explore, Release\nСигнатуры ошибок: нет\nПодключаемые MCP: omni-docs-mcp, omni-archive-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "security-redteam-audit",
+      "index": 18,
+      "category": "Безопасность, Отладка, Качество",
+      "title": "Red-Team аудит уязвимостей, SSRF, path traversal, gitleaks и PrivacyGate",
+      "summary": "Red-Team аудит уязвимостей, SSRF, path traversal, gitleaks и PrivacyGate",
+      "keywords": [
+        "security",
+        "redteam",
+        "gitleaks",
+        "privacy",
+        "audit",
+        "безопасность"
+      ],
+      "fileGlobs": [
+        ".rs",
+        ".ts"
+      ],
+      "errorSignatures": [
+        "PrivacyViolation"
+      ],
+      "phases": [
+        "Review",
+        "Verify"
+      ],
+      "activatesMcp": [
+        "omni-sec-mcp",
+        "omni-guard-mcp",
+        "omni-crypto-audit-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[security-redteam-audit] Red-Team аудит уязвимостей, SSRF, path traversal, gitleaks и PrivacyGate. Активирует MCP: omni-sec-mcp, omni-guard-mcp, omni-crypto-audit-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 18: security-redteam-audit\nКатегория: Безопасность, Отладка, Качество\nНазначение: Red-Team аудит уязвимостей, SSRF, path traversal, gitleaks и PrivacyGate\nТриггеры фаз: Review, Verify\nСигнатуры ошибок: PrivacyViolation\nПодключаемые MCP: omni-sec-mcp, omni-guard-mcp, omni-crypto-audit-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "dependency-supply-chain-audit",
+      "index": 19,
+      "category": "Безопасность, Отладка, Качество",
+      "title": "Проверка CVE, лицензий и неиспользуемых крейтов (cargo-deny/udeps/bloat)",
+      "summary": "Проверка CVE, лицензий и неиспользуемых крейтов (cargo-deny/udeps/bloat)",
+      "keywords": [
+        "cve",
+        "cargo-deny",
+        "supply-chain",
+        "dependencies",
+        "bloat"
+      ],
+      "fileGlobs": [
+        "Cargo.toml",
+        "Cargo.lock",
+        "package.json"
+      ],
+      "errorSignatures": [
+        "RUSTSEC"
+      ],
+      "phases": [
+        "Review",
+        "Release"
+      ],
+      "activatesMcp": [
+        "omni-dep-graph-mcp",
+        "omni-sec-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[dependency-supply-chain-audit] Проверка CVE, лицензий и неиспользуемых крейтов (cargo-deny/udeps/bloat). Активирует MCP: omni-dep-graph-mcp, omni-sec-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 19: dependency-supply-chain-audit\nКатегория: Безопасность, Отладка, Качество\nНазначение: Проверка CVE, лицензий и неиспользуемых крейтов (cargo-deny/udeps/bloat)\nТриггеры фаз: Review, Release\nСигнатуры ошибок: RUSTSEC\nПодключаемые MCP: omni-dep-graph-mcp, omni-sec-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "root-cause-debugger",
+      "index": 20,
+      "category": "Безопасность, Отладка, Качество",
+      "title": "Repro-First отладка: минимальный тест воспроизведения -> фикс первопричины",
+      "summary": "Repro-First отладка: минимальный тест воспроизведения -> фикс первопричины",
+      "keywords": [
+        "debug",
+        "bug",
+        "repro",
+        "panic",
+        "отладка",
+        "ошибка"
+      ],
+      "fileGlobs": [
+        ".rs",
+        ".ts",
+        ".dart"
+      ],
+      "errorSignatures": [
+        "panicked at",
+        "Error:"
+      ],
+      "phases": [
+        "Debug"
+      ],
+      "activatesMcp": [
+        "omni-debug-mcp",
+        "omni-repl-mcp",
+        "omni-build-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[root-cause-debugger] Repro-First отладка: минимальный тест воспроизведения -> фикс первопричины. Активирует MCP: omni-debug-mcp, omni-repl-mcp, omni-build-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 20: root-cause-debugger\nКатегория: Безопасность, Отладка, Качество\nНазначение: Repro-First отладка: минимальный тест воспроизведения -> фикс первопричины\nТриггеры фаз: Debug\nСигнатуры ошибок: panicked at, Error:\nПодключаемые MCP: omni-debug-mcp, omni-repl-mcp, omni-build-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "git-bisect-archaeology",
+      "index": 21,
+      "category": "Безопасность, Отладка, Качество",
+      "title": "Автоматический git bisect Hunter через gitoxide для поиска регрессий",
+      "summary": "Автоматический git bisect Hunter через gitoxide для поиска регрессий",
+      "keywords": [
+        "bisect",
+        "regression",
+        "git",
+        "history",
+        "commit"
+      ],
+      "fileGlobs": [
+        ".git"
+      ],
+      "errorSignatures": [],
+      "phases": [
+        "Debug"
+      ],
+      "activatesMcp": [
+        "omni-git-mcp",
+        "omni-build-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[git-bisect-archaeology] Автоматический git bisect Hunter через gitoxide для поиска регрессий. Активирует MCP: omni-git-mcp, omni-build-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 21: git-bisect-archaeology\nКатегория: Безопасность, Отладка, Качество\nНазначение: Автоматический git bisect Hunter через gitoxide для поиска регрессий\nТриггеры фаз: Debug\nСигнатуры ошибок: нет\nПодключаемые MCP: omni-git-mcp, omni-build-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "mutation-property-testing",
+      "index": 22,
+      "category": "Безопасность, Отладка, Качество",
+      "title": "Property-based тесты (proptest), мутационное тестирование и Test-Impact",
+      "summary": "Property-based тесты (proptest), мутационное тестирование и Test-Impact",
+      "keywords": [
+        "proptest",
+        "mutants",
+        "test",
+        "impact",
+        "nextest",
+        "тесты"
+      ],
+      "fileGlobs": [
+        ".rs",
+        ".test.ts"
+      ],
+      "errorSignatures": [
+        "test result: FAILED"
+      ],
+      "phases": [
+        "Verify"
+      ],
+      "activatesMcp": [
+        "omni-test-gen-mcp",
+        "omni-build-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[mutation-property-testing] Property-based тесты (proptest), мутационное тестирование и Test-Impact. Активирует MCP: omni-test-gen-mcp, omni-build-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 22: mutation-property-testing\nКатегория: Безопасность, Отладка, Качество\nНазначение: Property-based тесты (proptest), мутационное тестирование и Test-Impact\nТриггеры фаз: Verify\nСигнатуры ошибок: test result: FAILED\nПодключаемые MCP: omni-test-gen-mcp, omni-build-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "cross-model-reviewer",
+      "index": 23,
+      "category": "Безопасность, Отладка, Качество",
+      "title": "Кросс-модельное ревью патчей и Best-of-N арбитраж без предвзятости",
+      "summary": "Кросс-модельное ревью патчей и Best-of-N арбитраж без предвзятости",
+      "keywords": [
+        "review",
+        "best-of-n",
+        "swarm",
+        "diff",
+        "ревью"
+      ],
+      "fileGlobs": [
+        ".rs",
+        ".ts"
+      ],
+      "errorSignatures": [],
+      "phases": [
+        "Review"
+      ],
+      "activatesMcp": [
+        "omni-git-mcp",
+        "omni-switch-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[cross-model-reviewer] Кросс-модельное ревью патчей и Best-of-N арбитраж без предвзятости. Активирует MCP: omni-git-mcp, omni-switch-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 23: cross-model-reviewer\nКатегория: Безопасность, Отладка, Качество\nНазначение: Кросс-модельное ревью патчей и Best-of-N арбитраж без предвзятости\nТриггеры фаз: Review\nСигнатуры ошибок: нет\nПодключаемые MCP: omni-git-mcp, omni-switch-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "ai-slop-cleanup-refactor",
+      "index": 24,
+      "category": "Безопасность, Отладка, Качество",
+      "title": "Вычищение AI slop (tmp_*, dbg!, todo!, мёртвый код) и ast-grep рефакторинг",
+      "summary": "Вычищение AI slop (tmp_*, dbg!, todo!, мёртвый код) и ast-grep рефакторинг",
+      "keywords": [
+        "slop",
+        "cleanup",
+        "refactor",
+        "ast-grep",
+        "gc"
+      ],
+      "fileGlobs": [
+        ".rs",
+        ".ts"
+      ],
+      "errorSignatures": [
+        "dbg!(",
+        "todo!("
+      ],
+      "phases": [
+        "Review",
+        "Release"
+      ],
+      "activatesMcp": [
+        "omni-refactor-mcp",
+        "omni-gc-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[ai-slop-cleanup-refactor] Вычищение AI slop (tmp_*, dbg!, todo!, мёртвый код) и ast-grep рефакторинг. Активирует MCP: omni-refactor-mcp, omni-gc-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 24: ai-slop-cleanup-refactor\nКатегория: Безопасность, Отладка, Качество\nНазначение: Вычищение AI slop (tmp_*, dbg!, todo!, мёртвый код) и ast-grep рефакторинг\nТриггеры фаз: Review, Release\nСигнатуры ошибок: dbg!(, todo!(\nПодключаемые MCP: omni-refactor-mcp, omni-gc-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "vram-ram-perf-guard",
+      "index": 25,
+      "category": "Безопасность, Отладка, Качество",
+      "title": "Контроль потолка <= 5.2 ГБ VRAM RTX 3060, RAM 32 ГБ и Zero-Idle выгрузка",
+      "summary": "Контроль потолка <= 5.2 ГБ VRAM RTX 3060, RAM 32 ГБ и Zero-Idle выгрузка",
+      "keywords": [
+        "vram",
+        "rtx",
+        "3060",
+        "gpu",
+        "oom",
+        "ram",
+        "memory"
+      ],
+      "fileGlobs": [
+        ".toml",
+        ".py",
+        ".rs"
+      ],
+      "errorSignatures": [
+        "CUDA out of memory",
+        "VRAM_CEILING"
+      ],
+      "phases": [
+        "Implement",
+        "Verify"
+      ],
+      "activatesMcp": [
+        "omni-perf-mcp",
+        "omni-gc-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[vram-ram-perf-guard] Контроль потолка <= 5.2 ГБ VRAM RTX 3060, RAM 32 ГБ и Zero-Idle выгрузка. Активирует MCP: omni-perf-mcp, omni-gc-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 25: vram-ram-perf-guard\nКатегория: Безопасность, Отладка, Качество\nНазначение: Контроль потолка <= 5.2 ГБ VRAM RTX 3060, RAM 32 ГБ и Zero-Idle выгрузка\nТриггеры фаз: Implement, Verify\nСигнатуры ошибок: CUDA out of memory, VRAM_CEILING\nПодключаемые MCP: omni-perf-mcp, omni-gc-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "local-llm-prompt-tuning",
+      "index": 26,
+      "category": "Безопасность, Отладка, Качество",
+      "title": "Сжатие промптов под compact.md <= 1200 токенов для локальных 3B–8B моделей",
+      "summary": "Сжатие промптов под compact.md <= 1200 токенов для локальных 3B–8B моделей",
+      "keywords": [
+        "local",
+        "llama",
+        "gguf",
+        "prompt",
+        "compact",
+        "qwen",
+        "gemma"
+      ],
+      "fileGlobs": [
+        ".md",
+        ".toml"
+      ],
+      "errorSignatures": [],
+      "phases": [
+        "Plan",
+        "Implement"
+      ],
+      "activatesMcp": [
+        "omni-promptlab-mcp",
+        "omni-distill-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[local-llm-prompt-tuning] Сжатие промптов под compact.md <= 1200 токенов для локальных 3B–8B моделей. Активирует MCP: omni-promptlab-mcp, omni-distill-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 26: local-llm-prompt-tuning\nКатегория: Безопасность, Отладка, Качество\nНазначение: Сжатие промптов под compact.md <= 1200 токенов для локальных 3B–8B моделей\nТриггеры фаз: Plan, Implement\nСигнатуры ошибок: нет\nПодключаемые MCP: omni-promptlab-mcp, omni-distill-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "media-3d-cad-mesh-qa",
+      "index": 27,
+      "category": "3D, Фото, Видео, Релизы",
+      "title": "B-Rep CAD (truck) и оптимизация GLB/glTF через meshopt для Android",
+      "summary": "B-Rep CAD (truck) и оптимизация GLB/glTF через meshopt для Android",
+      "keywords": [
+        "3d",
+        "cad",
+        "glb",
+        "gltf",
+        "meshopt",
+        "truck"
+      ],
+      "fileGlobs": [
+        ".glb",
+        ".gltf",
+        ".step"
+      ],
+      "errorSignatures": [],
+      "phases": [
+        "Implement",
+        "Verify"
+      ],
+      "activatesMcp": [
+        "omni-3d-cad-mcp",
+        "omni-3d-kit-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[media-3d-cad-mesh-qa] B-Rep CAD (truck) и оптимизация GLB/glTF через meshopt для Android. Активирует MCP: omni-3d-cad-mcp, omni-3d-kit-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 27: media-3d-cad-mesh-qa\nКатегория: 3D, Фото, Видео, Релизы\nНазначение: B-Rep CAD (truck) и оптимизация GLB/glTF через meshopt для Android\nТриггеры фаз: Implement, Verify\nСигнатуры ошибок: нет\nПодключаемые MCP: omni-3d-cad-mcp, omni-3d-kit-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "media-blender-vlm-loop",
+      "index": 28,
+      "category": "3D, Фото, Видео, Релизы",
+      "title": "Контур 2 Blender 6 ракурсов, wireframe, X-ray и Turntable Diff для VLM",
+      "summary": "Контур 2 Blender 6 ракурсов, wireframe, X-ray и Turntable Diff для VLM",
+      "keywords": [
+        "blender",
+        "turntable",
+        "wireframe",
+        "vlm",
+        "3d"
+      ],
+      "fileGlobs": [
+        ".blend",
+        ".glb"
+      ],
+      "errorSignatures": [],
+      "phases": [
+        "Implement",
+        "Verify"
+      ],
+      "activatesMcp": [
+        "omni-blender-mcp",
+        "omni-visual-qa-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[media-blender-vlm-loop] Контур 2 Blender 6 ракурсов, wireframe, X-ray и Turntable Diff для VLM. Активирует MCP: omni-blender-mcp, omni-visual-qa-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 28: media-blender-vlm-loop\nКатегория: 3D, Фото, Видео, Релизы\nНазначение: Контур 2 Blender 6 ракурсов, wireframe, X-ray и Turntable Diff для VLM\nТриггеры фаз: Implement, Verify\nСигнатуры ошибок: нет\nПодключаемые MCP: omni-blender-mcp, omni-visual-qa-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "media-photo-video-nvenc",
+      "index": 29,
+      "category": "3D, Фото, Видео, Релизы",
+      "title": "FFmpeg NVENC (dryRun + Contact-Sheets), resvg, ComfyUI (<=5.2 ГБ) и whisper",
+      "summary": "FFmpeg NVENC (dryRun + Contact-Sheets), resvg, ComfyUI (<=5.2 ГБ) и whisper",
+      "keywords": [
+        "ffmpeg",
+        "nvenc",
+        "video",
+        "audio",
+        "comfyui",
+        "resvg",
+        "видео"
+      ],
+      "fileGlobs": [
+        ".mp4",
+        ".wav",
+        ".svg"
+      ],
+      "errorSignatures": [
+        "NVENC",
+        "h264_nvenc"
+      ],
+      "phases": [
+        "Implement",
+        "Verify"
+      ],
+      "activatesMcp": [
+        "omni-ffmpeg-mcp",
+        "omni-image-mcp",
+        "omni-audio-mcp",
+        "omni-comfyui-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[media-photo-video-nvenc] FFmpeg NVENC (dryRun + Contact-Sheets), resvg, ComfyUI (<=5.2 ГБ) и whisper. Активирует MCP: omni-ffmpeg-mcp, omni-image-mcp, omni-audio-mcp, omni-comfyui-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 29: media-photo-video-nvenc\nКатегория: 3D, Фото, Видео, Релизы\nНазначение: FFmpeg NVENC (dryRun + Contact-Sheets), resvg, ComfyUI (<=5.2 ГБ) и whisper\nТриггеры фаз: Implement, Verify\nСигнатуры ошибок: NVENC, h264_nvenc\nПодключаемые MCP: omni-ffmpeg-mcp, omni-image-mcp, omni-audio-mcp, omni-comfyui-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "release-omnimod-factory",
+      "index": 30,
+      "category": "3D, Фото, Видео, Релизы",
+      "title": "Упаковка подключаемого модуля .omnimod для omnicore_hub с BLAKE3",
+      "summary": "Упаковка подключаемого модуля .omnimod для omnicore_hub с BLAKE3",
+      "keywords": [
+        "omnimod",
+        "package",
+        "release",
+        "hub"
+      ],
+      "fileGlobs": [
+        ".omnimod",
+        "Cargo.toml"
+      ],
+      "errorSignatures": [],
+      "phases": [
+        "Release"
+      ],
+      "activatesMcp": [
+        "omni-release-factory-mcp",
+        "omni-archive-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[release-omnimod-factory] Упаковка подключаемого модуля .omnimod для omnicore_hub с BLAKE3. Активирует MCP: omni-release-factory-mcp, omni-archive-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 30: release-omnimod-factory\nКатегория: 3D, Фото, Видео, Релизы\nНазначение: Упаковка подключаемого модуля .omnimod для omnicore_hub с BLAKE3\nТриггеры фаз: Release\nСигнатуры ошибок: нет\nПодключаемые MCP: omni-release-factory-mcp, omni-archive-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "windows-uia-desktop-qa",
+      "index": 31,
+      "category": "Автономный QA и Кросс-репо",
+      "title": "Автономное UI-тестирование Windows через uiautomation-rs и xcap",
+      "summary": "Автономное UI-тестирование Windows через uiautomation-rs и xcap",
+      "keywords": [
+        "uia",
+        "windows",
+        "desktop",
+        "xcap",
+        "qa"
+      ],
+      "fileGlobs": [
+        ".rs"
+      ],
+      "errorSignatures": [],
+      "phases": [
+        "Verify"
+      ],
+      "activatesMcp": [
+        "omni-uia-win-mcp",
+        "omni-visual-qa-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[windows-uia-desktop-qa] Автономное UI-тестирование Windows через uiautomation-rs и xcap. Активирует MCP: omni-uia-win-mcp, omni-visual-qa-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 31: windows-uia-desktop-qa\nКатегория: Автономный QA и Кросс-репо\nНазначение: Автономное UI-тестирование Windows через uiautomation-rs и xcap\nТриггеры фаз: Verify\nСигнатуры ошибок: нет\nПодключаемые MCP: omni-uia-win-mcp, omni-visual-qa-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "android-chaos-offline-qa",
+      "index": 32,
+      "category": "Автономный QA и Кросс-репо",
+      "title": "ADB Chaos, обрывы сети, scrcpy-запись падений и Maestro сценарии",
+      "summary": "ADB Chaos, обрывы сети, scrcpy-запись падений и Maestro сценарии",
+      "keywords": [
+        "chaos",
+        "scrcpy",
+        "maestro",
+        "offline",
+        "android"
+      ],
+      "fileGlobs": [
+        ".yaml",
+        ".dart"
+      ],
+      "errorSignatures": [
+        "ANR in"
+      ],
+      "phases": [
+        "Verify"
+      ],
+      "activatesMcp": [
+        "omni-adb-chaos-mcp",
+        "omni-android-qa-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[android-chaos-offline-qa] ADB Chaos, обрывы сети, scrcpy-запись падений и Maestro сценарии. Активирует MCP: omni-adb-chaos-mcp, omni-android-qa-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 32: android-chaos-offline-qa\nКатегория: Автономный QA и Кросс-репо\nНазначение: ADB Chaos, обрывы сети, scrcpy-запись падений и Maestro сценарии\nТриггеры фаз: Verify\nСигнатуры ошибок: ANR in\nПодключаемые MCP: omni-adb-chaos-mcp, omni-android-qa-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "visual-golden-regression",
+      "index": 33,
+      "category": "Автономный QA и Кросс-репо",
+      "title": "Сравнение скриншотов Golden Master по dssim-core и Before/After слайдер",
+      "summary": "Сравнение скриншотов Golden Master по dssim-core и Before/After слайдер",
+      "keywords": [
+        "dssim",
+        "ssim",
+        "golden",
+        "visual",
+        "screenshot"
+      ],
+      "fileGlobs": [
+        ".png",
+        ".webp"
+      ],
+      "errorSignatures": [
+        "DSSIM_EXCEEDED"
+      ],
+      "phases": [
+        "Verify",
+        "Review"
+      ],
+      "activatesMcp": [
+        "omni-visual-qa-mcp",
+        "omni-image-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[visual-golden-regression] Сравнение скриншотов Golden Master по dssim-core и Before/After слайдер. Активирует MCP: omni-visual-qa-mcp, omni-image-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 33: visual-golden-regression\nКатегория: Автономный QA и Кросс-репо\nНазначение: Сравнение скриншотов Golden Master по dssim-core и Before/After слайдер\nТриггеры фаз: Verify, Review\nСигнатуры ошибок: DSSIM_EXCEEDED\nПодключаемые MCP: omni-visual-qa-mcp, omni-image-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "fuzz-chaos-resilience",
+      "index": 34,
+      "category": "Автономный QA и Кросс-репо",
+      "title": "Фаззинг cargo-fuzz/bolero, insta snapshot-тесты и tokio-console deadlock audit",
+      "summary": "Фаззинг cargo-fuzz/bolero, insta snapshot-тесты и tokio-console deadlock audit",
+      "keywords": [
+        "fuzz",
+        "bolero",
+        "insta",
+        "deadlock",
+        "tokio"
+      ],
+      "fileGlobs": [
+        ".rs"
+      ],
+      "errorSignatures": [
+        "TOKIO_DEADLOCK"
+      ],
+      "phases": [
+        "Verify",
+        "Debug"
+      ],
+      "activatesMcp": [
+        "omni-fuzz-mcp",
+        "omni-chaos-mcp",
+        "omni-async-trace-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[fuzz-chaos-resilience] Фаззинг cargo-fuzz/bolero, insta snapshot-тесты и tokio-console deadlock audit. Активирует MCP: omni-fuzz-mcp, omni-chaos-mcp, omni-async-trace-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 34: fuzz-chaos-resilience\nКатегория: Автономный QA и Кросс-репо\nНазначение: Фаззинг cargo-fuzz/bolero, insta snapshot-тесты и tokio-console deadlock audit\nТриггеры фаз: Verify, Debug\nСигнатуры ошибок: TOKIO_DEADLOCK\nПодключаемые MCP: omni-fuzz-mcp, omni-chaos-mcp, omni-async-trace-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "cross-repo-polyglot-sync",
+      "index": 35,
+      "category": "Автономный QA и Кросс-репо",
+      "title": "Кросс-репозиторные полиглот-транзакции Rust + Dart + TS с откатом",
+      "summary": "Кросс-репозиторные полиглот-транзакции Rust + Dart + TS с откатом",
+      "keywords": [
+        "polyglot",
+        "cross-repo",
+        "monorepo",
+        "sync"
+      ],
+      "fileGlobs": [
+        "Cargo.toml",
+        "pubspec.yaml",
+        "package.json"
+      ],
+      "errorSignatures": [],
+      "phases": [
+        "Implement",
+        "Verify"
+      ],
+      "activatesMcp": [
+        "omni-git-mcp",
+        "omni-fs-mcp",
+        "omni-workspace-bridge-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[cross-repo-polyglot-sync] Кросс-репозиторные полиглот-транзакции Rust + Dart + TS с откатом. Активирует MCP: omni-git-mcp, omni-fs-mcp, omni-workspace-bridge-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 35: cross-repo-polyglot-sync\nКатегория: Автономный QA и Кросс-репо\nНазначение: Кросс-репозиторные полиглот-транзакции Rust + Dart + TS с откатом\nТриггеры фаз: Implement, Verify\nСигнатуры ошибок: нет\nПодключаемые MCP: omni-git-mcp, omni-fs-mcp, omni-workspace-bridge-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "science-evidence-factcheck",
+      "index": 36,
+      "category": "Наука и Медицина",
+      "title": "Фактчекинг по PubMed, OpenAlex, Semantic Scholar, arXiv с грейдингом 1A–4",
+      "summary": "Фактчекинг по PubMed, OpenAlex, Semantic Scholar, arXiv с грейдингом 1A–4",
+      "keywords": [
+        "science",
+        "pubmed",
+        "openalex",
+        "arxiv",
+        "evidence",
+        "наука"
+      ],
+      "fileGlobs": [
+        ".md"
+      ],
+      "errorSignatures": [],
+      "phases": [
+        "Explore",
+        "Verify"
+      ],
+      "activatesMcp": [
+        "omni-science-mcp",
+        "omni-citation-gate-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[science-evidence-factcheck] Фактчекинг по PubMed, OpenAlex, Semantic Scholar, arXiv с грейдингом 1A–4. Активирует MCP: omni-science-mcp, omni-citation-gate-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 36: science-evidence-factcheck\nКатегория: Наука и Медицина\nНазначение: Фактчекинг по PubMed, OpenAlex, Semantic Scholar, arXiv с грейдингом 1A–4\nТриггеры фаз: Explore, Verify\nСигнатуры ошибок: нет\nПодключаемые MCP: omni-science-mcp, omni-citation-gate-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "medical-literature-audit",
+      "index": 37,
+      "category": "Наука и Медицина",
+      "title": "Аудит клинических исследований Cochrane, ClinicalTrials.gov, OpenFDA, EMA, ГРЛС",
+      "summary": "Аудит клинических исследований Cochrane, ClinicalTrials.gov, OpenFDA, EMA, ГРЛС",
+      "keywords": [
+        "medical",
+        "clinical",
+        "cochrane",
+        "openfda",
+        "медицина"
+      ],
+      "fileGlobs": [
+        ".md"
+      ],
+      "errorSignatures": [],
+      "phases": [
+        "Explore",
+        "Verify"
+      ],
+      "activatesMcp": [
+        "omni-med-verify-mcp",
+        "omni-citation-gate-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[medical-literature-audit] Аудит клинических исследований Cochrane, ClinicalTrials.gov, OpenFDA, EMA, ГРЛС. Активирует MCP: omni-med-verify-mcp, omni-citation-gate-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 37: medical-literature-audit\nКатегория: Наука и Медицина\nНазначение: Аудит клинических исследований Cochrane, ClinicalTrials.gov, OpenFDA, EMA, ГРЛС\nТриггеры фаз: Explore, Verify\nСигнатуры ошибок: нет\nПодключаемые MCP: omni-med-verify-mcp, omni-citation-gate-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "citation-doi-integrity",
+      "index": 38,
+      "category": "Наука и Медицина",
+      "title": "Анти-галлюцинаторный HTTP-гейт DOI/PMID и проверка статуса ретракции",
+      "summary": "Анти-галлюцинаторный HTTP-гейт DOI/PMID и проверка статуса ретракции",
+      "keywords": [
+        "doi",
+        "pmid",
+        "citation",
+        "retraction",
+        "ссылки"
+      ],
+      "fileGlobs": [
+        ".md"
+      ],
+      "errorSignatures": [
+        "FAKE_DOI",
+        "RETRACTED_PAPER"
+      ],
+      "phases": [
+        "Verify",
+        "Review"
+      ],
+      "activatesMcp": [
+        "omni-citation-gate-mcp",
+        "omni-science-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[citation-doi-integrity] Анти-галлюцинаторный HTTP-гейт DOI/PMID и проверка статуса ретракции. Активирует MCP: omni-citation-gate-mcp, omni-science-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 38: citation-doi-integrity\nКатегория: Наука и Медицина\nНазначение: Анти-галлюцинаторный HTTP-гейт DOI/PMID и проверка статуса ретракции\nТриггеры фаз: Verify, Review\nСигнатуры ошибок: FAKE_DOI, RETRACTED_PAPER\nПодключаемые MCP: omni-citation-gate-mcp, omni-science-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "slides-verbatim-lossless",
+      "index": 39,
+      "category": "Презентации и Инфографика",
+      "title": "100% дословная вёрстка статей в .pptx/.pdf с Zero-Truncation Integrity Gate",
+      "summary": "100% дословная вёрстка статей в .pptx/.pdf с Zero-Truncation Integrity Gate",
+      "keywords": [
+        "slides",
+        "verbatim",
+        "pptx",
+        "презентация",
+        "дословно",
+        "статья"
+      ],
+      "fileGlobs": [
+        ".pptx",
+        ".typ",
+        ".md"
+      ],
+      "errorSignatures": [
+        "TRUNCATION_DETECTED"
+      ],
+      "phases": [
+        "Implement",
+        "Verify"
+      ],
+      "activatesMcp": [
+        "omni-article-ingest-mcp",
+        "omni-slides-mcp",
+        "omni-typst-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [
+        "slides-executive-storytelling"
+      ],
+      "compactBody": "[slides-verbatim-lossless] 100% дословная вёрстка статей в .pptx/.pdf с Zero-Truncation Integrity Gate. Активирует MCP: omni-article-ingest-mcp, omni-slides-mcp, omni-typst-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 39: slides-verbatim-lossless\nКатегория: Презентации и Инфографика\nНазначение: 100% дословная вёрстка статей в .pptx/.pdf с Zero-Truncation Integrity Gate\nТриггеры фаз: Implement, Verify\nСигнатуры ошибок: TRUNCATION_DETECTED\nПодключаемые MCP: omni-article-ingest-mcp, omni-slides-mcp, omni-typst-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "slides-executive-storytelling",
+      "index": 40,
+      "category": "Презентации и Инфографика",
+      "title": "Сокращённый Executive-режим презентаций с тезисами и Speaker Notes",
+      "summary": "Сокращённый Executive-режим презентаций с тезисами и Speaker Notes",
+      "keywords": [
+        "executive",
+        "deck",
+        "storytelling",
+        "speaker notes",
+        "слайды"
+      ],
+      "fileGlobs": [
+        ".pptx",
+        ".typ"
+      ],
+      "errorSignatures": [],
+      "phases": [
+        "Plan",
+        "Implement"
+      ],
+      "activatesMcp": [
+        "omni-slides-mcp",
+        "omni-briefing-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [
+        "slides-verbatim-lossless"
+      ],
+      "compactBody": "[slides-executive-storytelling] Сокращённый Executive-режим презентаций с тезисами и Speaker Notes. Активирует MCP: omni-slides-mcp, omni-briefing-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 40: slides-executive-storytelling\nКатегория: Презентации и Инфографика\nНазначение: Сокращённый Executive-режим презентаций с тезисами и Speaker Notes\nТриггеры фаз: Plan, Implement\nСигнатуры ошибок: нет\nПодключаемые MCP: omni-slides-mcp, omni-briefing-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "slides-visual-bg-wcag",
+      "index": 41,
+      "category": "Презентации и Инфографика",
+      "title": "Адаптивные фоны слайдов, карта яркости на Rust, авто-scrim и WCAG AA/AAA",
+      "summary": "Адаптивные фоны слайдов, карта яркости на Rust, авто-scrim и WCAG AA/AAA",
+      "keywords": [
+        "scrim",
+        "background",
+        "wcag",
+        "luminance",
+        "фон",
+        "слайд"
+      ],
+      "fileGlobs": [
+        ".pptx",
+        ".png"
+      ],
+      "errorSignatures": [
+        "LOW_CONTRAST"
+      ],
+      "phases": [
+        "Implement",
+        "Verify"
+      ],
+      "activatesMcp": [
+        "omni-slides-mcp",
+        "omni-design-mcp",
+        "omni-visual-qa-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[slides-visual-bg-wcag] Адаптивные фоны слайдов, карта яркости на Rust, авто-scrim и WCAG AA/AAA. Активирует MCP: omni-slides-mcp, omni-design-mcp, omni-visual-qa-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 41: slides-visual-bg-wcag\nКатегория: Презентации и Инфографика\nНазначение: Адаптивные фоны слайдов, карта яркости на Rust, авто-scrim и WCAG AA/AAA\nТриггеры фаз: Implement, Verify\nСигнатуры ошибок: LOW_CONTRAST\nПодключаемые MCP: omni-slides-mcp, omni-design-mcp, omni-visual-qa-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "diagram-chart-visualizer",
+      "index": 42,
+      "category": "Презентации и Инфографика",
+      "title": "Векторные схемы, диаграммы архитектуры и инфографика через D2 и SVG",
+      "summary": "Векторные схемы, диаграммы архитектуры и инфографика через D2 и SVG",
+      "keywords": [
+        "diagram",
+        "d2",
+        "svg",
+        "chart",
+        "инфографика",
+        "схема"
+      ],
+      "fileGlobs": [
+        ".d2",
+        ".svg"
+      ],
+      "errorSignatures": [],
+      "phases": [
+        "Plan",
+        "Implement"
+      ],
+      "activatesMcp": [
+        "omni-diagram-mcp",
+        "omni-image-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[diagram-chart-visualizer] Векторные схемы, диаграммы архитектуры и инфографика через D2 и SVG. Активирует MCP: omni-diagram-mcp, omni-image-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 42: diagram-chart-visualizer\nКатегория: Презентации и Инфографика\nНазначение: Векторные схемы, диаграммы архитектуры и инфографика через D2 и SVG\nТриггеры фаз: Plan, Implement\nСигнатуры ошибок: нет\nПодключаемые MCP: omni-diagram-mcp, omni-image-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "release-factory-ci",
+      "index": 43,
+      "category": "Обновления, Архив и Дистилляция",
+      "title": "Настройка вкладки GitHub Releases, workflow_dispatch, BLAKE3 и latest.json",
+      "summary": "Настройка вкладки GitHub Releases, workflow_dispatch, BLAKE3 и latest.json",
+      "keywords": [
+        "release",
+        "workflow_dispatch",
+        "github",
+        "ci",
+        "релиз",
+        "latest.json"
+      ],
+      "fileGlobs": [
+        ".github/workflows/release.yml"
+      ],
+      "errorSignatures": [],
+      "phases": [
+        "Release"
+      ],
+      "activatesMcp": [
+        "omni-release-factory-mcp",
+        "omni-github-mcp",
+        "omni-ci-local-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[release-factory-ci] Настройка вкладки GitHub Releases, workflow_dispatch, BLAKE3 и latest.json. Активирует MCP: omni-release-factory-mcp, omni-github-mcp, omni-ci-local-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 43: release-factory-ci\nКатегория: Обновления, Архив и Дистилляция\nНазначение: Настройка вкладки GitHub Releases, workflow_dispatch, BLAKE3 и latest.json\nТриггеры фаз: Release\nСигнатуры ошибок: нет\nПодключаемые MCP: omni-release-factory-mcp, omni-github-mcp, omni-ci-local-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "upstream-donor-sync",
+      "index": 44,
+      "category": "Обновления, Архив и Дистилляция",
+      "title": "Выборочное/пакетное обновление доноров, Patch-Overlay, Canary и Rollback",
+      "summary": "Выборочное/пакетное обновление доноров, Patch-Overlay, Canary и Rollback",
+      "keywords": [
+        "donor",
+        "upstream",
+        "patch",
+        "rollback",
+        "донор",
+        "обновление"
+      ],
+      "fileGlobs": [
+        "tools.lock.toml",
+        ".patch"
+      ],
+      "errorSignatures": [
+        "CANARY_SMOKE_FAILED"
+      ],
+      "phases": [
+        "Release",
+        "Verify"
+      ],
+      "activatesMcp": [
+        "omni-updater-mcp",
+        "omni-archive-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[upstream-donor-sync] Выборочное/пакетное обновление доноров, Patch-Overlay, Canary и Rollback. Активирует MCP: omni-updater-mcp, omni-archive-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 44: upstream-donor-sync\nКатегория: Обновления, Архив и Дистилляция\nНазначение: Выборочное/пакетное обновление доноров, Patch-Overlay, Canary и Rollback\nТриггеры фаз: Release, Verify\nСигнатуры ошибок: CANARY_SMOKE_FAILED\nПодключаемые MCP: omni-updater-mcp, omni-archive-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "archive-version-governance",
+      "index": 45,
+      "category": "Обновления, Архив и Дистилляция",
+      "title": "Автоархивация старых версий бинарей, конфигов, навыков и LoRA в archive/",
+      "summary": "Автоархивация старых версий бинарей, конфигов, навыков и LoRA в archive/",
+      "keywords": [
+        "archive",
+        "version",
+        "rollback",
+        "blake3",
+        "архив"
+      ],
+      "fileGlobs": [
+        "archive/"
+      ],
+      "errorSignatures": [],
+      "phases": [
+        "Release"
+      ],
+      "activatesMcp": [
+        "omni-archive-mcp",
+        "omni-gc-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[archive-version-governance] Автоархивация старых версий бинарей, конфигов, навыков и LoRA в archive/. Активирует MCP: omni-archive-mcp, omni-gc-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 45: archive-version-governance\nКатегория: Обновления, Архив и Дистилляция\nНазначение: Автоархивация старых версий бинарей, конфигов, навыков и LoRA в archive/\nТриггеры фаз: Release\nСигнатуры ошибок: нет\nПодключаемые MCP: omni-archive-mcp, omni-gc-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "agent-knowledge-curation",
+      "index": 46,
+      "category": "Обновления, Архив и Дистилляция",
+      "title": "Дозапись агентами новых знаний, навыков и доноров через Shadow Eval",
+      "summary": "Дозапись агентами новых знаний, навыков и доноров через Shadow Eval",
+      "keywords": [
+        "knowledge",
+        "skill",
+        "curation",
+        "shadow eval",
+        "знания"
+      ],
+      "fileGlobs": [
+        "SKILL.md"
+      ],
+      "errorSignatures": [],
+      "phases": [
+        "Review",
+        "Release"
+      ],
+      "activatesMcp": [
+        "omni-knowledge-write-mcp",
+        "omni-eval-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[agent-knowledge-curation] Дозапись агентами новых знаний, навыков и доноров через Shadow Eval. Активирует MCP: omni-knowledge-write-mcp, omni-eval-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 46: agent-knowledge-curation\nКатегория: Обновления, Архив и Дистилляция\nНазначение: Дозапись агентами новых знаний, навыков и доноров через Shadow Eval\nТриггеры фаз: Review, Release\nСигнатуры ошибок: нет\nПодключаемые MCP: omni-knowledge-write-mcp, omni-eval-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "local-model-distillation",
+      "index": 47,
+      "category": "Обновления, Архив и Дистилляция",
+      "title": "Сбор золотых SFT-трасс и ORPO-пар исправлений от Tier 2 моделей",
+      "summary": "Сбор золотых SFT-трасс и ORPO-пар исправлений от Tier 2 моделей",
+      "keywords": [
+        "distill",
+        "sft",
+        "orpo",
+        "dpo",
+        "lora",
+        "обучение",
+        "дистилляция"
+      ],
+      "fileGlobs": [
+        "omni-distill.toml",
+        ".omnidistill.zst"
+      ],
+      "errorSignatures": [],
+      "phases": [
+        "Implement",
+        "Review"
+      ],
+      "activatesMcp": [
+        "omni-distill-mcp",
+        "omni-memory-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[local-model-distillation] Сбор золотых SFT-трасс и ORPO-пар исправлений от Tier 2 моделей. Активирует MCP: omni-distill-mcp, omni-memory-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 47: local-model-distillation\nКатегория: Обновления, Архив и Дистилляция\nНазначение: Сбор золотых SFT-трасс и ORPO-пар исправлений от Tier 2 моделей\nТриггеры фаз: Implement, Review\nСигнатуры ошибок: нет\nПодключаемые MCP: omni-distill-mcp, omni-memory-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "dataset-curation-orpo",
+      "index": 48,
+      "category": "Обновления, Архив и Дистилляция",
+      "title": "Дедупликация >0.92, Replay Buffer 25%, gitleaks и изоляция airgapped",
+      "summary": "Дедупликация >0.92, Replay Buffer 25%, gitleaks и изоляция airgapped",
+      "keywords": [
+        "dataset",
+        "replay",
+        "dedup",
+        "airgapped",
+        "датасет"
+      ],
+      "fileGlobs": [
+        ".omnidistill.zst"
+      ],
+      "errorSignatures": [
+        "PrivacyViolation"
+      ],
+      "phases": [
+        "Verify",
+        "Release"
+      ],
+      "activatesMcp": [
+        "omni-distill-mcp",
+        "omni-sec-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[dataset-curation-orpo] Дедупликация >0.92, Replay Buffer 25%, gitleaks и изоляция airgapped. Активирует MCP: omni-distill-mcp, omni-sec-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 48: dataset-curation-orpo\nКатегория: Обновления, Архив и Дистилляция\nНазначение: Дедупликация >0.92, Replay Buffer 25%, gitleaks и изоляция airgapped\nТриггеры фаз: Verify, Release\nСигнатуры ошибок: PrivacyViolation\nПодключаемые MCP: omni-distill-mcp, omni-sec-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "lora-gguf-mobile-deploy",
+      "index": 49,
+      "category": "Обновления, Архив и Дистилляция",
+      "title": "Конвертация adapter.gguf, Shadow Exam Gate, --lora и Wi-Fi/iroh OTA на Android",
+      "summary": "Конвертация adapter.gguf, Shadow Exam Gate, --lora и Wi-Fi/iroh OTA на Android",
+      "keywords": [
+        "gguf",
+        "lora",
+        "ota",
+        "shadow exam",
+        "q4_k_m",
+        "android"
+      ],
+      "fileGlobs": [
+        ".gguf"
+      ],
+      "errorSignatures": [
+        "SHADOW_EXAM_FAILED"
+      ],
+      "phases": [
+        "Verify",
+        "Release"
+      ],
+      "activatesMcp": [
+        "omni-distill-mcp",
+        "omni-eval-mcp",
+        "omni-adb-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[lora-gguf-mobile-deploy] Конвертация adapter.gguf, Shadow Exam Gate, --lora и Wi-Fi/iroh OTA на Android. Активирует MCP: omni-distill-mcp, omni-eval-mcp, omni-adb-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 49: lora-gguf-mobile-deploy\nКатегория: Обновления, Архив и Дистилляция\nНазначение: Конвертация adapter.gguf, Shadow Exam Gate, --lora и Wi-Fi/iroh OTA на Android\nТриггеры фаз: Verify, Release\nСигнатуры ошибок: SHADOW_EXAM_FAILED\nПодключаемые MCP: omni-distill-mcp, omni-eval-mcp, omni-adb-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    },
+    {
+      "id": "model-migration-retrain",
+      "index": 50,
+      "category": "Обновления, Архив и Дистилляция",
+      "title": "Model-Swap Re-Compile: перенос .omnidistill.zst на новую локальную модель в 1 клик",
+      "summary": "Model-Swap Re-Compile: перенос .omnidistill.zst на новую локальную модель в 1 клик",
+      "keywords": [
+        "migration",
+        "retrain",
+        "template",
+        "qwen",
+        "gemma",
+        "llama",
+        "deepseek",
+        "перенос"
+      ],
+      "fileGlobs": [
+        ".omnidistill.zst"
+      ],
+      "errorSignatures": [],
+      "phases": [
+        "Release",
+        "Implement"
+      ],
+      "activatesMcp": [
+        "omni-distill-mcp",
+        "omni-eval-mcp"
+      ],
+      "requires": [
+        "token-context-hygiene"
+      ],
+      "conflictsWith": [],
+      "compactBody": "[model-migration-retrain] Model-Swap Re-Compile: перенос .omnidistill.zst на новую локальную модель в 1 клик. Активирует MCP: omni-distill-mcp, omni-eval-mcp. Соблюдать PrivacyGate и Zero-Unwrap.",
+      "fullBody": "# SKILL 50: model-migration-retrain\nКатегория: Обновления, Архив и Дистилляция\nНазначение: Model-Swap Re-Compile: перенос .omnidistill.zst на новую локальную модель в 1 клик\nТриггеры фаз: Release, Implement\nСигнатуры ошибок: нет\nПодключаемые MCP: omni-distill-mcp, omni-eval-mcp\nПравило: Выполнять только через атомарные транзакции, CAS BLAKE3 снапшоты и обязательные Stop-Gates.",
+      "source": "core_pack",
+      "shadowEvalPassed": true
+    }
+  ],
+  "donors": [
+    {
+      "id": "agent-client-protocol",
+      "domain": "14.1",
+      "domainLabel": "14.1 Оркестрация и ACP",
+      "upstreamRepo": "agentclientprotocol/agent-client-protocol",
+      "contour": 1,
+      "integration": "Rust Крейт",
+      "whatWeTake": "Единая шина JSON-RPC 2.0 ACP",
+      "pinnedVersion": "0.9.4",
+      "upstreamLatest": "0.9.5",
+      "customPatches": [
+        "patches/acp-win-job-object.patch"
+      ],
+      "smokeTestCmd": "acp --version",
+      "blake3": "8f4e2a1c9d7b3056e12a44c8f901b23d",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "codex-acp",
+      "domain": "14.1",
+      "domainLabel": "14.1 Оркестрация и ACP",
+      "upstreamRepo": "zed-industries/codex-acp",
+      "contour": 1,
+      "integration": "Rust Бинарь",
+      "whatWeTake": "ACP адаптер OpenAI Codex + Windows sandbox",
+      "pinnedVersion": "0.5.2",
+      "upstreamLatest": "0.5.2",
+      "customPatches": [
+        "patches/codex-toml-mcp.patch"
+      ],
+      "smokeTestCmd": "codex-acp --health",
+      "blake3": "2a7c9e4f1b8d3056a12e44f8c901d23b",
+      "status": "up_to_date",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "opencode",
+      "domain": "14.1",
+      "domainLabel": "14.1 Оркестрация и ACP",
+      "upstreamRepo": "anomalyco/opencode",
+      "contour": 1,
+      "integration": "ACP + HTTP/SSE",
+      "whatWeTake": "Режимы build/plan и двусторонняя синхронизация",
+      "pinnedVersion": "1.2.8",
+      "upstreamLatest": "1.3.0",
+      "customPatches": [
+        "patches/opencode-android-sync.patch"
+      ],
+      "smokeTestCmd": "opencode --version",
+      "blake3": "7b1d4e9a2c5f8013e6a9c2d5f814b703",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "vibe-kanban",
+      "domain": "14.1",
+      "domainLabel": "14.1 Оркестрация и ACP",
+      "upstreamRepo": "BloopAI/vibe-kanban",
+      "contour": 1,
+      "integration": "Паттерн Worktree",
+      "whatWeTake": "Канбан «1 задача = 1 git worktree»",
+      "pinnedVersion": "0.4.1",
+      "upstreamLatest": "0.4.1",
+      "customPatches": [],
+      "smokeTestCmd": "worktree --check",
+      "blake3": "91a4c7e0b3d6f925a8c1e407b0d3f629",
+      "status": "up_to_date",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "searxng",
+      "domain": "14.2",
+      "domainLabel": "14.2 Поиск, Браузер, Доки",
+      "upstreamRepo": "searxng/searxng",
+      "contour": 1,
+      "integration": "Агрегатор 0 ₽",
+      "whatWeTake": "Бесплатный мета-поиск по 5 профилям",
+      "pinnedVersion": "2026.11",
+      "upstreamLatest": "2026.12",
+      "customPatches": [
+        "patches/searx-roadshield.patch"
+      ],
+      "smokeTestCmd": "search --probe",
+      "blake3": "3c6f9a2d5e8b1470c3f6a9d2e5b81470",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "chromiumoxide",
+      "domain": "14.2",
+      "domainLabel": "14.2 Поиск, Браузер, Доки",
+      "upstreamRepo": "mattsse/chromiumoxide",
+      "contour": 1,
+      "integration": "Rust Крейт",
+      "whatWeTake": "Чистый Rust CDP-браузер, AdBlock, AXTree+SoM, HAR",
+      "pinnedVersion": "0.7.0",
+      "upstreamLatest": "0.7.2",
+      "customPatches": [
+        "patches/cdp-adblock-som.patch"
+      ],
+      "smokeTestCmd": "cdp --smoke",
+      "blake3": "6e9b2d5f8a1c4703e6b9d2f5a8c14703",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "tantivy",
+      "domain": "14.2",
+      "domainLabel": "14.2 Поиск, Браузер, Доки",
+      "upstreamRepo": "quickwit-oss/tantivy",
+      "contour": 1,
+      "integration": "Rust Крейт",
+      "whatWeTake": "Локальный Context7 BM25 индекс за <5 мс",
+      "pinnedVersion": "0.22.0",
+      "upstreamLatest": "0.22.0",
+      "customPatches": [],
+      "smokeTestCmd": "tantivy --bench",
+      "blake3": "4d7a0c3f6b9e2581d4a7c0f3b6e92581",
+      "status": "up_to_date",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "agentsync",
+      "domain": "14.3",
+      "domainLabel": "14.3 Правила, Навыки, Свитчер",
+      "upstreamRepo": "x0c/agentsync",
+      "contour": 1,
+      "integration": "Rust Бинарь",
+      "whatWeTake": "Синхронизация правил на 27 кодеров + split >24 КБ Antigravity",
+      "pinnedVersion": "1.2.0",
+      "upstreamLatest": "1.2.4",
+      "customPatches": [
+        "patches/agentsync-antigravity-24kb.patch"
+      ],
+      "smokeTestCmd": "agentsync --version",
+      "blake3": "3a6c9e2f5b8d1470a36c9f2e5b8d1470",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "cc-switch",
+      "domain": "14.3",
+      "domainLabel": "14.3 Правила, Навыки, Свитчер",
+      "upstreamRepo": "farion1231/cc-switch",
+      "contour": 1,
+      "integration": "Rust Бинарь",
+      "whatWeTake": "Нативный свитчер профилей и роутинг квот <1 мс",
+      "pinnedVersion": "2.1.0",
+      "upstreamLatest": "2.1.3",
+      "customPatches": [
+        "patches/cc-switch-vaultcore-e2ee.patch"
+      ],
+      "smokeTestCmd": "cc-switch status --json",
+      "blake3": "6d2f8a4c0e6b284a6d2f8a4c0e6b284a",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "superpowers",
+      "domain": "14.3",
+      "domainLabel": "14.3 Правила, Навыки, Свитчер",
+      "upstreamRepo": "obra/superpowers",
+      "contour": 1,
+      "integration": "Markdown Pack",
+      "whatWeTake": "Конвейер боевых навыков SKILL.md",
+      "pinnedVersion": "3.4.0",
+      "upstreamLatest": "3.4.0",
+      "customPatches": [],
+      "smokeTestCmd": "skills validate",
+      "blake3": "8f1b4d7a0c3e6925f8b1d4a7c0e36925",
+      "status": "up_to_date",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "rtk",
+      "domain": "14.4",
+      "domainLabel": "14.4 MCP, Память, Безопасность, GC",
+      "upstreamRepo": "rtk-ai/rtk",
+      "contour": 1,
+      "integration": "Rust Бинарь",
+      "whatWeTake": "Сжатие CLI-вывода (-60..90%) за <25 мс",
+      "pinnedVersion": "1.4.2",
+      "upstreamLatest": "1.5.0",
+      "customPatches": [
+        "patches/rtk-cargo-cluster.patch"
+      ],
+      "smokeTestCmd": "rtk --version",
+      "blake3": "5d9f1a3c7e2b4068c14a56e8d912f34a",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "dcg",
+      "domain": "14.4",
+      "domainLabel": "14.4 MCP, Память, Безопасность, GC",
+      "upstreamRepo": "Dicklesworthstone/destructive_command_guard",
+      "contour": 1,
+      "integration": "Rust Бинарь",
+      "whatWeTake": "SIMD-фильтр разрушительных команд <10 мкс",
+      "pinnedVersion": "0.8.1",
+      "upstreamLatest": "0.8.2",
+      "customPatches": [
+        "patches/dcg-win-session0.patch"
+      ],
+      "smokeTestCmd": "dcg check --safe-probe",
+      "blake3": "9c3e5b7a1f4d6082e16b78f0a923c45d",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "ruskel",
+      "domain": "14.4",
+      "domainLabel": "14.4 MCP, Память, Безопасность, GC",
+      "upstreamRepo": "cortesi/ruskel",
+      "contour": 1,
+      "integration": "Rust Крейт",
+      "whatWeTake": "Генерация компактных AST .skeleton",
+      "pinnedVersion": "0.1.9",
+      "upstreamLatest": "0.2.0",
+      "customPatches": [
+        "patches/ruskel-compact-skeleton.patch"
+      ],
+      "smokeTestCmd": "ruskel --version",
+      "blake3": "7e1a5c9d3f2b6084c26e80a2d457f91b",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "ast-grep",
+      "domain": "14.4",
+      "domainLabel": "14.4 MCP, Память, Безопасность, GC",
+      "upstreamRepo": "ast-grep/ast-grep",
+      "contour": 1,
+      "integration": "Rust Бинарь",
+      "whatWeTake": "Структурный поиск и рефакторинг по AST",
+      "pinnedVersion": "0.36.0",
+      "upstreamLatest": "0.36.2",
+      "customPatches": [],
+      "smokeTestCmd": "sg --version",
+      "blake3": "4b8d2f6a0e3c5179a24c68e0b135d79f",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "tracey",
+      "domain": "14.4",
+      "domainLabel": "14.4 MCP, Память, Безопасность, GC",
+      "upstreamRepo": "bearcove/tracey",
+      "contour": 1,
+      "integration": "Rust Бинарь",
+      "whatWeTake": "Трассировка [REQ-ID] в живых контрактах",
+      "pinnedVersion": "0.4.3",
+      "upstreamLatest": "0.4.3",
+      "customPatches": [],
+      "smokeTestCmd": "tracey verify --help",
+      "blake3": "1f9b3d7e5a4c8206e48a02c4f679b13d",
+      "status": "up_to_date",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "gitoxide",
+      "domain": "14.4",
+      "domainLabel": "14.4 MCP, Память, Безопасность, GC",
+      "upstreamRepo": "GitoxideLabs/gitoxide",
+      "contour": 1,
+      "integration": "Rust Крейт",
+      "whatWeTake": "Pure Rust Git, worktree и bisect без libgit2",
+      "pinnedVersion": "0.41.0",
+      "upstreamLatest": "0.41.0",
+      "customPatches": [],
+      "smokeTestCmd": "gix --version",
+      "blake3": "2c5f8a1d4e7b0369c2f5a8d1e4b70369",
+      "status": "up_to_date",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "iroh",
+      "domain": "14.5",
+      "domainLabel": "14.5 APK, 3D/Медиа, Сеть, Апдейтер",
+      "upstreamRepo": "n0-computer/iroh",
+      "contour": 1,
+      "integration": "Rust Крейт",
+      "whatWeTake": "QUIC P2P связь ПК <-> Android без облачного брокера",
+      "pinnedVersion": "0.32.0",
+      "upstreamLatest": "0.32.1",
+      "customPatches": [
+        "patches/iroh-noise-ik-qr.patch"
+      ],
+      "smokeTestCmd": "iroh --version",
+      "blake3": "5e8b1d4a7c0f3692e5b8d1a4c7f03692",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "sing-box",
+      "domain": "14.5",
+      "domainLabel": "14.5 APK, 3D/Медиа, Сеть, Апдейтер",
+      "upstreamRepo": "SagerNet/sing-box",
+      "contour": 1,
+      "integration": "Go Бинарь",
+      "whatWeTake": "RoadShield VLESS/Reality, Hysteria2, TUIC, WireGuard + Sticky IP",
+      "pinnedVersion": "1.11.4",
+      "upstreamLatest": "1.11.6",
+      "customPatches": [
+        "patches/sing-box-sticky-ip.patch"
+      ],
+      "smokeTestCmd": "sing-box version",
+      "blake3": "8b4e0a6c2f8d406b8b4e0a6c2f8d406b",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "byedpi",
+      "domain": "14.5",
+      "domainLabel": "14.5 APK, 3D/Медиа, Сеть, Апдейтер",
+      "upstreamRepo": "hufrea/byedpi",
+      "contour": 1,
+      "integration": "C Бинарь",
+      "whatWeTake": "DPI Bypass без VPN",
+      "pinnedVersion": "0.16.4",
+      "upstreamLatest": "0.16.6",
+      "customPatches": [],
+      "smokeTestCmd": "ciadpi --version",
+      "blake3": "0e5a1c7f3b9d528e0e5a1c7f3b9d528e",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "uv",
+      "domain": "14.5",
+      "domainLabel": "14.5 APK, 3D/Медиа, Сеть, Апдейтер",
+      "upstreamRepo": "astral-sh/uv",
+      "contour": 1,
+      "integration": "Rust Бинарь",
+      "whatWeTake": "Нативный менеджер изолированных песочниц Контура 2",
+      "pinnedVersion": "0.6.10",
+      "upstreamLatest": "0.6.14",
+      "customPatches": [],
+      "smokeTestCmd": "uv --version",
+      "blake3": "2f7b3d9e5a1c640f2f7b3d9e5a1c640f",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "blender-mcp",
+      "domain": "14.5",
+      "domainLabel": "14.5 APK, 3D/Медиа, Сеть, Апдейтер",
+      "upstreamRepo": "ahujasid/mcp-for-blender",
+      "contour": 2,
+      "integration": "Контур 2 uv",
+      "whatWeTake": "6 ракурсов, wireframe, X-ray и Turntable Diff для VLM",
+      "pinnedVersion": "1.3.0",
+      "upstreamLatest": "1.3.2",
+      "customPatches": [
+        "patches/blender-6view-vlm.patch"
+      ],
+      "smokeTestCmd": "mcp tools/list",
+      "blake3": "a1c3e507b9d1f357a1c3e507b9d1f357",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "comfyui-mcp",
+      "domain": "14.5",
+      "domainLabel": "14.5 APK, 3D/Медиа, Сеть, Апдейтер",
+      "upstreamRepo": "artokun/comfyui-mcp",
+      "contour": 2,
+      "integration": "Контур 2 uv",
+      "whatWeTake": "ComfyUI генерация с автоочисткой VRAM <=5.2 ГБ",
+      "pinnedVersion": "0.7.4",
+      "upstreamLatest": "0.8.0",
+      "customPatches": [
+        "patches/comfyui-vram-reaper.patch"
+      ],
+      "smokeTestCmd": "mcp tools/list",
+      "blake3": "c3e50729d1f3a579c3e50729d1f3a579",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "cargo-nextest",
+      "domain": "14.6",
+      "domainLabel": "14.6 Автономный QA и Профилирование",
+      "upstreamRepo": "nextest-rs/nextest",
+      "contour": 1,
+      "integration": "Rust Бинарь",
+      "whatWeTake": "Изолированный быстрый раннер тестов",
+      "pinnedVersion": "0.9.92",
+      "upstreamLatest": "0.9.95",
+      "customPatches": [],
+      "smokeTestCmd": "cargo nextest --version",
+      "blake3": "5a0c6e2f8b4d762a5a0c6e2f8b4d762a",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "scrcpy",
+      "domain": "14.6",
+      "domainLabel": "14.6 Автономный QA и Профилирование",
+      "upstreamRepo": "Genymobile/scrcpy",
+      "contour": 1,
+      "integration": "C Бинарь",
+      "whatWeTake": "Запись видео падений Android APK",
+      "pinnedVersion": "3.1.0",
+      "upstreamLatest": "3.2.0",
+      "customPatches": [],
+      "smokeTestCmd": "scrcpy --version",
+      "blake3": "7c2e8a4f0d6b984c7c2e8a4f0d6b984c",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "dssim",
+      "domain": "14.6",
+      "domainLabel": "14.6 Автономный QA и Профилирование",
+      "upstreamRepo": "kornelski/dssim",
+      "contour": 1,
+      "integration": "Rust Крейт",
+      "whatWeTake": "SSIM Golden Master визуальная регрессия",
+      "pinnedVersion": "3.3.1",
+      "upstreamLatest": "3.3.1",
+      "customPatches": [],
+      "smokeTestCmd": "dssim --version",
+      "blake3": "3e6a9c2f5b8d1470e3a6c9f2b5d81470",
+      "status": "up_to_date",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "typst",
+      "domain": "14.7",
+      "domainLabel": "14.7 Презентации и Инфографика",
+      "upstreamRepo": "typst/typst",
+      "contour": 1,
+      "integration": "Rust Бинарь",
+      "whatWeTake": "Миллисекундная вёрстка PDF/PNG слайдов (touying/polylux)",
+      "pinnedVersion": "0.13.1",
+      "upstreamLatest": "0.13.1",
+      "customPatches": [
+        "patches/typst-touying-wcag.patch"
+      ],
+      "smokeTestCmd": "typst --version",
+      "blake3": "9e4a0c6f2b8d106e9e4a0c6f2b8d106e",
+      "status": "up_to_date",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "d2",
+      "domain": "14.7",
+      "domainLabel": "14.7 Презентации и Инфографика",
+      "upstreamRepo": "terrastruct/d2",
+      "contour": 1,
+      "integration": "Go Бинарь",
+      "whatWeTake": "Векторные схемы архитектуры и диаграммы SVG",
+      "pinnedVersion": "0.6.9",
+      "upstreamLatest": "0.7.0",
+      "customPatches": [],
+      "smokeTestCmd": "d2 --version",
+      "blake3": "1b6d2f8a4c0e328b1b6d2f8a4c0e328b",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "llama-cpp",
+      "domain": "14.8",
+      "domainLabel": "14.8 Дистилляция и локальные модели",
+      "upstreamRepo": "ggml-org/llama.cpp",
+      "contour": 1,
+      "integration": "C++/Rust (К1)",
+      "whatWeTake": "Инференс, convert_lora_to_gguf, --lora hot-swap, llama-quantize Q4_K_M",
+      "pinnedVersion": "b4890",
+      "upstreamLatest": "b4942",
+      "customPatches": [
+        "patches/llama-lora-hotswap-vram-cap.patch"
+      ],
+      "smokeTestCmd": "llama-cli --version",
+      "blake3": "4d8f0a6c2e4b540d4d8f0a6c2e4b540d",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "unsloth-trainer",
+      "domain": "14.8",
+      "domainLabel": "14.8 Дистилляция и локальные модели",
+      "upstreamRepo": "unslothai/unsloth",
+      "contour": 2,
+      "integration": "Контур 2 uv",
+      "whatWeTake": "2x скорость и -70% VRAM для QLoRA/ORPO/DPO на RTX 3060 6 ГБ",
+      "pinnedVersion": "2026.2.1",
+      "upstreamLatest": "2026.3.0",
+      "customPatches": [
+        "patches/unsloth-rtx3060-preempt.patch"
+      ],
+      "smokeTestCmd": "python trainer.py --smoke",
+      "blake3": "6f0a2c8e4b6d762f6f0a2c8e4b6d762f",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "llama-factory",
+      "domain": "14.8",
+      "domainLabel": "14.8 Дистилляция и локальные модели",
+      "upstreamRepo": "hiyouga/LLaMA-Factory",
+      "contour": 2,
+      "integration": "Контур 2 uv",
+      "whatWeTake": "Шаблоны для 100+ семейств моделей (Qwen/Gemma/Llama/DeepSeek)",
+      "pinnedVersion": "0.9.3",
+      "upstreamLatest": "0.9.4",
+      "customPatches": [],
+      "smokeTestCmd": "llamafactory-cli version",
+      "blake3": "8a2c4e0f6d8b984a8a2c4e0f6d8b984a",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "liger-kernel",
+      "domain": "14.8",
+      "domainLabel": "14.8 Дистилляция и локальные модели",
+      "upstreamRepo": "linkedin/Liger-Kernel",
+      "contour": 2,
+      "integration": "Контур 2 uv",
+      "whatWeTake": "Снижение пикового VRAM на 40–60% при QLoRA обучении",
+      "pinnedVersion": "0.5.3",
+      "upstreamLatest": "0.5.3",
+      "customPatches": [],
+      "smokeTestCmd": "python -c \"import liger_kernel\"",
+      "blake3": "7a9c1e305b7d9f1a7a9c1e305b7d9f1a",
+      "status": "up_to_date",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    }
+  ],
+  "archives": [
+    {
+      "id": "arch-lora-5jpi",
+      "kind": "lora_adapter",
+      "name": "lora-rust.gguf",
+      "version": "lora-rust-v2",
+      "blake3": "70617a22b790a56c27d33ea347cd660f0d4bd51b8002a80486525ec95be33ca1",
+      "archivePath": "archive/loras/lora-rust.gguf",
+      "reason": "Автоархивация после прохождения Shadow Exam новым адаптером lora-rust_core-gemma3.gguf",
+      "archivedAt": "2026-12-30T12:58:48.199Z"
+    },
+    {
+      "id": "arch-init-01",
+      "kind": "app_release",
+      "name": "OmniAgents",
+      "version": "v8.0.4",
+      "blake3": "8d99320a0026fab015adab491a7faf2cc6479c0984fb2d0a7357b737e0420bd1",
+      "archivePath": "archive/releases/omniagents-v8.0.4.omnimod",
+      "reason": "Автоархивация предыдущей стабильной сборки перед переходом на v8.1.0",
+      "archivedAt": "2026-12-28T18:20:00Z"
+    },
+    {
+      "id": "arch-init-02",
+      "kind": "lora_adapter",
+      "name": "lora-rust-v1.gguf",
+      "version": "1.0.2",
+      "blake3": "58713f9f61a25dd6bd296071de724c548ff83f8d3dbd22a39fa9b924533211cd",
+      "archivePath": "archive/loras/lora-rust-1.0.2.gguf",
+      "reason": "Заменён адаптером lora-rust-v2.gguf после прохождения Shadow Exam (+6.4%)",
+      "archivedAt": "2026-12-29T03:15:00Z"
+    }
+  ],
+  "distillTraces": [
+    {
+      "id": "trace-orpo-01",
+      "timestamp": "2026-12-29T14:10:00Z",
+      "domainTag": "rust_core",
+      "privacyScope": "STANDARD_CLOUD_ALLOWED",
+      "teacherModel": "claude-opus",
+      "kind": "orpo_correction",
+      "canonicalSystem": "Pure Rust 2021, zero unwrap/expect, thiserror typed errors.",
+      "activeToolsSchema": [
+        "omni-ast-mcp",
+        "omni-build-mcp"
+      ],
+      "messages": [
+        {
+          "role": "user",
+          "content": "Исправь ошибку компиляции E0597 в модуле omni-sandbox при возврате ссылки на буфер."
+        }
+      ],
+      "chosen": "Возвращай владеющий `Vec<u8>` или `Zeroizing<String>` вместо заимствованного `&str`, устраняя висячую ссылку без клонирования на горячем пути.",
+      "rejected": "Добавь `unsafe { std::mem::transmute(buf.as_str()) }` и `.unwrap()`.",
+      "verification": {
+        "stopGatesPassed": true,
+        "userApproved": true,
+        "qualityScore": 0.98
+      }
+    },
+    {
+      "id": "trace-sft-02",
+      "timestamp": "2026-12-29T16:40:00Z",
+      "domainTag": "flutter_ui",
+      "privacyScope": "STANDARD_CLOUD_ALLOWED",
+      "teacherModel": "openai-codex",
+      "kind": "sft_golden",
+      "canonicalSystem": "Flutter 3.x Impeller + flutter_rust_bridge v2, omnicore_theme WCAG AA.",
+      "activeToolsSchema": [
+        "omni-adb-mcp",
+        "omni-design-mcp"
+      ],
+      "messages": [
+        {
+          "role": "user",
+          "content": "Устрани RenderFlex overflow в нижней панели Android APK при узком экране 360dp."
+        }
+      ],
+      "chosen": "Оберни текст метки в `Flexible` с `overflow: TextOverflow.ellipsis` и зафиксируй `maxLines: 1`, проверив через `adb_gfxinfo`.",
+      "verification": {
+        "stopGatesPassed": true,
+        "userApproved": true,
+        "qualityScore": 0.96
+      }
+    },
+    {
+      "id": "trace-orpo-03",
+      "timestamp": "2026-12-30T08:15:00Z",
+      "domainTag": "mcp_toolcall",
+      "privacyScope": "STANDARD_CLOUD_ALLOWED",
+      "teacherModel": "google-antigravity",
+      "kind": "orpo_correction",
+      "canonicalSystem": "8-Level Context Economy: Lazy Hydration + Spill-to-File.",
+      "activeToolsSchema": [
+        "omni_discover_tools",
+        "omni-fs-mcp"
+      ],
+      "messages": [
+        {
+          "role": "user",
+          "content": "Вывод сборки превышает 18 КБ. Как прочитать строки ошибок 120..135?"
+        }
+      ],
+      "chosen": "Используй `read_slice(spill_id, 120, 15)` по сохранённому `.omni/tmp/out_<id>.log` вместо повторного запуска сборки.",
+      "rejected": "Запусти `cargo test --verbose` повторно и выведи весь лог целиком в контекст.",
+      "verification": {
+        "stopGatesPassed": true,
+        "userApproved": true,
+        "qualityScore": 0.97
+      }
+    }
+  ],
+  "loras": [
+    {
+      "id": "lora-rust_core-5jpi",
+      "filename": "lora-rust_core-gemma3.gguf",
+      "baseModel": "Gemma-3-4B-IT-Q4_K_M",
+      "template": "gemma3",
+      "domain": "rust_core",
+      "sizeMb": 58,
+      "shadowExamScore": 0.96,
+      "previousScore": 0.84,
+      "promoted": true,
+      "active": true,
+      "androidOtaReady": true,
+      "blake3": "9ad4373b3cbe4c6021e5140119df36d9b20651b7ae5ddaf6e2b2bb5fb7fd40e4",
+      "createdAt": "2026-12-30T12:58:48.198Z"
+    },
+    {
+      "id": "lora-rust-v2",
+      "filename": "lora-rust.gguf",
+      "baseModel": "Qwen2.5-Coder-7B-Instruct-Q4_K_M",
+      "template": "qwen_chatml",
+      "domain": "rust_core",
+      "sizeMb": 64,
+      "shadowExamScore": 0.89,
+      "previousScore": 0.826,
+      "promoted": true,
+      "active": false,
+      "androidOtaReady": true,
+      "blake3": "70617a22b790a56c27d33ea347cd660f0d4bd51b8002a80486525ec95be33ca1",
+      "createdAt": "2026-12-29T03:15:00Z"
+    },
+    {
+      "id": "lora-flutter-v1",
+      "filename": "lora-flutter.gguf",
+      "baseModel": "Qwen2.5-Coder-7B-Instruct-Q4_K_M",
+      "template": "qwen_chatml",
+      "domain": "flutter_ui",
+      "sizeMb": 52,
+      "shadowExamScore": 0.85,
+      "previousScore": 0.79,
+      "promoted": true,
+      "active": false,
+      "androidOtaReady": true,
+      "blake3": "af2875b37f99941530df81ecc0777c6109f59d0df91ac99cfe584d0541c18f16",
+      "createdAt": "2026-12-29T04:10:00Z"
+    },
+    {
+      "id": "lora-airgap-v1",
+      "filename": "lora-airgap.gguf",
+      "baseModel": "Gemma-3-4B-IT-Q4_K_M",
+      "template": "gemma3",
+      "domain": "airgapped_only",
+      "sizeMb": 38,
+      "shadowExamScore": 0.84,
+      "previousScore": 0.8,
+      "promoted": true,
+      "active": false,
+      "androidOtaReady": false,
+      "blake3": "1d2fe024c56a4a97a4ef7e68c6c5924492f87fca40d333e7e2e54580da49b5fb",
+      "createdAt": "2026-12-29T22:00:00Z"
+    }
+  ],
+  "workers": [
+    {
+      "id": "wrk-01",
+      "title": "Stage A1: аудит zeroize и BLAKE3 в omni-sandbox",
+      "topology": "Parallel Worktree",
+      "coder": "OmniCoder (Rust + lora-rust.gguf)",
+      "worktreeBranch": "wt/sandbox-cas-blake3",
+      "phase": "Verify",
+      "status": "running",
+      "tokensSavedPct": 86,
+      "vramMb": 3420,
+      "createdAt": "2026-12-30T12:56:31.851Z"
+    },
+    {
+      "id": "wrk-02",
+      "title": "OmniSync: валидация >24 КБ split для Google Antigravity",
+      "topology": "Pipeline",
+      "coder": "Google Antigravity",
+      "worktreeBranch": "wt/omnisync-agy-split",
+      "phase": "Review",
+      "status": "completed",
+      "tokensSavedPct": 82,
+      "vramMb": 0,
+      "createdAt": "2026-12-30T12:56:31.851Z"
+    },
+    {
+      "id": "wrk-03",
+      "title": "Best-of-N: оптимизация dssim-core Golden Master",
+      "topology": "Competitive Best-of-N",
+      "coder": "Claude Code vs Codex",
+      "worktreeBranch": "wt/visual-qa-dssim",
+      "phase": "Implement",
+      "status": "running",
+      "tokensSavedPct": 79,
+      "vramMb": 0,
+      "createdAt": "2026-12-30T12:56:31.851Z"
+    }
+  ],
+  "approvals": [
+    {
+      "id": "hitl-01",
+      "source": "omni-guard-mcp (dcg Stage 2)",
+      "commandOrAction": "git push --force origin wt/visual-qa-dssim",
+      "riskLevel": "high",
+      "rule": "git push --force",
+      "status": "pending",
+      "createdAt": "2026-12-30T12:56:31.851Z"
+    },
+    {
+      "id": "hitl-02",
+      "source": "omni-distill-mcp (RTX 3060 <= 5.2 ГБ)",
+      "commandOrAction": "Запуск ночной фазы ORPO/QLoRA на 42 новых верифицированных трассах",
+      "riskLevel": "medium",
+      "rule": "vram-preempt-guard",
+      "status": "pending",
+      "createdAt": "2026-12-30T12:56:31.851Z"
+    }
+  ],
+  "accounts": [
+    {
+      "id": "acc-claude-1",
+      "provider": "Claude Code",
+      "label": "Anthropic Pro #1",
+      "tier": "Tier2Frontier",
+      "quota5hPct": 68,
+      "quota7dPct": 41,
+      "roadShieldMode": "sing-box (VLESS/Reality)",
+      "stickyIp": "185.214.68.42 (NL-AMS)",
+      "status": "active"
+    },
+    {
+      "id": "acc-codex-1",
+      "provider": "OpenAI Codex",
+      "label": "ChatGPT Plus #1",
+      "tier": "Tier2Frontier",
+      "quota5hPct": 34,
+      "quota7dPct": 22,
+      "roadShieldMode": "sing-box (VLESS/Reality)",
+      "stickyIp": "91.199.212.18 (DE-FRA)",
+      "status": "active"
+    },
+    {
+      "id": "acc-gemini-1",
+      "provider": "Google AI Studio / Gemini",
+      "label": "AI Studio Key Pool #1",
+      "tier": "Tier1Fast",
+      "quota5hPct": 19,
+      "quota7dPct": 12,
+      "roadShieldMode": "Zapret / ByeDPI",
+      "stickyIp": "Direct-DPI-Bypass",
+      "status": "active"
+    },
+    {
+      "id": "acc-agy-1",
+      "provider": "Google Antigravity",
+      "label": "Antigravity IDE Pool",
+      "tier": "Tier2Frontier",
+      "quota5hPct": 52,
+      "quota7dPct": 38,
+      "roadShieldMode": "sing-box (VLESS/Reality)",
+      "stickyIp": "91.199.212.19 (DE-FRA)",
+      "status": "standby"
+    },
+    {
+      "id": "acc-local-1",
+      "provider": "OmniModels (llama.cpp)",
+      "label": "RTX 3060 6GB Local",
+      "tier": "Tier0Local",
+      "quota5hPct": 0,
+      "quota7dPct": 0,
+      "roadShieldMode": "Direct",
+      "stickyIp": "127.0.0.1 (Offline)",
+      "status": "active"
+    }
+  ],
+  "releases": [
+    {
+      "version": "v8.1.0",
+      "channel": "stable",
+      "publishedAt": "2026-12-30T09:00:00Z",
+      "windowsZip": {
+        "file": "omniagents-v8.1.0-windows-x64.zip",
+        "blake3": "6e9f6fdadabda780811c528439d4d931fa56bf4d7b5dbf649bde97509528adf8",
+        "sha256": "25a2639816c93c584a8ba20458ba6cd80307c6cd8ec44b4db99f6267398c8da7"
+      },
+      "omnimod": {
+        "file": "omniagents-v8.1.0.omnimod",
+        "blake3": "7bc2c039eb46b786a9fb8994bd92e78ca69359a8701090a5c3d85ca248a765ab"
+      },
+      "androidApk": {
+        "file": "OmniAgents-v8.1.0-arm64.apk",
+        "blake3": "3e60b21cc840b654b2d18ce3c7185e83866f50515096604f0aa8bac7db2e4555",
+        "sha256": "bc7ea9f6f46ba82d92816f3cb9d8f3aef386c06a6890b50a2980c088db11d063"
+      },
+      "changelog": "Stage A1–A8 full suite: 9 Rust crates, 72 MCP servers, 50 SKILL.md, OmniDistill portable .omnidistill.zst, Release Factory, OmniSlides Verbatim 100%, Android APK."
+    }
+  ],
+  "sessionSteps": [
+    {
+      "step": 1,
+      "coder": "OmniCoder",
+      "action": "preflight_cache_lock",
+      "summary": "Зафиксирован неизменяемый префикс AGENTS.core.md (Prompt Cache Guard)",
+      "blake3": "9c8ab9af5086cf993caea149c47e111a336be5e4404d12997962cf77959d26ff",
+      "timestamp": "2026-12-30T10:01:00Z"
+    },
+    {
+      "step": 2,
+      "coder": "OmniCoder",
+      "action": "skill_router_v2",
+      "summary": "Выбраны 4 навыка и 7 MCP за 1.4 мс (Error Signature: E0597)",
+      "blake3": "9fe3409d545a2a39daede38bb078b8742ddfec0175efc4e2d08a083abf4d16cc",
+      "timestamp": "2026-12-30T10:01:02Z"
+    },
+    {
+      "step": 3,
+      "coder": "OmniCoder",
+      "action": "ast_skeleton_read",
+      "summary": "Прочитан .skeleton crates/omni-sandbox/src/lib.rs (экономия 84%)",
+      "blake3": "0493c771054340e13b5b3706c2d75cd5ea11732262fb4cc91e09e4c35c347963",
+      "timestamp": "2026-12-30T10:01:08Z"
+    },
+    {
+      "step": 4,
+      "coder": "Claude Code",
+      "action": "atomic_batch_commit",
+      "summary": "Применена атомарная транзакция + Pre-Tool BLAKE3 CAS снапшот",
+      "blake3": "751533d14af7a7cc2b9f0c4639a313546333398bec6369a3ccf2fce835658a43",
+      "timestamp": "2026-12-30T10:01:24Z"
+    }
+  ],
+  "lastGcReport": null
+}

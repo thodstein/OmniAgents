@@ -1,0 +1,6 @@
+{
+  "name": "OmniAgents OS v8.1",
+  "description": "Автономная инженерная ОС (ADE): оркестратор флота AI-кодеров, 70+ MCP-инструментов, 50 навыков, OmniDistill Local Trainer, Self-Updater, Release Factory, OmniSlides, OmniScience и Android APK центр управления.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

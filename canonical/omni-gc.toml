@@ -1,0 +1,36 @@
+# omni-gc.toml — Automated Hygiene & Resource Reaper Daemon
+
+[schedule]
+nightly_cron = "0 3 * * *"
+nvme_free_threshold_gb = 25
+manual_trigger_enabled = true
+
+[cas_snapshots]
+hash_algorithm = "blake3"
+compression = "zstd"
+ttl_days = 7
+max_quota_gb = 5
+purge_tmp_on_session_close = true
+tmp_dir = ".omni/tmp"
+
+[git_worktrees]
+prune_orphans = true
+archive_dirty_patches = true
+recovery_dir = "recovery/"
+
+[build_artifacts]
+cargo_sweep_days = 14
+clean_gradle_build_dirs = true
+clean_uv_temp_cache = true
+
+[process_vram_reaper]
+idle_unload_min_sec = 120
+idle_unload_max_sec = 300
+vram_ceiling_mb = 5200
+managed_processes = ["mcp-sidecar", "chromium", "ffmpeg", "blender", "comfyui", "omni-distill-trainer"]
+
+[memory_and_slop]
+weekly_sqlcipher_vacuum = true
+tantivy_segment_compaction = true
+pre_commit_ai_slop_sweeper = true
+slop_patterns = ["tmp_*", "dbg!(", "todo!(", "unimplemented!("]

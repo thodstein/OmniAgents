@@ -1,0 +1,18 @@
+[package]
+name = "omni-coder"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+omni-agents-core = { path = "../omni-agents-core" }
+omni-sandbox = { path = "../omni-sandbox" }
+omni-memory = { path = "../omni-memory" }
+omni-skill-router = { path = "../omni-skill-router" }
+omni-mcp-gateway = { path = "../omni-mcp-gateway" }
+omni-tools-registry = { path = "../omni-tools-registry" }
+omni-gc = { path = "../omni-gc" }
+omni-distill = { path = "../omni-distill" }

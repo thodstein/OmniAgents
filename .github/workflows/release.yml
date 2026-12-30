@@ -1,0 +1,167 @@
+name: OmniAgents Release Factory (Windows x64 + .omnimod + Android ARM64 APK)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release tag version (e.g. v8.1.0)"
+        required: true
+        default: "v8.1.0"
+      build_windows:
+        description: "Build Windows x64 binaries & .omnimod package"
+        type: boolean
+        default: true
+      build_android_apk:
+        description: "Build Android ARM64 OmniAgents.apk (Flutter + FRB v2)"
+        type: boolean
+        default: true
+      prerelease:
+        description: "Mark as GitHub Pre-Release"
+        type: boolean
+        default: false
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  stop-gates-rust:
+    name: "Stop-Gates: Rust fmt + clippy -D warnings + workspace tests"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Monorepo
+        uses: actions/checkout@v4
+
+      - name: Install Rust Toolchain (Stable 2021)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo Workspace
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verify Formatting
+        run: cargo fmt --all -- --check
+
+      - name: Verify Zero Warnings & Zero unwrap/expect
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run All 8 Stage-A1 Stop-Gate Tests
+        run: cargo test --workspace --locked
+
+  build-windows-x64:
+    name: "Build Windows x64 Release & .omnimod"
+    needs: stop-gates-rust
+    if: ${{ github.event_name == 'push' || inputs.build_windows }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build OmniAgents Windows x64 Binaries
+        run: cargo build --release --workspace --target x86_64-pc-windows-msvc
+
+      - name: Package .omnimod & Canonical Configs
+        shell: pwsh
+        run: |
+          $version = "${{ inputs.version || github.ref_name }}"
+          New-Item -ItemType Directory -Force -Path dist/windows
+          Copy-Item target/x86_64-pc-windows-msvc/release/omni-coder.exe dist/windows/ -ErrorAction SilentlyContinue
+          Copy-Item -Recurse canonical dist/windows/canonical
+          Compress-Archive -Path dist/windows/* -DestinationPath "dist/omniagents-$version-windows-x64.zip" -Force
+          Copy-Item "dist/omniagents-$version-windows-x64.zip" "dist/omniagents-$version.omnimod"
+
+      - name: Upload Windows Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-artifacts
+          path: |
+            dist/omniagents-*-windows-x64.zip
+            dist/omniagents-*.omnimod
+
+  build-android-arm64-apk:
+    name: "Build Android ARM64 APK (Flutter 3.x + FRB v2)"
+    needs: stop-gates-rust
+    if: ${{ github.event_name == 'push' || inputs.build_android_apk }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Analyze & Build Release APK (arm64-v8a)
+        working-directory: mobile/omni_agents_mobile
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+          flutter build apk --release --target-platform android-arm64
+          mkdir -p ../../dist
+          cp build/app/outputs/flutter-apk/app-release.apk "../../dist/OmniAgents-${{ inputs.version || github.ref_name }}-arm64.apk"
+
+      - name: Upload Android APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-arm64-apk
+          path: dist/OmniAgents-*-arm64.apk
+
+  publish-github-release:
+    name: "Compute BLAKE3/SHA256, latest.json & Publish Release"
+    needs: [stop-gates-rust, build-windows-x64, build-android-arm64-apk]
+    if: ${{ always() && needs.stop-gates-rust.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Install b3sum for BLAKE3 Checksums
+        run: cargo install b3sum --locked
+
+      - name: Generate Checksums & latest.json Manifest
+        shell: bash
+        run: |
+          VERSION="${{ inputs.version || github.ref_name }}"
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          b3sum * > BLAKE3SUMS.txt
+          WIN_FILE=$(ls omniagents-*-windows-x64.zip 2>/dev/null | head -n 1 || echo "")
+          MOD_FILE=$(ls omniagents-*.omnimod 2>/dev/null | head -n 1 || echo "")
+          APK_FILE=$(ls OmniAgents-*-arm64.apk 2>/dev/null | head -n 1 || echo "")
+          WIN_B3=$( [ -n "$WIN_FILE" ] && b3sum --no-names "$WIN_FILE" || echo "" )
+          APK_B3=$( [ -n "$APK_FILE" ] && b3sum --no-names "$APK_FILE" || echo "" )
+          cat > latest.json <<EOF
+          {
+            "version": "${VERSION}",
+            "published_at": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")",
+            "channel": "${{ inputs.prerelease == true && 'canary' || 'stable' }}",
+            "artifacts": {
+              "windows_x64_zip": { "file": "${WIN_FILE}", "blake3": "${WIN_B3}" },
+              "omnimod": { "file": "${MOD_FILE}" },
+              "android_arm64_apk": { "file": "${APK_FILE}", "blake3": "${APK_B3}" }
+            }
+          }
+          EOF
+
+      - name: Publish to GitHub Releases Tab
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.version || github.ref_name }}
+          name: "OmniAgents ${{ inputs.version || github.ref_name }}"
+          prerelease: ${{ inputs.prerelease || false }}
+          generate_release_notes: true
+          files: |
+            release-assets/*

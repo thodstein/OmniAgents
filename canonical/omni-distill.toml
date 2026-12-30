@@ -1,0 +1,41 @@
+# omni-distill.toml — Portable Local Model Distillation & QLoRA Trainer
+
+[collection]
+require_stop_gates_passed = true
+require_user_approved = true
+gitleaks_sanitize_before_write = true
+prioritize_orpo_correction_pairs = true
+orpo_pair_weight = 2.0
+airgapped_strict_isolation = true
+
+[dataset_format]
+package_extension = ".omnidistill.zst"
+compression = "zstd"
+manifest_hash = "blake3"
+model_agnostic_canonical_roles = true
+semantic_dedup_cosine_threshold = 0.92
+replay_buffer_pct = 25
+supported_templates = ["qwen_chatml", "gemma3", "llama3_instruct", "deepseek_coder"]
+
+[trainer_contour2]
+runtime = "uv_isolated_sidecar"
+stack = ["unsloth", "llama-factory", "trl", "peft", "bitsandbytes", "liger-kernel"]
+quantization = "4bit_nf4"
+lora_rank = 16
+lora_alpha = 32
+optimizer = "paged_adamw_8bit"
+gradient_checkpointing = true
+ram_offload_gb = 32
+vram_ceiling_mb = 5200
+idle_trigger_min_traces = 50
+preempt_timeout_sec = 3
+
+[eval_and_deploy]
+shadow_eval_benchmark_tasks = 30
+shadow_eval_min_pass_delta = 0.02
+archive_previous_lora = true
+archive_dir = "archive/loras/"
+hot_swap_domain_loras = ["lora-rust.gguf", "lora-flutter.gguf", "lora-3d-media.gguf", "lora-airgap.gguf"]
+android_ota_quantization = "Q4_K_M"
+android_ota_wifi_charging_only = true
+android_ota_transport = ["lan_wifi_direct", "iroh_p2p"]

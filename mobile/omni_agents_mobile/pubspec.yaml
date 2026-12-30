@@ -1,0 +1,21 @@
+name: omni_agents_mobile
+description: OmniAgents Mobile — Native Android ARM64 Control Center (Flutter 3.x + Impeller + flutter_rust_bridge v2 + omnicore_theme)
+publish_to: 'none'
+version: 8.1.0+81
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_rust_bridge: ^2.6.0
+  cupertino_icons: ^1.0.8
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true

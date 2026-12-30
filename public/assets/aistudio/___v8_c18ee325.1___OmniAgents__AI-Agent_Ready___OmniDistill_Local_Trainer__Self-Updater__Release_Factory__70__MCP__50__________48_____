@@ -1,0 +1,348 @@
+﻿OmniAgents — Полное ТЗ v8.1 (Ultimate AI-Agent Ready OS + OmniDistill Local Trainer)
+Техническое задание на проектирование и реализацию автономной инженерной ОС (ADE): монорепозиторий в нашем проекте, кнопка обновления приложения и оригиналов доноров, автоархивация, дозапись знаний агентами, вкладка GitHub Releases со сборкой по кнопке, реальное обучение локальной модели на опыте платных Tier 2 моделей с переносимыми между любыми моделями файлами обучения (OmniDistill), 70+ MCP-инструментов в 10 доменах, 50 навыков, 48 фич автономности и нативный Android APK контроля.
+1. Паспорт документа
+Параметр
+	Значение
+	Название проекта
+	OmniAgents — Автономная инженерная ОС, оркестратор флота AI-кодеров, студия QA/медиа/презентаций, система дистилляции локальных моделей и мобильный центр управления
+	Версия документа
+	v8.1 (AI-Agent Ready: Self-Updater, Upstream Sync, Release Factory, OmniDistill Local Trainer)
+	Статус
+	Утверждено к немедленному запуску Этапа A1
+	Целевые платформы
+	Windows 10/11 x64 (хост-станция: Intel Core i5, NVIDIA RTX 3060 6 ГБ VRAM, 32 ГБ RAM, NVMe), Android ARM64 (нативный APK OmniAgents Mobile / модуль единого OmniCore.apk)
+	Стек (Контур 1 — Ядро, CLI, Шлюзы, Android)
+	Pure Rust (2021 Edition, Cargo Workspace), Flutter 3.x / Dart (flutter_rust_bridge v2, Impeller, omnicore_theme), SQLCipher + SQLite FTS5 + sqlite-vec + Tantivy, tree-sitter, ruskel, ast-grep, cargo-nextest, insta, cargo-fuzz/bolero, uiautomation-rs, xcap, dssim-core, tokio-console, scrcpy, gitoxide, octocrab, rust-mcp-sdk, agent-client-protocol (ACP), chromiumoxide (CDP), typst (touying/polylux), quick-xml + zip (нативный Rust OOXML .pptx), d2, llama.cpp (с --lora и llama-quantize), iroh (QUIC P2P), sing-box + zapret/byedpi (RoadShield). Строго 0% Python, Node.js, Electron, Docker.
+	Стек (Контур 2 — Опциональный PC Sidecar)
+	Изолированный OmniPyLab Sidecar (только Windows x64) через нативный Rust-менеджер astral-sh/uv в песочницах %AppData%\OmniCore\pylab\envs\<tool_id>\ строго для тяжёлых внешних инструментов и обучения LoRA (Unsloth, LLaMA-Factory, TRL/PEFT/bitsandbytes, Liger-Kernel, ComfyUI, Blender bridge, 3D-генераторы). Локальный MCP/HTTP 127.0.0.1 с одноразовым Bearer-токеном, Zero-Idle выгрузка через 120–300 с, жёсткий потолок VRAM Orchestrator (<= 5.2 ГБ VRAM).
+	Интеграция в экосистему
+	Подключаемый модуль .omnimod внутри omnicore_hub + единая служба OmniCoreHostService (Session 0), криптоядро omnicore_crypto (Master DEK, HKDF-SHA256, zeroize), VRAM Orchestrator, RoadShield, VaultCore, Live Notch, OmniAudit, OmniPromptLab, OmniOffice/DocRadar, BodyBuildHealth.
+	2. Архитектурные принципы флагманского класса
+* Всё внутри нашего проекта (Self-Contained Monorepo + Local Baseline): ядро, MCP-серверы, адаптеры, 50 навыков, канонические конфиги, мобильный APK и CI/Release пайплайны живут в нашем едином репозитории, а локальный бейзлайн бинарей хранится в %AppData%\OmniCore\agents\registry\ с хешами BLAKE3 (100% работа офлайн).
+* Кнопка обновления всего (One-Click Self-Updater & Upstream Sync): обновление самого приложения (Windows .exe/.omnimod и Android .apk через вкладку GitHub Releases и latest.json) и выборочное/пакетное подхватывание обновлений от оригинальных репозиториев доноров с Patch-Overlay, Canary Smoke-Test и Atomic Rollback.
+* Автоархивация и живое пополнение базы агентами: любая устаревшая версия инструмента, конфига, навыка или LoRA-адаптера автоматически уходит в archive/ с метаданными и BLAKE3. Сами агенты через omni-knowledge-write-mcp могут довносить новые знания, навыки, доноров и паттерны с обязательной валидацией и Shadow Eval.
+* Протокол ACP и 8-уровневая экономия контекста (75–92%): внешние кодеры подключаются через JSON-RPC 2.0 (agent-client-protocol); контекст сжимается через Prompt Cache Guard, Lazy Hydration (omni_discover_tools), .skeleton, Diff-Only повторное чтение, rtk, Spill-to-File и Tier 0 компактизацию.
+* Реальная дистилляция локальных моделей (OmniDistill): локальные модели на ПК и смартфоне системно доучиваются на верифицированных решениях и исправлениях платных Tier 2 моделей через QLoRA + SFT + ORPO/DPO, а файлы обучения хранятся в модель-независимом каноническом формате, позволяя в 1 клик перенести накопленный опыт на любую новую локальную модель при её замене.
+* Zero-Knowledge PrivacyGate: проекты AIRGAPPED_LOCAL_ONLY и STRICT_LOCAL аппаратно и логически изолированы от облаков, внешнего поиска и общих датасетов обучения.
+3. Поддерживаемые кодеры, AI-платформы и компилятор качества (OmniSync)
+Платформа / Кодер
+	Режим подключения
+	Формат правил и конфигов
+	Адаптация качества в OmniAgents
+	OmniCoder (наш Rust-движок)
+	Нативный цикл OmniHarness (llama.cpp + LoRA + OmniSwitch)
+	Прямое чтение канонического реестра
+	OmniSkillRouter v2 (6 сигналов), Smart Model Router (Tier 0/1/2), Prompt Cache Guard, многофайловые атомарные транзакции, Test-Impact, OmniMemory, git worktree, OmniDistill, OmniGC.
+	OpenCode
+	ACP + HTTP/SSE сервер / CLI
+	AGENTS.md, opencode.json, .opencode/skills/
+	Режимы build/plan, двусторонняя синхронизация с Android APK, OmniMCP Gateway и OmniSwitch.
+	Claude Code
+	ACP / JSON stream + lifecycle-хуки
+	CLAUDE.md, .claude/settings.json, .claude/skills/, .mcp.json
+	Хуки (PreToolUse, PostToolUse, Stop) для SIMD-фильтра dcg, Pre-Tool BLAKE3-снапшотов, аппрувов в APK/Live Notch, записи в OmniMemory и сбора золотых трасс OmniDistill.
+	ChatGPT / OpenAI Codex
+	ACP (codex-acp) + Codex App Server + OAuth/API + WebView
+	AGENTS.md, ~/.codex/config.toml
+	Автотрансляция MCP JSON -> TOML, управление reasoning_effort и Windows-песочницей, ротация Plus/Pro и API-ключей, сбор трасс OmniDistill.
+	Gemini CLI / Gemini Web
+	ACP (--experimental-acp) + Google OAuth + WebView
+	GEMINI.md, .gemini/settings.json
+	Автосанитизация JSON-схем MCP (удаление $ref, oneOf, anyOf, additionalProperties, default).
+	Google AI Studio
+	Generative Language API + System Instructions
+	Системные промпты и Structured Output
+	Пул ключей (Round-Robin), трекинг RPM/RPD/TPM, роль Tier 1 (быстрый поиск, тесты, OCR, Vision).
+	Google Antigravity
+	agy CLI + Antigravity App/IDE
+	AGENTS.md, .agents/rules/*.md, .agents/skills/, ~/.gemini/config/mcp_config.json
+	Авторазбиение правил при >24 КБ, лимит <=128 навыков (aas stack validate), синхронизация Allow/Ask/Deny, трекинг квот и сбор трасс OmniDistill.
+	Локальные модели (OmniModels)
+	Нативный llama.cpp (CUDA / Vulkan / ARM64)
+	Компактный профиль OmniCoder + динамические .gguf LoRA-адаптеры
+	Квантование под <= 5.2 ГБ VRAM, compact.md (<=1200 токенов), автоматическая подгрузка дообученных доменных LoRA (lora-rust.gguf, lora-flutter.gguf), 100% офлайн-режим.
+	
+
+Компилятор OmniSync: слои AGENTS.core.md -> overlays/stack/*.md -> overlays/coder/<coder>.md -> вложенные правила монорепо (ruler); Token Budget Inspector (<=10% окна, <=24 КБ для Antigravity); 3-Way Merge + adopt + декларативный SDK OmniMod-Agent.
+4. Интеллектуальный автоподбор навыков (OmniSkillRouter v2, <15 мс, 50 навыков)
+Работает 100% локально на Rust за <15 мс, выбирая топ-3..5 SKILL.md и топ-6..10 MCP по 6 сигналам:
+
+
+1. Repo Fingerprint (Cargo.toml, pubspec.yaml, .blend/.glb, SQL-миграции, .github/workflows).
+2. Active Diff & File Globs (git diff --name-only).
+3. Semantic Intent Routing (Tantivy BM25 + sqlite-vec).
+4. Lifecycle Phase Injection & Auto-Unload (Explore -> Plan -> Implement -> Debug -> Verify -> Review -> Release).
+5. Error Signature Trigger (реакция на E0597, RenderFlex overflow, UnsatisfiedLinkError, SQLITE_BUSY, NVENC).
+6. Target Coder Capability Adaptation (полный навык для Tier 2, compact.md для Tier 0/1).
+
+
+Поддерживает граф requires / conflicts_with / activates_mcp и Auto-Skill Synthesizer + Shadow Eval.
+
+
+Кураторский пакет из 50 боевых навыков (SKILL.md Core Pack):
+
+
+* Архитектура и гигиена (1–3): arch-spec-to-contract, spec-traceability-guard, token-context-hygiene.
+* Rust / Win32 / Flutter / Android (4–10): rust-systems-strict, win32-session0-services, win-crashdump-forensics, flutter-rust-bridge-ui, ui-design-system-wcag, android-ndk-adb-loop, adb-perf-battery-audit.
+* Протоколы, БД, Крипто, Поиск, Браузер (11–17): protocol-quic-p2p-mcp, api-contract-mocking, crypto-sqlcipher-zeroize, db-sqlite-migrations-perf, free-web-research-verify, browser-cdp-automation, offline-knowledge-packing.
+* Безопасность, Отладка, Качество, Перф (18–26): security-redteam-audit, dependency-supply-chain-audit, root-cause-debugger, git-bisect-archaeology, mutation-property-testing, cross-model-reviewer, ai-slop-cleanup-refactor, vram-ram-perf-guard, local-llm-prompt-tuning.
+* 3D, Фото, Видео, Релизы (27–30): media-3d-cad-mesh-qa, media-blender-vlm-loop, media-photo-video-nvenc, release-omnimod-factory.
+* Автономный QA и Кросс-репо (31–35): windows-uia-desktop-qa, android-chaos-offline-qa, visual-golden-regression, fuzz-chaos-resilience, cross-repo-polyglot-sync.
+* Наука и Медицина (36–38): science-evidence-factcheck, medical-literature-audit, citation-doi-integrity.
+* Презентации и Инфографика (39–42): slides-verbatim-lossless, slides-executive-storytelling, slides-visual-bg-wcag, diagram-chart-visualizer.
+* Обновления, Архив, Знания и Дистилляция моделей (43–50): release-factory-ci (настройка вкладки Releases и сборки по кнопке), upstream-donor-sync (подхватывание апдейтов оригиналов + Patch-Overlay), archive-version-governance (политики архивации и отката), agent-knowledge-curation (дозапись новых знаний/навыков агентами с проверкой), local-model-distillation (сбор SFT/ORPO трасс от Tier 2 моделей), dataset-curation-orpo (очистка, Replay Buffer, модель-независимый экспорт), lora-gguf-mobile-deploy (конвертация, Shadow Exam и доставка на ПК/Android), model-migration-retrain (автоматический перенос накопленных датасетов при замене базовой локальной модели).
+5. Восьмиуровневая архитектура экономии контекста (75–92% экономии)
+1. Prompt Cache Stability Guard: неизменяемый статический префикс (AGENTS.core.md + контракты) отделён от динамического суффикса.
+2. Tool Schema Lazy Hydration: агент видит 6–10 тулов текущего домена + 1 мета-инструмент omni_discover_tools(query).
+3. AST-скелеты и правка по символам (ruskel + tree-sitter + serena): .skeleton и replace_symbol_body.
+4. Diff-Only Context & Error Clustering: повторное чтение отдаёт diff или [unchanged, blake3=...]; однотипные ошибки компиляции сворачиваются в 1 шаблон.
+5. CLI-компрессор (rtk) + Terse Proxy: сжатие 100+ команд за <25 мс (-60..90%) + дельта-кэш MCP.
+6. Tool Output Spill-to-File & read_slice: ответы >4 КБ уходят в .omni/tmp/out_<id>.log, в контекст идёт 20-строчная выжимка.
+7. Adaptive Rolling Compaction (Tier 0 llama.cpp): при >60% окна локальная модель сжимает старые шаги за 0 облачных токенов.
+8. Визуальная и веб-экономия: AXTree + CDP AdBlock, чистый Markdown, Contact-Sheets с таймкодами для видео, автокроп ошибок.
+6. Бесплатный веб-поиск, CDP-браузер, офлайн-доки и научный фактчекинг (0 ₽ на API)
+* omni-search-mcp: 5 профилей (code_verify, deep_research, error_lookup, release_watch, science_med_verify), ротация через RoadShield, HTML->Markdown (lol_html + htmd), санитайзер против prompt-injection, кэш SQLite.
+* omni-browser-mcp (Rust chromiumoxide / CDP): системный Chrome/Edge/Brave/Chromium без Node/Playwright; Headless Pool (4 вкладки) + Headful Profile; встроенный CDP Ad/Tracker Blocker; AXTree + Set-of-Mark (SoM); перехват Console/Network/HAR; блокировка утечек WebRTC/DNS.
+* omni-docs-mcp (офлайн Context7): автоиндекс документации версий из Cargo.lock/pubspec.lock/CMakeLists.txt в Tantivy + sqlite-vec + Zstd Offline Knowledge Packs.
+* OmniScience & MedVerify: бесплатные API PubMed, Europe PMC, Semantic Scholar, OpenAlex, Crossref DOI, Cochrane, ClinicalTrials.gov, bioRxiv/medRxiv/arXiv, OpenFDA/EMA/ГРЛС; Evidence Grading Gate (1A–4); анти-галлюцинаторный Citation & Retraction Gate (HTTP-проверка каждого DOI/PMID и статуса ретракции).
+7. Полный каталог инструментов (OmniMCP Full Toolset — 70+ серверов в 10 доменах)
+Домен
+	MCP-серверы
+	Стек
+	Ключевые возможности
+	1. Код, AST, LSP, ТЗ
+	omni-ast-mcp, omni-lsp-mcp, omni-refactor-mcp, omni-spec-mcp, omni-dep-graph-mcp
+	Rust (К1)
+	tree-sitter + ruskel .skeleton, rust-analyzer/dart/clangd, ast-grep, tracey [REQ-ID], cargo-udeps/bloat/deny.
+	2. ФС, Git, GitHub, CI/Releases
+	omni-fs-mcp, omni-git-mcp, omni-github-mcp, omni-ci-local-mcp, omni-release-factory-mcp
+	Rust (К1)
+	Песочница ФС + атомарные патчи; gitoxide (worktree, bisect); octocrab (PR, Issues, Releases); локальный CI; сборка и публикация релизов по кнопке (workflow_dispatch, latest.json, BLAKE3).
+	3. Поиск, Браузер, Доки, Наука
+	omni-search-mcp, omni-browser-mcp, omni-docs-mcp, omni-doc-parse-mcp, omni-science-mcp, omni-med-verify-mcp, omni-citation-gate-mcp
+	Rust (К1)
+	Бесплатный мета-поиск, CDP-браузер, офлайн Context7, парсинг PDF/DOCX/XLSX/EPUB/OCR, научный/медицинский фактчек 1A–4 и Citation Gate.
+	4. Сборка, Отладка, Тесты, Перф
+	omni-build-mcp, omni-debug-mcp, omni-perf-mcp, omni-test-gen-mcp, omni-repl-mcp, omni-fuzz-mcp, omni-chaos-mcp, omni-async-trace-mcp
+	Rust (К1)
+	cargo/flutter/cmake + rtk, DAP/crash dumps, flamegraphs, proptest/cargo-mutants/Test-Impact, Sandbox REPL, cargo-fuzz/bolero/insta/cargo-nextest, Chaos-инъекция сбоев, tokio-console.
+	5. БД, API, Сеть, Крипто
+	omni-db-mcp, omni-api-mcp, omni-net-diag-mcp, omni-crypto-audit-mcp
+	Rust (К1)
+	SQLite/SQLCipher/Postgres/DuckDB (EXPLAIN), HTTP/gRPC/WS/mock, диагностика RoadShield, аудит zeroize/ключей.
+	6. Windows и Окружение
+	omni-win-sys-mcp, omni-env-doctor-mcp, omni-uia-win-mcp
+	Rust (К1)
+	Службы Session 0, Event Viewer, WinDivert, самолечение тулчейна, Windows UI Automation (uiautomation-rs + xcap).
+	7. Android, ADB и UI QA
+	omni-adb-mcp, omni-android-qa-mcp, omni-visual-qa-mcp, omni-adb-chaos-mcp
+	Rust / Dart (К1)
+	USB/Wi-Fi ADB (dumpsys gfxinfo/logcat), flutter-device-agent, Maestro, dssim-core Golden Master, scrcpy-видео падений, ADB Chaos.
+	8. Память, Безопасность, Архив, Гигиена
+	omni-memory-mcp, omni-guard-mcp, omni-sec-mcp, omni-gc-mcp, omni-archive-mcp, omni-knowledge-write-mcp
+	Rust (К1)
+	4-уровневая память + Handoff, dcg SIMD <10 мкс, gitleaks/CVE/PrivacyGate, OmniGC, автоархивация старых версий (archive/), дозапись знаний/навыков/доноров агентами.
+	9. 3D, Фото, Видео, Аудио, Презентации
+	omni-3d-cad-mcp, omni-3d-kit-mcp, omni-image-mcp, omni-design-mcp, omni-ffmpeg-mcp, omni-audio-mcp, omni-slides-mcp, omni-typst-mcp, omni-diagram-mcp, omni-article-ingest-mcp, omni-briefing-mcp, Контур 2: omni-blender-mcp, omni-comfyui-mcp, omni-3d-gen-mcp
+	Rust (К1) + d2 + uv (К2)
+	truck CAD, meshopt GLB, resvg, WCAG, FFmpeg NVENC (dryRun + Contact-Sheets), whisper.cpp/sherpa-onnx, нативный .pptx (OOXML) + typst (Verbatim 100% / Condensed + фоны WCAG + VLM QA), d2 диаграммы, аудио-брифинги, Blender 6 ракурсов и ComfyUI (<= 5.2 ГБ VRAM).
+	10. Экосистема, Апдейтер и Дистилляция
+	omni-workspace-bridge-mcp, omni-promptlab-mcp, omni-switch-mcp, omni-triggers-mcp, omni-voice-pair-mcp, omni-updater-mcp, omni-distill-mcp, omni-eval-mcp
+	Rust (К1) + uv (К2)
+	Интеграция с OmniOffice/VaultCore/BodyBuildHealth, бенчмарки, квоты, OS-триггеры, дуплексный голос, обновление приложения и доноров по кнопке, сбор трасс и обучение локальных моделей (OmniDistill) + авто-экзамен (Shadow Eval).
+	8. Автоудаление мусора и демон гигиены (OmniGC)
+Фоновый Rust-демон (omni-gc.toml, ночное расписание, порог свободного места NVMe <25 ГБ, кнопка «Очистить сейчас» на ПК и APK):
+
+
+1. CAS-дедупликация и Zstd-сжатие снапшотов (TTL 7 дней / квота 5 ГБ), очистка .omni/tmp/out_*.log и REPL при закрытии сессии.
+2. Уборка сиротских git worktree (с безопасным архивом грязных патчей в recovery/).
+3. cargo-sweep старых target/ (экономия 10–40 ГБ), чистка старых build//Gradle/временных рендеров и кэша uv.
+4. Process & VRAM Reaper — закрытие зомби-процессов (MCP, Chromium, FFmpeg, Blender, ComfyUI, тренеровщик) и выгрузка VRAM после простоя 120–300 с.
+5. OmniMemory Vacuum & Decay (еженедельный VACUUM SQLCipher, компактизация Tantivy) + пред-коммитный AI Slop Sweeper (tmp_*, dbg!(, todo!().
+9. Сорок восемь инженерных фич автономности
+* Ядро, рой и экономия (1–18): (1) 4 топологии OmniSwarm (Pipeline, Parallel Worktree, Competitive Best-of-N, Red-Team); (2) Multi-File Atomic Transactions с откатом по tree-sitter; (3) Test-Impact Analysis за 2 с; (4) Automated git bisect Hunter; (5) Spec-Driven Living Contract (tracey [REQ-ID]); (6) Pre-Flight Deep Prompt Enhancer (Tier 0); (7) Shadow Speculative Pre-Warming; (8) Smart Model Router (Tier 0/1/2) & Quota Shield; (9) Policy-as-Code Budget & Runway Guard; (10) Live Flutter Hot-Reload + Wi-Fi ADB Visual Auto-Loop; (11) Windows Job Objects + Pre-Tool BLAKE3 Snapshots (Time-Travel Rollback); (12) Детерминированный Replay (.omnisess) и Fork from Step N; (13) Context X-Ray & Live Pruning; (14) Live Interactive Sandbox REPL; (15) Project Brain vs Global Engineering Brain; (16) Self-Healing Dev Environment; (17) Профили автономности (Autopilot/Standard/Paranoid) и Workspace Profiles; (18) Background Watchers + Cost & ROI Dashboard.
+* Автономный QA, триггеры, голос и наука (19–30): (19) Repro-First Bug Fixing; (20) Мультимодальная видео-отладка (Screen Recording -> Code Fix); (21) Full-Spectrum Autonomous QA (OmniQA & TestLab: Windows UIA, Android scrcpy/Maestro/Chaos, Web CDP, Visual dssim-core, Fuzzing, Chaos); (22) Event-Driven OS Triggers & Clipboard Watch (OmniTriggers); (23) Voice-First Pair Programming (Hands-Free); (24) Cross-Repo Polyglot Transactions; (25) Smart Dependency Upgrade Assistant; (26) Live Async Deadlock Inspector (tokio-console); (27) Evidence-Based Scientific & Medical Fact-Check Gate (1A–4 + DOI/ретракции); (28) Interactive Mobile Terminal & Code Control (APK); (29) Android Home Screen Widgets & Quick Settings Tiles; (30) Multimodal Mobile Bug Reporter.
+* Студия презентаций из статей (31–36): (31) Article-to-Presentation Engine (Verbatim 100% без правок и обрезаний + Zero-Truncation Integrity Gate vs Condensed Executive); (32) Adaptive Background & Scrim Engine (фоновые картинки + карта яркости + WCAG AA/AAA + VLM QA); (33) Automated Visual Infographics & Data-to-Chart (d2/SVG); (34) Multi-Format Knowledge Publishing (One Source -> Deck + DOCX/PDF + SVG + Audio Briefing); (35) Zero-Hallucination Grounded Deck Mode (вынос проверенных DOI/PMID в футер слайда); (36) Live Slide Preview & Mobile Presenter Remote (APK).
+* Самообновление, релизы, архив и пополнение базы (37–42):
+   * 37. One-Click App Self-Updater (Windows + Android APK): встроенная кнопка проверки и установки новых версий самого приложения из вкладки GitHub Releases (latest.json + проверка BLAKE3 + автобэкап текущей версии в archive/).
+   * 38. Selective & Batch Upstream Donor Sync: кнопка подхватывания нужных изменений из оригинальных репозиториев доноров (выборочно по 1 инструменту, категории или всем сразу) с автоналожением наших патчей (Patch-Overlay), Canary Smoke-Test и Atomic Rollback.
+   * 39. One-Click GitHub Release Factory: автоматическая настройка вкладки Releases и workflow .github/workflows/release.yml с ручным запуском (workflow_dispatch) — сборка Windows-артефактов, .omnimod и Android ARM64 .apk, генерация SHA256/BLAKE3, latest.json и Changelog по одной кнопке.
+   * 40. Automated Version Archiver (omni-archive-mcp): ни одна старая версия приложения, инструмента, конфига, ТЗ или обученного LoRA-адаптера не пропадает бесследно — всё версионируется в archive/ с индексом и 1-клик откатом.
+   * 41. Agent Self-Knowledge Expansion (omni-knowledge-write-mcp): агенты могут сами довносить в проект новые проверенные знания, рецепты, навыки SKILL.md, доноров и правила (через черновик -> валидация/Shadow Eval -> коммит).
+   * 42. Unified Release & Donor Health Matrix: единый экран на ПК и в APK, показывающий состояние всех версий (локальная, upstream оригинала, наличие патчей, дата последнего архива).
+* Дистилляция и обучение локальных моделей (OmniDistill — 43–48):
+   * 43. Verified Golden Trace & Correction Collector (SFT + ORPO/DPO): автоматический захват только тех решений платных Tier 2 моделей (Claude, Codex, Antigravity, Gemini Pro), которые прошли все Stop-Gates и одобрены пользователем, плюс сбор пар «Ошибка локальной/слабой модели (rejected) -> Исправление платной модели (chosen)».
+   * 44. Model-Agnostic Portable Training Files (.omnidistill.zst): датасеты обучения хранятся в чистом каноническом формате (отвязаны от токенизатора и chat-template конкретной модели). При замене локальной модели (например, Qwen2.5-Coder -> Qwen3 / Gemma 3 / Llama / DeepSeek) система в 1 клик перекомпилирует накопленные файлы под шаблон новой модели и дообучает её с нуля без потери всего накопленного опыта; датасеты можно экспортировать/передавать между устройствами и моделями.
+   * 45. VRAM-Safe Idle GPU Trainer (RTX 3060 <= 5.2 ГБ VRAM + Preemption): двухфазное обучение QLoRA 4-bit NF4 (SFT -> ORPO/DPO) в Контуре 2 (Unsloth + Liger-Kernel + Paged AdamW 8-bit + RAM offload). Запускается по кнопке или автоматически в простое/ночью; при старте пользовательской задачи на GPU мгновенно сохраняет чекпоинт и освобождает VRAM за <3 с.
+   * 46. Anti-Forgetting Replay Buffer & Domain-Specific Hot-Swap LoRAs: автоматическое подмешивание 20–30% эталонных базовых примеров (защита от забывания) + поддержка раздельных лёгких адаптеров (lora-rust.gguf, lora-flutter.gguf, lora-3d-media.gguf, 30–100 МБ), которые llama.cpp переключает на лету, и жёсткая изоляция lora-airgap.gguf для закрытых проектов.
+   * 47. Automated Shadow Exam Gate (omni-eval-mcp): ни один обученный адаптер не попадает в работу вслепую — новый adapter.gguf обязан сдать контрольный экзамен на реальных задачах (компиляция Rust, точность вызовов MCP, валидность unified diff). При падении метрик адаптер отбрасывается.
+   * 48. Seamless PC & Android ARM64 Model Sync: после сдачи экзамена новый lora.gguf мгновенно подключается на ПК (llama.cpp --lora), а для смартфона на ПК автоматически собирается мобильный LoRA-адаптер или выполняется быстрый merge + llama-quantize (Q4_K_M) с доставкой по LAN Wi-Fi Direct / iroh P2P (только на Wi-Fi и зарядке).
+10. Система обучения локальных моделей на опыте платных (OmniDistill & Local Trainer)
+Чтобы локальная модель на ПК (3B–8B) и смартфоне (1.5B–4B) реально росла в качестве после задач на Claude, Codex, Antigravity и Gemini Pro, а не деградировала на сырых логах, реализуется строгий 4-ступенчатый конвейер:
+10.1. Модель-независимый канонический формат файлов обучения (.omnidistill)
+Главная инженерная проблема обычного дообучения — привязка датасета к формату промптов одной модели. В OmniDistill файлы обучения полностью отвязаны от базовой модели:
+
+
+* Хранение: зашифрованная таблица SQLCipher + экспортные переносимые пакеты %AppData%\OmniCore\agents\distill\datasets\*.omnidistill.zst (Zstd + JSONL + BLAKE3 манифест).
+* Структура записи:
+   * id, timestamp, domain_tag (rust_core | flutter_ui | mcp_toolcall | 3d_media | slides | general), privacy_scope (general | airgapped),
+   * teacher_model (например, claude-opus, codex, antigravity, gemini-pro),
+   * kind (sft_golden | orpo_correction),
+   * canonical_system + active_tools_schema + messages[] (стандартный ролевой формат без model-specific токенов <|im_start|>),
+   * chosen (верифицированный ответ/патч/MCP-вызов платной модели),
+   * rejected (опционально: ошибочный ответ локальной/слабой модели + вывод ошибки компилятора/теста),
+   * verification (stop_gates_passed: true, user_approved: true, quality_score).
+* Перенос на другую локальную модель (Model-Swap Re-Compile): при смене базовой локальной модели пользователь нажимает «Обучить новую модель на моей базе» — omni-distill берёт все сохранённые .omnidistill.zst, применяет официальный Jinja chat-template и tool-call формат новой модели, и обучает свежий LoRA-адаптер. Тот же файл можно перенести на другой ПК или скормить любой другой модели.
+10.2. Четыре этапа замкнутого цикла обучения
+1. Сбор (omni-distill-collector, Pure Rust Контур 1): слушает .omnisess и OmniMCP Gateway (0% нагрузки на GPU). Фиксирует только шаги с пройденными Stop-Gates и аппрувом пользователя. Особый приоритет — Correction Pairs: если локальная модель упала на cargo check или неверно вызвала MCP, а Tier 2 модель это починила, пара rejected/chosen сразу идёт в ORPO-буфер с повышенным весом. Перед записью gitleaks-санитайзер вырезает любые ключи и токены.
+2. Кураторство (Dataset Curator, Pure Rust Контур 1): семантическая дедупликация (sqlite-vec, косинус > 0.92), балансировка по доменам, подмешивание 20–30% Replay Buffer (эталонные примеры Rust/Flutter/логики против catastrophic forgetting) и разделение по контурам приватности (airgapped никогда не смешивается с general).
+3. Обучение (OmniDistill Trainer, Контур 2 uv, потолок <= 5.2 ГБ VRAM):
+   * Стек: Unsloth + Liger-Kernel + TRL/PEFT + bitsandbytes (4-bit NF4, QLoRA r=16..32, alpha=32, paged AdamW 8-bit, gradient checkpointing + RAM offload в 32 ГБ).
+   * Фаза 1: SFT (усвоение архитектуры, стиля Rust/Flutter, формата diff и точных вызовов MCP).
+   * Фаза 2: ORPO / DPO (отучивание от собственных типовых ошибок на парах rejected/chosen).
+   * Preemption: запуск по кнопке или автоматически в простое ПК (при накоплении >= 50 новых золотых трасс). Если пользователь запускает игру, Blender, ComfyUI или тяжёлый локальный инференс — тренеровщик сохраняет чекпоинт и освобождает VRAM за <3 с.
+4. Экзамен, архив и доставка (omni-eval-mcp + llama.cpp):
+   * Конвертация обученных весов в лёгкий adapter.gguf (30–100 МБ).
+   * Shadow Eval Exam: прогон на контрольном бенчмарке из 20–50 реальных задач (компиляция, вызов MCP, diff-патчи). Продвижение в прод только если метрика выше текущего адаптера; старый адаптер уходит в archive/loras/ с BLAKE3.
+   * ПК: горячее подключение через llama.cpp --lora (поддержка раздельных доменных LoRA).
+   * Android ARM64: передача лёгкого lora.gguf либо автоматический PC-side merge + llama-quantize (Q4_K_M) для мобильной модели 1.5B–4B с фоновой доставкой по LAN / iroh P2P (только Wi-Fi + зарядка).
+11. Четырёхуровневая память (OmniMemory-Code), OmniSwitch и RoadShield
+* OmniMemory-Code (SQLCipher + FTS5 + sqlite-vec + Tantivy): (1) working_dag (Git-backed DAG подзадач beads -> база для Handoff и Fork); (2) episodic_events (автозахват решений через хуки claude-mem); (3) ast_symbols + ast_edges (tree-sitter + ruskel с Меркл-хешами BLAKE3); (4) procedural_rules (автодистилляция правок в правила через Shadow Eval). Жёсткое разделение Project Brain (под PrivacyGate) и Global Engineering Brain.
+* OmniSwitch (VaultCore E2EE): пул аккаунтов Claude, Codex, Gemini, AI Studio, Antigravity, OpenCode и локальных моделей; шифрованные контейнеры WebView + атомарная подмена CLI (cc-switch); Canonical IR-транслятор; стратегии Manual, Fill-First (90%), Round-Robin, Auto-Failover (HTTP 429/503/529, 5h/7d окна).
+* RoadShield Routing (per-coder и per-account): Direct, sing-box (VLESS/Reality, Hysteria2, TUIC, WireGuard, AmneziaWG), DPI Bypass без VPN (Zapret, ByeDPI), Sticky IP per Account + блокировка утечек DNS/WebRTC.
+12. Пакет работы с 3D, фото, видео, аудио и презентациями (OmniMedia, 3D & Deck Studio)
+1. 3D: Rust B-Rep CAD (truck), валидатор/оптимизатор GLB/glTF (omni-3d-kit-mcp + meshopt для Android и BodyBuildHealth), Blender Bridge в Контуре 2 (ahujasid/mcp-for-blender — 6 ракурсов, wireframe, X-ray, Turntable Diff для VLM), адаптеры Tripo3D/Meshy/локальных генераторов (<= 5.2 ГБ VRAM).
+2. Фото и UI: Rust resvg/image-rs (ресайз, SVG->WebP/AVIF, очистка EXIF, PII-блюр), аудит omnicore_theme/WCAG, ComfyUI в Контуре 2 (artokun/comfyui-mcp + автоочистка VRAM + comfy-debugger), Before/After Visual Slider (SSIM + VLM).
+3. Видео и аудио: Rust-обёртка FFmpeg/FFprobe с NVIDIA NVENC (RTX 3060), обязательный dryRun, пост-гейт ffprobe, detect_scenes, ASS/SRT, Contact-Sheet Scrubbing с таймкодами, интеграция с OpenCut/baku; локальные whisper.cpp / sherpa-onnx + EBU R128.
+4. Презентации и инфографика (OmniSlides & Deck Studio): omni-article-ingest-mcp (URL/PDF/DOCX/MD/EPUB -> структура + исходные картинки) -> выбор режима Verbatim Lossless (100% текста без правок и обрезаний, автопагинация ч. 1/3, пословный Zero-Truncation Integrity Gate) или Condensed Executive (тезисы, сторителлинг, Speaker Notes) -> Adaptive Background & Scrim Engine (фоновые картинки full-bleed/split-bg, карта яркости на Rust, авто-scrim, WCAG AA/AAA) -> векторные диаграммы (omni-diagram-mcp, d2/SVG) -> нативный экспорт в .pptx (Pure Rust OOXML quick-xml+zip, 0% Python), .pdf (typst touying/polylux) и HTML5 -> по-слайдовый VLM QA-цикл.
+13. Локальный бейзлайн, гранулярный апдейтер, архив и Release Factory
+* Локальное хранилище (%AppData%\OmniCore\agents\): registry/ (неизменяемый бейзлайн), snapshots/ (откат), patches/ (наши .patch поверх доноров), archive/ (архив старых версий приложения, инструментов, конфигов и LoRA с BLAKE3), distill/datasets/ (переносимые .omnidistill.zst).
+* Обновление по кнопке (ПК и Android APK):
+   * Приложение: кнопка «Обновить OmniAgents» проверяет вкладку GitHub Releases (latest.json), сверяет BLAKE3, архивирует текущую версию в archive/ и обновляет Windows-бинарь / .omnimod / Android .apk.
+   * Доноры и инструменты: 3 режима — обновить 1 инструмент (с просмотром Diff/Changelog), обновить категорию или обновить всё разом. Patch-Overlay перенакладывает наши патчи поверх оригинала, Canary Smoke-Test проверяет --version и MCP tools/list, при любом сбое — Atomic Rollback.
+* Вкладка Releases и сборка по кнопке: агент обязан создать в репозитории .github/workflows/release.yml с триггером workflow_dispatch (ручной запуск кнопкой в GitHub Actions или из APK через octocrab) + по тегу v*, автоматической сборкой Windows x64 + Android ARM64 APK + генерацией SHA256/BLAKE3, latest.json и публикацией во вкладку Releases.
+14. Инженерная карта Open-Source доноров (8 доменов)
+Домен
+	Проверенные доноры (GitHub)
+	Стек / Способ интеграции
+	Что конкретно берём
+	14.1. Оркестрация и ACP
+	agentclientprotocol/agent-client-protocol, zed-industries/codex-acp, openai/codex, anomalyco/opencode, block/goose, google-gemini/gemini-cli, BloopAI/vibe-kanban
+	Rust Крейт / Бинари / Паттерн
+	Единая шина JSON-RPC 2.0 ACP, Windows-песочница Codex, режимы build/plan, Rust-цикл агента, канбан «1 задача = 1 git worktree».
+	14.2. Поиск, Браузер, Доки
+	searxng/searxng, mattsse/chromiumoxide, cloudflare/lol-html, quickwit-oss/tantivy, lopdf/docx-rs/calamine
+	Rust Крейты / Агрегатор
+	Бесплатный мета-поиск, чистый Rust CDP-браузер (AdBlock, AXTree+SoM, HAR), HTML->Markdown анти-injection, локальный Context7 BM25.
+	14.3. Правила, Навыки, Свитчер
+	x0c/agentsync, intellectronica/ruler, obra/superpowers, sickn33/agentic-awesome-skills, router-for-me/CLIProxyAPI, farion1231/cc-switch, kaitranntt/ccs, tensorzero/tensorzero
+	Rust / Go Бинари / Markdown
+	Синхронизация на 27 кодеров, split >24 КБ Antigravity, конвейер навыков, OAuth-прокси, нативный Rust-свитчер, роутинг <1 мс.
+	14.4. MCP, Память, Безопасность, GC
+	rust-mcp-stack/rust-mcp-sdk, rtk-ai/rtk, thedotmack/claude-mem, gastownhall/beads, oraios/serena, cortesi/ruskel, asg017/sqlite-vec, GitoxideLabs/gitoxide, Dicklesworthstone/destructive_command_guard, ast-grep/ast-grep, bearcove/tracey, BLAKE3-team/BLAKE3, gitleaks/gitleaks, holmgr/cargo-sweep
+	Rust Крейты / Бинари
+	MCP 2026-07-28, сжатие CLI rtk (-60..90%), хуки эпизодов, Git DAG, .skeleton, sqlite-vec, SIMD-фильтр команд <10 мкс, ast-grep, tracey, cargo-sweep.
+	14.5. APK, 3D/Медиа, Сеть, Апдейтер
+	fzyzcjy/flutter_rust_bridge, n0-computer/iroh, slopus/happy, ggml-org/whisper.cpp, k2-fsa/sherpa-onnx, ricosjp/truck, zeux/meshoptimizer, ahujasid/mcp-for-blender, linebender/resvg, artokun/comfyui-mcp, OpenCut-app/OpenCut, SagerNet/sing-box, amnezia-vpn/amneziawg-go, bol-van/zapret, hufrea/byedpi, astral-sh/uv, jdx/mise
+	Rust Крейты / Бинари / К2
+	FRB v2, QUIC P2P, офлайн STT/TTS, Rust CAD, meshopt, Blender/ComfyUI (К2), VPN+DPI Bypass, uv менеджер К2, механика lock-файла и откатов.
+	14.6. Автономный QA и Профилирование
+	nextest-rs/nextest, mitsuhiko/insta, rust-fuzz/cargo-fuzz, camshaft/bolero, leexgone/uiautomation-rs, nashaofu/xcap, kornelski/dssim, Genymobile/scrcpy, kohnejn3/flutter-device-agent, mobile-dev-inc/Maestro, tokio-rs/console
+	Rust Крейты / Бинари
+	Изолированный раннер тестов, snapshot-тесты, фаззинг, Windows UIA + скриншоты, SSIM Golden Master, scrcpy-запись падений APK, Tokio-инспектор.
+	14.7. Презентации и Инфографика
+	typst/typst (touying/polylux), quick-xml+zip, terrastruct/d2, marp-team/marp, hakimel/reveal.js
+	Rust Крейты / Бинари
+	Миллисекундная вёрстка PDF/PNG, нативный Rust OOXML .pptx (0% Python), векторные схемы D2, DSL фоновых директив и HTML5-экспорт.
+	14.8. Дистилляция и обучение локальных моделей (OmniDistill)
+	unslothai/unsloth, hiyouga/LLaMA-Factory, huggingface/trl, huggingface/peft, bitsandbytes-foundation/bitsandbytes, linkedin/Liger-Kernel, ggml-org/llama.cpp (convert_lora_to_gguf + llama-quantize + --lora)
+	Контур 2 (uv) + Контур 1 (llama.cpp)
+	Unsloth (2x скорость и -70% VRAM для QLoRA/ORPO/DPO на RTX 3060 6 ГБ); LLaMA-Factory (готовые шаблоны для 100+ семейств моделей Qwen/Gemma/Llama/DeepSeek при смене базы); TRL/PEFT/bitsandbytes (SFT/ORPO/DPO + 4-bit NF4 Paged AdamW); Liger-Kernel (-40..60% пикового VRAM); llama.cpp (конвертация LoRA в adapter.gguf, горячая подгрузка и квантование Q4_K_M для Android).
+	15. Детальная спецификация Android APK (OmniAgents Mobile)
+Нативный клиент на Flutter 3.x (Impeller) + Rust FFI (flutter_rust_bridge v2) в теме omnicore_theme (Dark Obsidian, OLED Black, Daylight Paper). Собирается как автономный OmniAgents.apk и как модуль OmniCore.apk:
+
+
+1. Вкладка «Флот»: статус ПК (LAN/iroh/Offline, Wake-on-Task), шкалы VRAM (<=5.2 ГБ), RAM, NVMe + бейдж OmniGC, карточки воркеров/git worktree/Best-of-N, статус ночного обучения OmniDistill (прогресс эпох, количество новых золотых трасс, кнопки «Обучить сейчас» / «Пауза и освободить VRAM»), кнопка «+ Новая задача» (текст, голос, фото/видео/PDF/GLB).
+2. Вкладка «Сессия, Терминал и Код»: лента шагов (Spill-to-File), мобильный терминал PTY/ACP со спецклавишами (Ctrl+C, Esc, Tab, стрелки), файловый проводник + .skeleton + базовый Git, Hunk Diff Viewer (свайп Approve/Reject + комментарий к строке), шторка Context X-Ray, таймлайн Time-Travel Rollback и Fork from Step N на другого кодера.
+3. Вкладка «Аппрувы и Пульт (Command Deck)»: очередь Human-in-the-Loop (риски dcg, Budget Guard) + 1-тап макросы (Тесты Impact, Hot-Reload ADB, Собрать релиз на GitHub, Очистить OmniGC, Выгрузить VRAM, Обучить локальную модель, Panic Kill Job Objects).
+4. Вкладка «Аккаунты, Сеть, Реестр и Модели»: квоты 5h/24h/7d, стратегии OmniSwitch, выбор сети per-account (Direct / sing-box / Zapret-ByeDPI) со Sticky IP, кнопки «Обновить приложение» и «Обновить доноров (1 / Категория / Всё / Откат)», панель «Мои локальные модели и LoRA» (переключение адаптеров, перенос .omnidistill.zst на новую модель, синхронизация модели на телефон по Wi-Fi, просмотр архива версий) и дашборд Cost & Token ROI.
+5. Вкладка «Студия, Медиа, Презентации и Наука»: 3D-вьювер GLB/glTF (wireframe, Turntable Diff), Before/After Visual Slider, видео-плеер с Contact-Sheets, научные/мед-отчёты (DOI/PMID, бейджи 1A–4), просмотр слайдов (переключение Дословный/Сокращённый, голосовая правка слайда) + Пульт докладчика (Presenter Remote).
+6. Системные модули Android: дуплексный Voice-First Hands-Free (sherpa-onnx VAD + whisper.cpp + TTS + биометрия), Multimodal Bug Reporter, Android Glance Widgets и Quick Settings Tile, Offline Road Queue (SQLCipher), каскад LAN mDNS -> iroh P2P QUIC -> RoadShield, QR-спаривание (Noise_IK), Foreground Service без Google FCM.
+16. Канонические конфигурации (%AppData%\OmniCore\agents\canonical\)
+* AGENTS.core.md — жёсткие границы Контура 1/2 (0% Python/Node в К1), запрет заглушек/unwrap(), zeroize, PrivacyGate, протокол Plan -> .skeleton -> Atomic Diff -> Stop-Gates.
+* skill-router.toml — 6-сигнальный роутинг (<15 мс, макс. 5 навыков / 10 MCP), Prompt Cache Stability Guard, BudgetRunwayGuard (40 шагов / 250k токенов / 30 мин), фазовые бандлы (включая presentations и distillation).
+* omni-search-browser.toml — 5 профилей поиска (включая science_med_verify), CDP AdBlock, AXTree+SoM, Tantivy + sqlite-vec для lock-файлов, science_verification (DOI HTTP check + ретракции).
+* omni-gc.toml — ночной крон, порог 25 ГБ NVMe, CAS BLAKE3 + Zstd, cargo-sweep 14 дней, Process/VRAM Reaper 180–300 с, AI Slop Sweeper.
+* omni-distill.toml — политика сбора (только stop_gates_passed && user_approved), формат .omnidistill.zst, replay_buffer_pct = 25, idle_trigger_min_traces = 50, vram_ceiling_mb = 5200, preempt_timeout_sec = 3, shadow_eval_min_pass_delta = 0.02, android_ota_wifi_charging_only = true.
+* tools.lock.toml — единый реестр локального бейзлайна (все инструменты Контура 1 и 2, включая rtk, dcg, ast-grep, ruskel, tracey, agentsync, CLIProxyAPI, sing-box, byedpi, uv, cargo-nextest, scrcpy, typst, d2, blender-mcp, comfyui-mcp, unsloth-trainer, llama-factory) с BLAKE3, custom_patches, smoke_test и автооткатом.
+17. Дорожная карта (A1–A8) и Мастер-промпт запуска Этапа A1
+17.1. Этапы реализации и Stop-Gates
+Этап
+	Содержание работ
+	Обязательный Stop-Gate
+	A1: Ядро, Память, MCP, SkillRouter v2, Registry, OmniGC, Distill Collector и Release CI
+	9 Rust-крейтов (omni-agents-core, omni-sandbox, omni-memory, omni-skill-router, omni-mcp-gateway, omni-tools-registry + omni-archive, omni-gc, omni-distill, omni-coder) + настройка .github/workflows/release.yml (вкладка Releases + сборка по кнопке workflow_dispatch).
+	cargo fmt/clippy/test 100%, 0% Python в К1, прохождение всех 8 интеграционных тестов (MCP + Lazy Hydration + Spill-to-File, SkillRouter <15 мс, Memory/Handoff, Sandbox Atomic Rollback, Registry Rollback + Archive, OmniGC, Distill Canonical .omnidistill.zst export/re-template, PrivacyGate/BudgetGuard) + валидный CI workflow.
+	A2: Бесплатный Поиск, CDP-Браузер, Офлайн-Доки и Научный Фактчек
+	omni-search-mcp, omni-browser-mcp (chromiumoxide CDP + AdBlock + AXTree/SoM), omni-docs-mcp, omni-doc-parse-mcp, OmniScience & MedVerify (PubMed/OpenAlex/Crossref/OpenFDA, Evidence Grading 1A–4, Citation Gate).
+	Поиск и AXTree без платных API, офлайн-поиск в Zstd-пакете, блокировка фейкового DOI в Citation Gate.
+	A3: Адаптеры 7 кодеров (ACP) и OmniSync
+	Шина ACP + OpenCode, Claude Code, Codex, Gemini CLI, AI Studio, Antigravity (>24 КБ split, <=128 навыков, JSON->TOML, санитизация схем), 3-Way Merge, OmniMod-Agent.
+	Запуск тестовой задачи на всех 7 движках из единого AGENTS.core.md.
+	A4: OmniSwitch + Smart Router + RoadShield + Self-Updater
+	VaultCore пул аккаунтов, cc-switch/CLIProxyAPI, 5h/7d квоты, Smart Router (Tier 0/1/2 + Quota Shield), Auto-Failover на 429, sing-box/Zapret/ByeDPI + Sticky IP, omni-updater (обновление приложения из GitHub Releases).
+	Симуляция HTTP 429 с переключением профиля и проверкой Sticky IP; тест скачивания/архивации/отката апдейта.
+	A5: Android APK + ADB Loop + OmniQA Desktop/Mobile
+	OmniAgents Mobile (Flutter 3.x + FRB v2), 5 вкладок, PTY-терминал, Offline Road Queue, iroh P2P + Noise_IK, Wake-on-Task, uiautomation-rs + xcap, dssim-core, scrcpy, ADB Chaos.
+	flutter analyze/test, E2E-тест голосовой задачи, аппрува, UIA Desktop, Golden Master и отката по LAN и мобильной сети.
+	A6: Мультиагентный рой, Fuzzing/Chaos, Triggers и Replay/Fork
+	4 топологии OmniSwarm, git bisect Hunter, Test-Impact + cargo-nextest, .omnisess + Fork from Step N, omni-fuzz-mcp, omni-chaos-mcp, tokio-console, omni-triggers-mcp, omni-voice-pair-mcp, omni-knowledge-write-mcp.
+	Тест Best-of-N, Fork со шага N, фаззинг + Chaos-откат, перехват стектрейса из буфера обмена.
+	A7: 3D, Фото, Видео, Аудио и Студия презентаций (OmniSlides)
+	truck CAD, meshopt, resvg, FFmpeg NVENC (dryRun + Contact-Sheets), whisper.cpp/sherpa-onnx, omni-slides-mcp (Pure Rust .pptx + typst, Verbatim 100% / Condensed, фоны WCAG + VLM QA), omni-diagram-mcp (d2), Контур 2 Blender/ComfyUI (<= 5.2 ГБ VRAM).
+	Сквозной тест 3D/видео и генерации презентации из статьи (Verbatim 100% Zero-Truncation Gate + фоны WCAG + VLM) с приёмкой в APK.
+	A8: OmniDistill Контур 2 Trainer, Shadow Exam и Mobile Model OTA
+	Изолированный uv-пайплайн Unsloth + LLaMA-Factory + Liger-Kernel (SFT -> ORPO/DPO <= 5.2 ГБ VRAM + Preemption), конвертер adapter.gguf, omni-eval-mcp Shadow Exam, горячее переключение --lora на ПК, перенос .omnidistill.zst на другую базовую модель и Wi-Fi/iroh OTA-доставка модели на Android.
+	Сквозной тест: сбор 20 синтетических/реальных SFT+ORPO пар -> обучение QLoRA <= 5.2 ГБ VRAM -> сдача Shadow Exam -> подгрузка --lora в llama.cpp -> успешный перенос того же .omnidistill.zst на вторую базовую модель.
+	17.2. Готовый Мастер-промпт запуска (Copy-Paste для AI-агента, Этап A1 v8.1)
+Ты — Principal Systems Architect и Senior Rust Engineer проекта OmniAgents (ТЗ v8.1, экосистема OmniCore v2.0).
+Твоя задача — чисто, полностью и без заглушек реализовать Этап A1 (9 базовых Rust-крейтов ядра) + настроить в репозитории вкладку GitHub Releases со сборкой и публикацией по кнопке.
+
+
+ЖЕСТКИЕ ИНЖЕНЕРНЫЕ ОГРАНИЧЕНИЯ (НАРУШЕНИЕ = БРАК):
+1. Контур 1: СТРОГО Pure Rust (2021 Edition, Cargo Workspace). 0% Python, 0% Node.js, 0% Electron, 0% Docker.
+2. Никаких `TODO`, `FIXME`, `unimplemented!()`, `todo!()`, отладочных `dbg!`/`println!` или заглушек.
+3. Запрещены `.unwrap()` и `.expect()` в продакшен-коде (`#![deny(clippy::unwrap_used, clippy::expect_used)]`) — только типизированные ошибки (`thiserror`).
+4. Все секреты, ключи, токены и cookies обязаны использовать `zeroize::Zeroizing`.
+5. Жёсткий `PrivacyGate` (`AIRGAPPED_LOCAL_ONLY` / `STRICT_LOCAL`): любая попытка внешнего сетевого вызова или попадания данных закрытого проекта в общий датасет `OmniDistill` прерывается с ошибкой `PrivacyViolation`.
+
+
+СТРУКТУРА CARGO WORKSPACE ДЛЯ ЭТАПА A1 (9 КРЕЙТОВ + CI/RELEASES):
+1. `crates/omni-agents-core` — общие типы, `PrivacyGate`, `BudgetRunwayGuard` (шаги/токены/время), загрузчик канонических конфигов (`AGENTS.core.md`, `sync-policy.toml`, `skill-router.toml`, `omni-search-browser.toml`, `omni-gc.toml`, `omni-distill.toml`, `tools.lock.toml`), журнал `.omnisess`.
+2. `crates/omni-sandbox` — Windows Job Object менеджер (`TerminateJobObject`), Pre-Tool CAS `BLAKE3` + Zstd снапшоты (Time-Travel Rollback для Git и не-Git файлов), `Multi-File Atomic Transactions` (откат всей пачки при ошибке `tree-sitter`), 3-ступенчатый SIMD-фильтр команд (`destructive_command_guard` паттерн) + fallback для Linux/CI.
+3. `crates/omni-memory` — 4-уровневая память (`Project Brain` / `Global Brain`) на SQLCipher + FTS5 + векторный поиск + Git-backed рабочая память DAG + инкрементальный AST-граф (`tree-sitter` Rust/Dart/C++/TOML/JSON + `.skeleton` генератор) с Меркл-хешами `BLAKE3` и сборщиком Handoff-пакетов.
+4. `crates/omni-skill-router` — 6-сигнальный роутер (<15 мс): Repo Fingerprint, Diff Globs, Tantivy BM25 + векторы (топ-3..5 навыков и топ-6..10 MCP), фазовая подгрузка/автовыгрузка, `Error Signature Trigger`, адаптация плотности под Tier + `Prompt Cache Stability Guard`.
+5. `crates/omni-mcp-gateway` — нативный Rust MCP-шлюз (`rust-mcp-sdk`, stdio + HTTP/SSE `127.0.0.1` с одноразовым Bearer-токеном): `omni_discover_tools` Lazy Hydration, `Diff-Only Reread`, `Compiler Error Clustering`, `Terse Proxy`, CLI-компрессор (`rtk`), `Spill-to-File` (>4 КБ -> `.omni/tmp/` + `read_slice`) + встроенные `omni-ast-mcp`, `omni-fs-git-mcp` (`gitoxide`), `omni-memory-mcp`, `omni-build-mcp`, `omni-archive-mcp`, `omni-knowledge-write-mcp`.
+6. `crates/omni-tools-registry` — локальный реестр `tools.lock.toml` с `BLAKE3`, `Patch-Overlay`, `Canary Smoke-Test`, `Atomic Rollback`, автоархивацией старых версий в `archive/` и модулем `omni-updater` (проверка и обновление приложения по `latest.json` из GitHub Releases).
+7. `crates/omni-gc` — демон автоуборки: ротация CAS-снапшотов, чистка `.omni/tmp/` и REPL, уборка сиротских `git worktree` с архивом грязных патчей в `recovery/`, `cargo-sweep` старых `target/`, Process Reaper и AI Slop Sweeper.
+8. `crates/omni-distill` — модель-независимый коллектор и куратор обучения локальных моделей: захват верифицированных SFT-трасс и ORPO/DPO пар (`rejected` локальной -> `chosen` платной) из `.omnisess`, санитизация секретов, Replay Buffer (25%), изоляция `airgapped`, экспорт/импорт переносимых пакетов `.omnidistill.zst` (с перекомпиляцией под любой Jinja chat-template при замене базовой локальной модели) и заготовка интерфейса к Контуру 2 (`Unsloth`/`LLaMA-Factory`) + `omni-eval-mcp` Shadow Exam.
+9. `crates/omni-coder` — базовый цикл `OmniCoder` (`Pre-Flight -> Plan -> .skeleton -> Atomic Diff -> Verify`) со связкой всех крейтов и локальным адаптером `llama.cpp` (с поддержкой `--lora`).
+10. `.github/workflows/release.yml` — готовый GitHub Actions workflow с ручным запуском по кнопке (`workflow_dispatch`, ввод версии и флагов сборки) и по тегу `v*`: проверка `fmt/clippy/test`, сборка релизных артефактов Windows x64 + шаблон Android APK, расчёт `BLAKE3`/`SHA256`, генерация `latest.json` и автоматическое создание релиза во вкладке **Releases** репозитория.
+
+
+ПОРЯДОК РАБОТЫ И STOP-GATES:
+Шаг 1. Выведи краткий Contract Freeze (трейты, схемы SQLite/TOML, границы 9 крейтов, формат `.omnidistill.zst` и структуру `release.yml`) и сразу переходи к реализации.
+Шаг 2. Реализуй все 9 крейтов и `.github/workflows/release.yml` с юнит- и интеграционными тестами.
+Шаг 3. Подтверди все Stop-Gates:
+- `cargo fmt --all -- --check`
+- `cargo clippy --workspace --all-targets -- -D warnings`
+- `cargo test --workspace`
+- Тест 1 (MCP + Economy): handshake + `omni_discover_tools` + `Diff-Only Reread` + `Terse Proxy` + `Spill-to-File` + `read_slice`.
+- Тест 2 (SkillRouter v2): подбор <15 мс, `Error Signature Trigger`, фазовая автовыгрузка, неизменность статического префикса.
+- Тест 3 (Memory & AST): `Project Brain` / `Global Brain`, `.skeleton`, Handoff-пакет.
+- Тест 4 (Sandbox & Atomic Rollback): `dcg` фильтр, откат `Multi-File Atomic Transaction`, `Time-Travel Rollback` не-Git файла (`BLAKE3`).
+- Тест 5 (Registry, Updater & Archive): сломанный апдейт -> `Atomic Rollback`, старая версия сохранена в `archive/` с `BLAKE3`.
+- Тест 6 (OmniGC): чистка tmp/снапшотов/AI-slop + сохранение грязного worktree в `recovery/`.
+- Тест 7 (OmniDistill Portability): экспорт SFT+ORPO трасс в `.omnidistill.zst` -> успешная перекомпиляция того же файла под 2 разных chat-template (например, Qwen и Gemma) + блокировка утечки `AIRGAPPED_LOCAL_ONLY` в общий датасет (`PrivacyViolation`).
+- Тест 8 (PrivacyGate & BudgetGuard): внешний вызов в `AIRGAPPED_LOCAL_ONLY` -> `PrivacyViolation`; превышение лимита шагов -> пауза.
+

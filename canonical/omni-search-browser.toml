@@ -1,0 +1,31 @@
+# omni-search-browser.toml — Zero-Cost Search, CDP Browser, Offline Docs & OmniScience
+
+[search]
+zero_api_cost = true
+cache_backend = "sqlite"
+html_to_markdown = "lol_html_htmd"
+prompt_injection_sanitizer = true
+roadshield_rotation = true
+profiles = ["code_verify", "deep_research", "error_lookup", "release_watch", "science_med_verify"]
+
+[browser_cdp]
+engine = "chromiumoxide"
+system_browsers = ["chrome", "msedge", "brave", "chromium"]
+headless_pool_tabs = 4
+headful_profile_enabled = true
+cdp_ad_tracker_blocker = true
+axtree_set_of_mark = true
+capture_console_network_har = true
+block_webrtc_dns_leaks = true
+
+[offline_docs]
+engine = "tantivy_sqlite_vec"
+lockfiles_watched = ["Cargo.lock", "pubspec.lock", "CMakeLists.txt", "package-lock.json"]
+knowledge_pack_compression = "zstd"
+
+[science_verification]
+free_sources = ["PubMed", "Europe PMC", "Semantic Scholar", "OpenAlex", "Crossref DOI", "Cochrane", "ClinicalTrials.gov", "bioRxiv", "medRxiv", "arXiv", "OpenFDA", "EMA", "GRLS"]
+evidence_levels = ["1A", "1B", "2A", "2B", "3A", "3B", "4"]
+doi_http_verification = true
+retraction_gate_enabled = true
+block_unverified_citations = true
