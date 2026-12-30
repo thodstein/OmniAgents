@@ -1,10 +1,72 @@
-# OmniAgents Patch-Overlay v8.1
-# File: patches/dcg-win-session0.patch
-# Rationale: Block destructive Windows Session 0 service mutations and force HITL approval via Android APK
---- a/src/rules/windows.rs
-+++ b/src/rules/windows.rs
-@@ -42,3 +42,4 @@
- // OmniAgents Patch-Overlay boundary
--if cmd.contains("rm -rf") { return Deny; }
-+if cmd.contains("rm -rf") || cmd.contains("sc delete OmniCore") { return Deny; }
-+// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback
+# OmniAgents Patch-Overlay v8.1 (VERIFIED REAL GIT DIFF)
+# Upstream: Dicklesworthstone/destructive_command_guard@d2acaca2edac
+# Verification: git apply --check PASS
+diff --git a/src/packs/core/filesystem.rs b/src/packs/core/filesystem.rs
+index 9cf3290..13ee0cd 100644
+--- a/src/packs/core/filesystem.rs
++++ b/src/packs/core/filesystem.rs
+@@ -4977,6 +4977,17 @@ pub fn create_pack() -> Pack {
+             "Win32_ShadowCopy",
+             "win32_shadowcopy",
+             "WIN32_SHADOWCOPY",
++            // OmniAgents Patch-Overlay (dcg-win-session0): guard OmniCore Session 0
++            // services and local baseline registry across Linux/Windows.
++            "sc delete",
++            "sc stop",
++            "sc config",
++            "sc.exe",
++            "Stop-Service",
++            "stop-service",
++            "Remove-Service",
++            "remove-service",
++            ".omni/",
+             ".git/",
+             ".ssh/",
+             ".gnupg/",
+@@ -6812,6 +6823,25 @@ fn create_destructive_patterns() -> Vec<DestructivePattern> {
+              Safer alternatives:\n\
+              - List them first: `Get-CimInstance Win32_ShadowCopy` or `vssadmin list shadows`."
+         ),
++        // OmniAgents Patch-Overlay (dcg-win-session0): protect OmniCoreHostService
++        // and OmniAgents Session 0 services from unapproved deletion or stopping.
++        destructive_pattern!(
++            "omnicore-session0-service-tamper",
++            r#"(?i)(?:\bsc(?:\.exe)?\s+(?:delete|stop|config)\s+|\b(?:stop|remove)-service\s+(?:-name\s+)?)(?:"|')?(?:omnicore|omniagents)[a-z0-9_.-]*"#,
++            "Modifying or deleting OmniCore/OmniAgents Session 0 services requires explicit HITL approval.",
++            Critical,
++            "Stopping, reconfiguring, or deleting `OmniCoreHostService` or `OmniAgents` services \
++             disrupts host sandboxing, VaultCore E2EE, and P2P mobile control."
++        ),
++        // OmniAgents Patch-Overlay (dcg-win-session0): protect local .omni baseline.
++        destructive_pattern!(
++            "omnicore-local-baseline-wipe",
++            r"(?i)\b(?:rm|del|erase|remove-item|rmdir)\b[^\r\n;&|]*?(?:\.omni[/\\](?:donors|state\.json|synced)|omnicore[/\\]agents[/\\]registry)",
++            "Deleting OmniAgents local baseline (.omni/donors, state.json, or registry) is blocked.",
++            Critical,
++            "The local `.omni/` baseline stores verified donor binaries, state snapshots, and \
++             BLAKE3 manifests required for offline operation and atomic rollback."
++        ),
+     ]
+     .into_iter()
+     .map(|mut pattern| {
+diff --git a/src/packs/mod.rs b/src/packs/mod.rs
+index 7a78c89..5caf4e3 100644
+--- a/src/packs/mod.rs
++++ b/src/packs/mod.rs
+@@ -1838,6 +1838,16 @@ static PACK_ENTRIES: [PackEntry; 104] = [
+             "Win32_ShadowCopy",
+             "win32_shadowcopy",
+             "WIN32_SHADOWCOPY",
++            // OmniAgents Patch-Overlay (dcg-win-session0): mirror core.filesystem keywords.
++            "sc delete",
++            "sc stop",
++            "sc config",
++            "sc.exe",
++            "Stop-Service",
++            "stop-service",
++            "Remove-Service",
++            "remove-service",
++            ".omni/",
+             // `redirect-truncate-git-internals-relative` needs this: a relative
+             // target carries none of the redirect keywords below, which all
+             // require the path to begin with `/`, `~`, `$` or a quote. Without

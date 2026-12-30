@@ -116,9 +116,37 @@ jobs:
           name: android-arm64-apk
           path: dist/OmniAgents-*-arm64.apk
 
+  build-patched-donors:
+    name: "Build Patched Frankenstein Donors (Linux x64)"
+    needs: stop-gates-rust
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install System Build Deps (OpenSSL / pkg-config for ruskel)
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev gcc make autoconf automake libtool
+      - name: Patch, Test & Rebuild Donors From Source
+        env:
+          CARGO_BUILD_JOBS: "4"
+          CARGO_PROFILE_RELEASE_LTO: "thin"
+        run: |
+          chmod +x scripts/build_patched_donors.sh
+          bash scripts/build_patched_donors.sh all
+          mkdir -p dist
+          tar -czf "dist/omni-patched-donors-${{ inputs.version || github.ref_name }}-linux-x64.tar.gz" -C .omni/donors/bin .
+          sha256sum .omni/donors/bin/* > dist/DONORS-SHA256SUMS.txt
+      - name: Upload Patched Donor Binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: patched-donors-linux-x64
+          path: |
+            dist/omni-patched-donors-*-linux-x64.tar.gz
+            dist/DONORS-SHA256SUMS.txt
+
   publish-github-release:
     name: "Compute BLAKE3/SHA256, latest.json & Publish Release"
-    needs: [stop-gates-rust, build-windows-x64, build-android-arm64-apk]
+    needs: [stop-gates-rust, build-windows-x64, build-android-arm64-apk, build-patched-donors]
     if: ${{ always() && needs.stop-gates-rust.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
@@ -141,8 +169,10 @@ jobs:
           WIN_FILE=$(ls omniagents-*-windows-x64.zip 2>/dev/null | head -n 1 || echo "")
           MOD_FILE=$(ls omniagents-*.omnimod 2>/dev/null | head -n 1 || echo "")
           APK_FILE=$(ls OmniAgents-*-arm64.apk 2>/dev/null | head -n 1 || echo "")
+          DONORS_FILE=$(ls omni-patched-donors-*-linux-x64.tar.gz 2>/dev/null | head -n 1 || echo "")
           WIN_B3=$( [ -n "$WIN_FILE" ] && b3sum --no-names "$WIN_FILE" || echo "" )
           APK_B3=$( [ -n "$APK_FILE" ] && b3sum --no-names "$APK_FILE" || echo "" )
+          DONORS_B3=$( [ -n "$DONORS_FILE" ] && b3sum --no-names "$DONORS_FILE" || echo "" )
           cat > latest.json <<EOF
           {
             "version": "${VERSION}",
@@ -151,7 +181,8 @@ jobs:
             "artifacts": {
               "windows_x64_zip": { "file": "${WIN_FILE}", "blake3": "${WIN_B3}" },
               "omnimod": { "file": "${MOD_FILE}" },
-              "android_arm64_apk": { "file": "${APK_FILE}", "blake3": "${APK_B3}" }
+              "android_arm64_apk": { "file": "${APK_FILE}", "blake3": "${APK_B3}" },
+              "patched_donors_linux_x64": { "file": "${DONORS_FILE}", "blake3": "${DONORS_B3}" }
             }
           }
           EOF

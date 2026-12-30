@@ -42,15 +42,23 @@ import {
 import os from 'node:os';
 import {
   assertSafePublicUrl,
+  compareSemver,
+  getRealHostPairingInfo,
   indexAndSearchWorkspaceDocs,
+  listSyncedFiles,
   materializeOmniSyncFiles,
   materializeReleaseBundle,
   probeRealFfmpegAndPlan,
+  readConfinedSyncedFile,
+  readRealSpillSlice,
   runRealGitHistoryInspect,
+  runRealOmniGcSweep,
+  runRealPythonSidecarCompile,
   runRealPythonSidecarSmoke,
   runRealWorkspaceQaAudit,
   writeRealDonorArchive,
   writeRealPortableDistillBundle,
+  writeRealSpillFile,
 } from './live_runtime';
 
 test('Catalog completeness: 50 skills, 70+ MCP servers across 10 domains, 48 autonomy features, all 74 donors across 8 domains', () => {
@@ -447,6 +455,94 @@ test('Live Runtime: workspace BM25 Context7, real ffmpeg probe, python3 sidecar 
       changelog: 'test release',
     });
     assert.equal(fs.existsSync(path.join(tmpDir, rel.latestJsonPath)), true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Live Runtime v2: compareSemver, Python trainer.py gzip compile + hygiene, spill/slice & real OmniGC, confined synced reader, host pairing', async () => {
+  // 1. Semver comparison
+  assert.equal(compareSemver('1.4.0', '1.4.2'), -1);
+  assert.equal(compareSemver('v2.0.0', '1.9.9'), 1);
+  assert.equal(compareSemver('1.5.0', '1.5.0'), 0);
+  assert.equal(compareSemver('schema-v1.39.1', '0.9.4'), 1);
+
+  const root = process.cwd();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-live-v2-'));
+  try {
+    // 2. Copy trainer.py into temp dir so run output stays isolated
+    const sidecarDest = path.join(tmpDir, 'sidecar', 'omni-distill-trainer');
+    fs.mkdirSync(sidecarDest, { recursive: true });
+    fs.copyFileSync(
+      path.join(root, 'sidecar/omni-distill-trainer/trainer.py'),
+      path.join(sidecarDest, 'trainer.py'),
+    );
+
+    const traces = [
+      {
+        id: 't1',
+        privacyScope: 'STANDARD_CLOUD_ALLOWED',
+        kind: 'sft_golden',
+        messages: [{ role: 'user', content: 'Fix key=sk-secretvalue12345678' }],
+        chosen: 'Use env var GEMINI_API_KEY',
+      },
+      {
+        id: 't1-dup',
+        privacyScope: 'STANDARD_CLOUD_ALLOWED',
+        kind: 'sft_golden',
+        messages: [{ role: 'user', content: 'Fix key=sk-secretvalue12345678' }],
+        chosen: 'Use env var GEMINI_API_KEY',
+      },
+      {
+        id: 't-airgap',
+        privacyScope: 'AIRGAPPED_LOCAL_ONLY',
+        kind: 'orpo_correction',
+        messages: [{ role: 'user', content: 'Classified algorithm' }],
+        chosen: 'Safe local answer',
+        rejected: 'Bad answer',
+      },
+    ];
+    const jsonl = traces.map((t) => JSON.stringify(t)).join('\n') + '\n';
+    const bundle = writeRealPortableDistillBundle(tmpDir, 'hygiene.omnidistill.zst', jsonl, 'deadbeef');
+    const compiled = await runRealPythonSidecarCompile(
+      tmpDir,
+      bundle.archivePath,
+      'Gemma-3-4B-IT-Q4_K_M',
+      'gemma3',
+      'unit-run-1',
+      false,
+    );
+    assert.equal(compiled.ok, true, compiled.error);
+    const hygiene = (compiled.manifest?.hygiene ?? {}) as Record<string, number>;
+    assert.equal(compiled.manifest?.records_compiled, 1);
+    assert.equal(hygiene.duplicates_dropped, 1);
+    assert.equal(hygiene.airgap_blocked, 1);
+    assert.ok(hygiene.redacted_secrets >= 1);
+    assert.equal(typeof compiled.manifest?.compiled_sha256, 'string');
+
+    // 3. Real spill-to-file + read slice + real OmniGC cleanup
+    const spill = writeRealSpillFile(tmpDir, 'abc123', 'L0\nL1\nL2\nL3\nL4');
+    assert.equal(fs.existsSync(spill.absPath), true);
+    assert.equal(readRealSpillSlice(tmpDir, 'abc123', 1, 2), 'L1\nL2');
+    const gc = runRealOmniGcSweep(tmpDir);
+    assert.equal(gc.removedTmpFiles, 1);
+    assert.equal(fs.existsSync(spill.absPath), false);
+    assert.ok(gc.realDiskStats.freeGb >= 0);
+
+    // 4. Confined synced file reader blocks traversal
+    const syncComp = compileOmniSyncForCoder('google_antigravity', 'RULE\n', 50, {});
+    materializeOmniSyncFiles(tmpDir, 'google_antigravity', syncComp);
+    const syncedList = listSyncedFiles(tmpDir);
+    assert.ok(syncedList.length >= 1);
+    assert.ok(readConfinedSyncedFile(tmpDir, syncedList[0]) !== null);
+    assert.equal(readConfinedSyncedFile(tmpDir, '../state.json'), null);
+    assert.equal(readConfinedSyncedFile(tmpDir, '/etc/passwd'), null);
+
+    // 5. Real host pairing info
+    const pairing = getRealHostPairingInfo(tmpDir, 'v8.1.0', 3000);
+    assert.ok(pairing.hostname.length > 0);
+    assert.equal(pairing.nodeVersion, process.version);
+    assert.equal(pairing.appVersion, 'v8.1.0');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

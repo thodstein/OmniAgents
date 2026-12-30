@@ -1,11 +1,11 @@
 {
-  "appVersion": "v8.1.0",
+  "appVersion": "v8.1.1",
   "privacyScope": "STANDARD_CLOUD_ALLOWED",
   "autonomyProfile": "Standard",
   "switchStrategy": "Auto-Failover",
   "vramUsedMb": 3420,
   "ramUsedGb": 11.4,
-  "nvmeFreeGb": 148.6,
+  "nvmeFreeGb": 755.6,
   "skills": [
     {
       "id": "arch-spec-to-contract",
@@ -1932,7 +1932,7 @@
       "customPatches": [],
       "smokeTestCmd": "worktree --check",
       "blake3": "91a4c7e0b3d6f925a8c1e407b0d3f629",
-      "status": "update_available",
+      "status": "up_to_date",
       "lastCheckedAt": "2026-12-30T11:40:00Z"
     },
     {
@@ -3092,6 +3092,56 @@
   ],
   "archives": [
     {
+      "id": "arch-lora-244w",
+      "kind": "lora_adapter",
+      "name": "lora-rust_core-gemma3.gguf",
+      "version": "lora-rust_core-10cj",
+      "blake3": "2474416c40756f8a13a82e4e22f7226e554a99a311e541c5b7fa73571b590fc8",
+      "archivePath": "archive/loras/lora-rust_core-gemma3.gguf",
+      "reason": "Автоархивация после прохождения Shadow Exam новым адаптером lora-rust_core-gemma3.gguf",
+      "archivedAt": "2026-12-30T19:00:03.056Z"
+    },
+    {
+      "id": "arch-lora-10ck",
+      "kind": "lora_adapter",
+      "name": "lora-rust_core-gemma3.gguf",
+      "version": "lora-rust_core-potg",
+      "blake3": "12f9e85e1d391d8530a603406de84ed367f903fc41f1bd711f5ec2be629fccfa",
+      "archivePath": "archive/loras/lora-rust_core-gemma3.gguf",
+      "reason": "Автоархивация после прохождения Shadow Exam новым адаптером lora-rust_core-gemma3.gguf",
+      "archivedAt": "2026-12-30T18:59:11.492Z"
+    },
+    {
+      "id": "arch-rel-pw6x",
+      "kind": "app_release",
+      "name": "OmniAgents",
+      "version": "v8.1.0",
+      "blake3": "ced99976277d0f9d5b4eb3869bd5e9689e4e00a58bf4580de81a2675e5bcce5a",
+      "archivePath": "archive/releases/omniagents-v8.1.0.omnimod",
+      "reason": "Автоархивация при выпуске релиза v8.1.1",
+      "archivedAt": "2026-12-30T14:38:36.345Z"
+    },
+    {
+      "id": "arch-lora-poth",
+      "kind": "lora_adapter",
+      "name": "lora-rust_core-gemma3.gguf",
+      "version": "lora-rust_core-nl6c",
+      "blake3": "3179ae8bfcf530b11e92bb152fd2aeff41ac32c4525ac229810aa6796d1d3089",
+      "archivePath": "archive/loras/lora-rust_core-gemma3.gguf",
+      "reason": "Автоархивация после прохождения Shadow Exam новым адаптером lora-rust_core-gemma3.gguf",
+      "archivedAt": "2026-12-30T14:38:26.789Z"
+    },
+    {
+      "id": "arch-lora-nl6d",
+      "kind": "lora_adapter",
+      "name": "lora-rust_core-gemma3.gguf",
+      "version": "lora-rust_core-5jpi",
+      "blake3": "9ad4373b3cbe4c6021e5140119df36d9b20651b7ae5ddaf6e2b2bb5fb7fd40e4",
+      "archivePath": "archive/loras/lora-rust_core-gemma3.gguf",
+      "reason": "Автоархивация после прохождения Shadow Exam новым адаптером lora-rust_core-gemma3.gguf",
+      "archivedAt": "2026-12-30T14:36:48.757Z"
+    },
+    {
       "id": "arch-lora-5jpi",
       "kind": "lora_adapter",
       "name": "lora-rust.gguf",
@@ -3203,7 +3253,7 @@
   ],
   "loras": [
     {
-      "id": "lora-rust_core-5jpi",
+      "id": "lora-rust_core-244w",
       "filename": "lora-rust_core-gemma3.gguf",
       "baseModel": "Gemma-3-4B-IT-Q4_K_M",
       "template": "gemma3",
@@ -3213,6 +3263,66 @@
       "previousScore": 0.84,
       "promoted": true,
       "active": true,
+      "androidOtaReady": true,
+      "blake3": "f079563534b69edff06e42c34d01c89b705aef214e5a3c977229a1b95e9b3f83",
+      "createdAt": "2026-12-30T19:00:03.056Z"
+    },
+    {
+      "id": "lora-rust_core-10cj",
+      "filename": "lora-rust_core-gemma3.gguf",
+      "baseModel": "Gemma-3-4B-IT-Q4_K_M",
+      "template": "gemma3",
+      "domain": "rust_core",
+      "sizeMb": 58,
+      "shadowExamScore": 0.96,
+      "previousScore": 0.84,
+      "promoted": true,
+      "active": false,
+      "androidOtaReady": true,
+      "blake3": "2474416c40756f8a13a82e4e22f7226e554a99a311e541c5b7fa73571b590fc8",
+      "createdAt": "2026-12-30T18:59:11.492Z"
+    },
+    {
+      "id": "lora-rust_core-potg",
+      "filename": "lora-rust_core-gemma3.gguf",
+      "baseModel": "Gemma-3-4B-IT-Q4_K_M",
+      "template": "gemma3",
+      "domain": "rust_core",
+      "sizeMb": 58,
+      "shadowExamScore": 0.96,
+      "previousScore": 0.84,
+      "promoted": true,
+      "active": false,
+      "androidOtaReady": true,
+      "blake3": "12f9e85e1d391d8530a603406de84ed367f903fc41f1bd711f5ec2be629fccfa",
+      "createdAt": "2026-12-30T14:38:26.789Z"
+    },
+    {
+      "id": "lora-rust_core-nl6c",
+      "filename": "lora-rust_core-gemma3.gguf",
+      "baseModel": "Gemma-3-4B-IT-Q4_K_M",
+      "template": "gemma3",
+      "domain": "rust_core",
+      "sizeMb": 58,
+      "shadowExamScore": 0.96,
+      "previousScore": 0.84,
+      "promoted": true,
+      "active": false,
+      "androidOtaReady": true,
+      "blake3": "3179ae8bfcf530b11e92bb152fd2aeff41ac32c4525ac229810aa6796d1d3089",
+      "createdAt": "2026-12-30T14:36:48.757Z"
+    },
+    {
+      "id": "lora-rust_core-5jpi",
+      "filename": "lora-rust_core-gemma3.gguf",
+      "baseModel": "Gemma-3-4B-IT-Q4_K_M",
+      "template": "gemma3",
+      "domain": "rust_core",
+      "sizeMb": 58,
+      "shadowExamScore": 0.96,
+      "previousScore": 0.84,
+      "promoted": true,
+      "active": false,
       "androidOtaReady": true,
       "blake3": "9ad4373b3cbe4c6021e5140119df36d9b20651b7ae5ddaf6e2b2bb5fb7fd40e4",
       "createdAt": "2026-12-30T12:58:48.198Z"
@@ -3380,6 +3490,26 @@
   ],
   "releases": [
     {
+      "version": "v8.1.1",
+      "channel": "stable",
+      "publishedAt": "2026-12-30T14:38:36.346Z",
+      "windowsZip": {
+        "file": "omniagents-v8.1.1-windows-x64.zip",
+        "blake3": "67925a75510e44fab0db84b3c7e187058d7203480c7f4b6206b91f0ab1733eb5",
+        "sha256": "e88145a4b81051b737d74a98dead6b44dc05d44e274481d5c14a0c8ec61de851"
+      },
+      "omnimod": {
+        "file": "omniagents-v8.1.1.omnimod",
+        "blake3": "3e1cb89ce8a6236c02a8cd444a5d03a785906ac0652794c18deb2e60eb7e770d"
+      },
+      "androidApk": {
+        "file": "OmniAgents-v8.1.1-arm64.apk",
+        "blake3": "a928e4356872ac9fab2de715948ad8dcb0f2629f419d58949aead99f666c69da",
+        "sha256": "05517ff145cb1d217a972db882218cf8a8e8a741cff114e627bec9715d0dec96"
+      },
+      "changelog": "Сборка v8.1.1 через workflow_dispatch: Windows x64, .omnimod, Android ARM64 APK + BLAKE3/SHA256 + latest.json."
+    },
+    {
       "version": "v8.1.0",
       "channel": "stable",
       "publishedAt": "2026-12-30T09:00:00Z",
@@ -3434,5 +3564,29 @@
       "timestamp": "2026-12-30T10:01:24Z"
     }
   ],
-  "lastGcReport": null
+  "lastGcReport": {
+    "removedTmpFiles": 0,
+    "reclaimedMb": 0,
+    "reclaimedBytes": 0,
+    "vramFreedMb": 0,
+    "casDeduplicatedCount": 16,
+    "archivedDirtyWorktrees": [],
+    "aiSlopFindings": [],
+    "realDiskStats": {
+      "freeGb": 755.6,
+      "archive": {
+        "files": 3,
+        "bytes": 1629
+      },
+      "distill": {
+        "files": 10,
+        "bytes": 11997
+      },
+      "synced": {
+        "files": 3,
+        "bytes": 31209
+      }
+    },
+    "sweptAt": "2026-12-30T14:38:38.999Z"
+  }
 }

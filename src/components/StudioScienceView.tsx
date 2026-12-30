@@ -15,7 +15,11 @@ export const StudioScienceView: React.FC = () => {
     deck: GeneratedDeck;
     pptx: { base64: string; bytes: number; blake3: string };
     multiFormat?: MultiFormatPublication;
+    sourceUrl?: string;
+    sourceTitle?: string;
+    injectionsBlocked?: string[];
   } | null>(null);
+  const [slidesError, setSlidesError] = useState<string | null>(null);
   const [activeSlideIdx, setActiveSlideIdx] = useState(0);
   const [slidesBusy, setSlidesBusy] = useState(false);
 
@@ -49,12 +53,16 @@ export const StudioScienceView: React.FC = () => {
   const handleGenerateSlides = async (e: React.FormEvent) => {
     e.preventDefault();
     setSlidesBusy(true);
+    setSlidesError(null);
     try {
       const verifiedDois = citations.filter((c) => c.verified).map((c) => `${c.identifier} [${c.evidenceGrade}]`);
       const res = await apiPost<{
         deck: GeneratedDeck;
         pptx: { base64: string; bytes: number; blake3: string };
         multiFormat?: MultiFormatPublication;
+        sourceUrl?: string;
+        sourceTitle?: string;
+        injectionsBlocked?: string[];
       }>('/api/slides/generate', {
         articleText,
         mode,
@@ -63,6 +71,8 @@ export const StudioScienceView: React.FC = () => {
       });
       setDeckData(res);
       setActiveSlideIdx(0);
+    } catch (err) {
+      setSlidesError((err as Error).message);
     } finally {
       setSlidesBusy(false);
     }
@@ -207,15 +217,21 @@ export const StudioScienceView: React.FC = () => {
           <div className="lg:col-span-5 space-y-3">
             <div>
               <label htmlFor="slides-article" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Исходная статья / материал (URL / Markdown / Текст)
+                Исходная статья / материал (живой https:// URL, Markdown или текст)
               </label>
               <textarea
                 id="slides-article"
                 rows={6}
                 value={articleText}
                 onChange={(e) => setArticleText(e.target.value)}
+                placeholder="Вставьте текст статьи или публичный URL https://example.com..."
                 className="w-full p-3 text-xs rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
               />
+              {slidesError && (
+                <div role="alert" className="mt-2 p-2.5 rounded bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-800 dark:text-red-200">
+                  {slidesError}
+                </div>
+              )}
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -269,6 +285,12 @@ export const StudioScienceView: React.FC = () => {
                     WCAG {currentSlide.wcagGrade} ({currentSlide.wcagContrastRatio}:1) · Scrim {Math.round(currentSlide.scrimOpacity * 100)}%
                   </span>
                 </div>
+
+                {deckData.sourceUrl && (
+                  <div className="p-2 rounded bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 text-[11px] font-mono text-blue-800 dark:text-blue-200">
+                    Загружено с URL: {deckData.sourceUrl} ({deckData.sourceTitle || 'без заголовка'}) · Заблокировано prompt-инъекций: {deckData.injectionsBlocked?.length ?? 0}
+                  </div>
+                )}
 
                 {/* Live Adaptive Background + Scrim Slide Canvas */}
                 <div

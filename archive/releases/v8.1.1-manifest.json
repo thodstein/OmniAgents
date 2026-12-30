@@ -1,0 +1,20 @@
+{
+  "version": "v8.1.1",
+  "channel": "stable",
+  "publishedAt": "2026-12-30T14:38:36.346Z",
+  "windowsZip": {
+    "file": "omniagents-v8.1.1-windows-x64.zip",
+    "blake3": "67925a75510e44fab0db84b3c7e187058d7203480c7f4b6206b91f0ab1733eb5",
+    "sha256": "e88145a4b81051b737d74a98dead6b44dc05d44e274481d5c14a0c8ec61de851"
+  },
+  "omnimod": {
+    "file": "omniagents-v8.1.1.omnimod",
+    "blake3": "3e1cb89ce8a6236c02a8cd444a5d03a785906ac0652794c18deb2e60eb7e770d"
+  },
+  "androidApk": {
+    "file": "OmniAgents-v8.1.1-arm64.apk",
+    "blake3": "a928e4356872ac9fab2de715948ad8dcb0f2629f419d58949aead99f666c69da",
+    "sha256": "05517ff145cb1d217a972db882218cf8a8e8a741cff114e627bec9715d0dec96"
+  },
+  "changelog": "Сборка v8.1.1 через workflow_dispatch: Windows x64, .omnimod, Android ARM64 APK + BLAKE3/SHA256 + latest.json."
+}

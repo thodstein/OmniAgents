@@ -12,3 +12,6 @@ serde_json.workspace = true
 thiserror.workspace = true
 zstd.workspace = true
 omni-agents-core = { path = "../omni-agents-core" }
+
+[lints]
+workspace = true

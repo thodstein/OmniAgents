@@ -50,6 +50,15 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh }) => {
       patchCount: number;
       lockToolCount: number;
       ffmpegReady: boolean;
+      uvVersion?: string | null;
+      cargoTest?: {
+        available: boolean;
+        passed: boolean;
+        passedTests: number;
+        failedTests: number;
+        rustcVersion: string | null;
+        summary: string;
+      };
       sidecarSmoke: { ok: boolean; output?: Record<string, unknown>; error?: string };
     };
   }) | null>(null);
@@ -495,7 +504,7 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh }) => {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 <div className="p-3 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800">
                   <div className={`font-semibold ${qaRes.windowsUia.passed ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
-                    Rust Static Audit · {qaRes.windowsUia.passed ? 'PASS' : 'FAIL'} ({qaRes.windowsUia.controlsVerified} крейтов)
+                    Rust Audit &amp; cargo test · {qaRes.windowsUia.passed ? 'PASS' : 'FAIL'} ({qaRes.windowsUia.controlsVerified} крейтов)
                   </div>
                   <p className="mt-1 text-slate-600 dark:text-slate-400">{qaRes.windowsUia.summary}</p>
                 </div>

@@ -1,0 +1,30 @@
+{
+  "status": "compiled_ready_for_gpu",
+  "backend": "cpu_dataset_compile_only (no torch/cuda in container)",
+  "dataset_source": "omniagents-general-d28297d8.omnidistill.gz",
+  "base_model": "Gemma-3-4B-IT-Q4_K_M",
+  "template": "gemma3",
+  "records_input": 4,
+  "records_compiled": 4,
+  "sft_count": 2,
+  "orpo_count": 2,
+  "hygiene": {
+    "redacted_secrets": 0,
+    "duplicates_dropped": 0,
+    "airgap_blocked": 0
+  },
+  "compiled_file": "compiled_dataset.jsonl",
+  "compiled_zst_file": "compiled_dataset.omnidistill.zst",
+  "compiled_zst_bytes": 1409,
+  "compiled_parquet_file": null,
+  "zstandard_version": "0.26.0",
+  "pyarrow_version": null,
+  "compiled_sha256": "8afc5d285dd77f80ade1023644bd6e702c724f5fb6399d62d1413fbfddde1a70",
+  "vram_ceiling_mb": 5200,
+  "lora_r": 16,
+  "lora_alpha": 32,
+  "quantization": "4bit_nf4",
+  "optimizer": "paged_adamw_8bit",
+  "preempted": false,
+  "finished_at": "2026-12-30T19:00:03Z"
+}

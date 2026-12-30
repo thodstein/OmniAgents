@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Archive, FileCode2, Package, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Archive, CheckCircle2, FileCode2, Package, RefreshCw, RotateCcw, Terminal, Trash2 } from 'lucide-react';
 import { apiGet, apiPost, type OmniAppState } from '../api/client';
 import type { DonorUpdateResult } from '../engine/distill_slides_science';
 
@@ -22,6 +22,7 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
     releaseUrl: string;
     httpStatus: number;
     updateAvailable: boolean;
+    relation?: 'newer' | 'same' | 'older_upstream';
     error?: string;
   }>>([]);
   const [notice, setNotice] = useState<string | null>(null);
@@ -32,6 +33,68 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
   const [fileFolderFilter, setFileFolderFilter] = useState<string>('Все');
   const [selectedFile, setSelectedFile] = useState<string>('canonical/tools.lock.toml');
   const [fileContent, setFileContent] = useState<{ path: string; content: string; blake3: string; bytes: number } | null>(null);
+
+  // Real installed toolchains, source-built provenance & verified Patch-Overlays
+  const [installedData, setInstalledData] = useState<{
+    donors: Array<{
+      id: string;
+      repo: string;
+      tag: string;
+      binaryPath: string;
+      sizeBytes: number;
+      sha256: string;
+      versionOutput: string;
+      existsOnDisk?: boolean;
+      buildOrigin?: 'source_patched' | 'source_clean' | 'upstream_prebuilt';
+      sourceCommit?: string | null;
+      compilerVersion?: string;
+      patchFile?: string | null;
+      patchVerified?: boolean;
+    }>;
+    toolchains: Array<{ name: string; available: boolean; version: string; pathHint: string }>;
+    totalDonorBytes: number;
+    rustCratesCompiled: number;
+    sourceBuiltCount?: number;
+    patchAudit?: {
+      patches: Array<{
+        file: string;
+        verifiedRealGitDiff: boolean;
+        upstream: string | null;
+        verification: string | null;
+        diffLines: number;
+        hunks: number;
+        sha256: string;
+      }>;
+      verifiedCount: number;
+      blueprintCount: number;
+      buildScriptPresent: boolean;
+      ciJobPresent: boolean;
+    };
+  } | null>(null);
+  const [probeMap, setProbeMap] = useState<Record<string, { ok: boolean; output: string; elapsedMs: number }>>({});
+
+  const loadInstalledData = () => {
+    apiGet<NonNullable<typeof installedData>>('/api/donors/installed')
+      .then((d) => setInstalledData(d))
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    loadInstalledData();
+  }, []);
+
+  const handleProbeDonor = async (id: string) => {
+    const res = await apiPost<{ ok: boolean; output: string; elapsedMs: number }>('/api/donors/probe', { id });
+    setProbeMap((prev) => ({ ...prev, [id]: res }));
+  };
+
+  const handleAuditPatches = async () => {
+    const audit = await apiGet<NonNullable<NonNullable<typeof installedData>['patchAudit']>>('/api/donors/patches');
+    setInstalledData((prev) => (prev ? { ...prev, patchAudit: audit } : prev));
+    setNotice(
+      `Аудит patches/*.patch: реальных проверенных git diff — ${audit.verifiedCount}, архитектурных шаблонов — ${audit.blueprintCount}.`,
+    );
+  };
 
   const domains = ['Все', ...Array.from(new Set(state.donors.map((d) => d.domain)))];
   const visibleDonors = state.donors.filter((d) => {
@@ -62,6 +125,7 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
           releaseUrl: string;
           httpStatus: number;
           updateAvailable: boolean;
+          relation?: 'newer' | 'same' | 'older_upstream';
           error?: string;
         }>;
       }>('/api/registry/check-upstream', {
@@ -121,9 +185,17 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
   const handleRunGc = async () => {
     setBusy(true);
     try {
-      const res = await apiPost<{ report: { reclaimedMb: number; vramFreedMb: number; removedTmpFiles: number } }>('/api/gc/run');
+      const res = await apiPost<{
+        report: {
+          reclaimedMb: number;
+          removedTmpFiles: number;
+          casDeduplicatedCount: number;
+          aiSlopFindings: Array<{ file: string; line: number; pattern: string }>;
+          realDiskStats: { freeGb: number; archive: { files: number }; distill: { files: number }; synced: { files: number } };
+        };
+      }>('/api/gc/run');
       setNotice(
-        `OmniGC завершён: удалено ${res.report.removedTmpFiles} tmp-файлов, освобождено ${res.report.reclaimedMb} МБ NVMe и ${res.report.vramFreedMb} МБ VRAM, грязный worktree сохранён в recovery/.`,
+        `OmniGC (диск) завершён: удалено ${res.report.removedTmpFiles} tmp-файлов (${res.report.reclaimedMb} МБ), свободно ${res.report.realDiskStats.freeGb} ГБ, файлов (archive/distill/synced): ${res.report.realDiskStats.archive.files}/${res.report.realDiskStats.distill.files}/${res.report.realDiskStats.synced.files}, AI Slop в Rust: ${res.report.aiSlopFindings.length}.`,
       );
       await onRefresh();
     } finally {
@@ -150,6 +222,133 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
         <div role="alert" className="px-4 py-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-sm text-red-800 dark:text-red-200">
           {errorMsg}
         </div>
+      )}
+
+      {/* 0. Real Installed Compilers, Runtimes & Verified Donor Binaries on Disk */}
+      {installedData && (
+        <section className="p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+            <div className="flex items-center gap-2">
+              <Terminal className="w-4 h-4 text-emerald-600" />
+              <div>
+                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Установленные компиляторы и реальные бинари доноров ({installedData.donors.length} шт. · {(installedData.totalDonorBytes / (1024 * 1024)).toFixed(1)} МБ на диске)
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Реальные исполняемые файлы в <span className="font-mono">.omni/donors/bin/</span> с проверкой SHA-256 и живым запуском <span className="font-mono">--version</span> · Собрано Rust-крейтов в target/: {installedData.rustCratesCompiled}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
+            {installedData.toolchains.map((tc) => (
+              <div key={tc.name} className="p-2.5 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-0.5 min-w-0">
+                <div className="flex items-center gap-1.5 font-mono font-semibold text-slate-900 dark:text-slate-100">
+                  <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 ${tc.available ? 'text-emerald-600' : 'text-red-500'}`} />
+                  <span className="truncate">{tc.name}</span>
+                </div>
+                <div className="font-mono text-[11px] text-slate-700 dark:text-slate-300 truncate" title={tc.version}>{tc.version}</div>
+                <div className="font-mono text-[10px] text-slate-400 truncate" title={tc.pathHint}>{tc.pathHint}</div>
+              </div>
+            ))}
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                  <th className="py-2 pr-3 font-medium">Донор · Тег</th>
+                  <th className="py-2 px-3 font-medium">Сборка</th>
+                  <th className="py-2 px-3 font-medium">Путь и размер</th>
+                  <th className="py-2 px-3 font-medium">SHA-256</th>
+                  <th className="py-2 px-3 font-medium">Живой вывод --version</th>
+                  <th className="py-2 pl-3 font-medium text-right">Проверка</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+                {installedData.donors.map((d) => {
+                  const pr = probeMap[d.id];
+                  const isSource = d.buildOrigin === 'source_clean' || d.buildOrigin === 'source_patched';
+                  return (
+                    <tr key={d.id}>
+                      <td className="py-2 pr-3 whitespace-nowrap">
+                        <span className="font-semibold text-slate-900 dark:text-slate-100">{d.id}</span>
+                        <span className="ml-1.5 text-emerald-600 dark:text-emerald-400">{d.tag}</span>
+                      </td>
+                      <td className="py-2 px-3 whitespace-nowrap font-sans text-[11px]">
+                        {isSource ? (
+                          <span className="text-emerald-600 dark:text-emerald-400 font-medium" title={d.compilerVersion || ''}>
+                            Из исходников{d.sourceCommit ? ` · ${d.sourceCommit.slice(0, 8)}` : ''}
+                          </span>
+                        ) : (
+                          <span className="text-slate-500 dark:text-slate-400">
+                            Офиц. релиз{d.patchVerified ? ' · патч готов' : ''}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2 px-3 text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                        {d.binaryPath} · {(d.sizeBytes / (1024 * 1024)).toFixed(1)} МБ
+                      </td>
+                      <td className="py-2 px-3 text-slate-500">{d.sha256.slice(0, 14)}…</td>
+                      <td className="py-2 px-3 text-slate-700 dark:text-slate-300 max-w-xs truncate" title={pr ? pr.output : d.versionOutput}>
+                        {pr ? `${pr.output} (${pr.elapsedMs} мс)` : d.versionOutput}
+                      </td>
+                      <td className="py-2 pl-3 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => handleProbeDonor(d.id)}
+                          className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-blue-600 hover:text-white font-sans text-[11px]"
+                        >
+                          Запустить
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {installedData.patchAudit && (
+            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Frankenstein Patch-Overlay и сборка из исходников ({installedData.sourceBuiltCount ?? 0} из исходников · {installedData.patchAudit.verifiedCount} проверенных git diff · {installedData.patchAudit.blueprintCount} шаблонов)
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Полная сборка пропатченных доноров: <span className="font-mono">bash scripts/build_patched_donors.sh all</span> · CI-джоба <span className="font-mono">build-patched-donors</span> в <span className="font-mono">.github/workflows/release.yml</span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleAuditPatches}
+                  className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-200 hover:bg-blue-600 hover:text-white"
+                >
+                  Проверить патчи
+                </button>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs font-mono">
+                {installedData.patchAudit.patches
+                  .filter((p) => p.verifiedRealGitDiff)
+                  .map((p) => (
+                    <div key={p.file} className="p-2.5 rounded bg-slate-50 dark:bg-[#0B0F17] border border-emerald-200 dark:border-emerald-900/60 space-y-0.5 min-w-0">
+                      <div className="font-semibold text-emerald-700 dark:text-emerald-400 truncate" title={p.file}>
+                        {p.file.replace('patches/', '')}
+                      </div>
+                      <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate" title={p.upstream ?? ''}>
+                        {p.upstream ?? 'upstream'}
+                      </div>
+                      <div className="text-[10px] text-slate-500 truncate">
+                        {p.diffLines} строк · {p.hunks} hunk · {p.sha256.slice(0, 10)}…
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          )}
+        </section>
       )}
 
       {/* 1. One-Click GitHub Release Factory & App Self-Updater */}
@@ -203,6 +402,17 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
                 </div>
                 <div className="font-mono text-slate-600 dark:text-slate-400">
                   WIN: {rel.windowsZip.file} ({rel.windowsZip.blake3.slice(0, 10)}…) · APK: {rel.androidApk.file}
+                </div>
+                <div className="flex flex-wrap gap-2 pt-0.5 font-mono text-[11px]">
+                  {['latest.json', 'SHA256SUMS.txt', 'BLAKE3SUMS.txt'].map((file) => (
+                    <a
+                      key={file}
+                      href={`/api/releases/download?version=${encodeURIComponent(rel.version)}&file=${encodeURIComponent(file)}`}
+                      className="text-blue-600 dark:text-blue-400 hover:underline"
+                    >
+                      {file}
+                    </a>
+                  ))}
                 </div>
                 <p className="text-slate-500 dark:text-slate-400">{rel.changelog}</p>
               </div>
@@ -313,7 +523,9 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
                 <div key={u.id} className="flex items-center justify-between gap-2 px-2.5 py-1 rounded bg-white dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800">
                   <span className="truncate text-slate-900 dark:text-slate-100">{u.repo}</span>
                   <span className={u.httpStatus === 200 ? (u.updateAvailable ? 'text-blue-600 dark:text-blue-400 shrink-0' : 'text-emerald-600 dark:text-emerald-400 shrink-0') : 'text-amber-600 dark:text-amber-400 shrink-0'}>
-                    {u.httpStatus === 200 ? `${u.localVersion}→${u.upstreamLatest}` : u.error || `HTTP ${u.httpStatus}`}
+                    {u.httpStatus === 200
+                      ? `${u.localVersion}→${u.upstreamLatest}${u.relation === 'older_upstream' ? ' (локальная новее)' : u.relation === 'same' ? ' (совпадает)' : u.relation === 'newer' ? ' (доступно)' : ''}`
+                      : u.error || `HTTP ${u.httpStatus}`}
                   </span>
                 </div>
               ))}

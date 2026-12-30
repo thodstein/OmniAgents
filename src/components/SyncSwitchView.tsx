@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
-import { AlertTriangle, Cpu, Network, Send } from 'lucide-react';
-import { apiPost, type OmniAppState } from '../api/client';
+import React, { useEffect, useState } from 'react';
+import { AlertTriangle, Cpu, FileCode2, Network, Send } from 'lucide-react';
+import { apiGet, apiPost, type OmniAppState } from '../api/client';
 import type { CompiledCoderOutput } from '../engine/core_engine';
 
 interface Props {
@@ -12,7 +12,35 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
   const [selectedCoder, setSelectedCoder] = useState('google_antigravity');
   const [simulateOversize, setSimulateOversize] = useState(true);
   const [compiled, setCompiled] = useState<(CompiledCoderOutput & { writtenFiles?: Array<{ path: string; bytes: number; blake3: string }> }) | null>(null);
+  const [syncedFiles, setSyncedFiles] = useState<string[]>([]);
+  const [selectedSynced, setSelectedSynced] = useState<string>('');
+  const [syncedContent, setSyncedContent] = useState<{ path: string; content: string; bytes: number; blake3: string } | null>(null);
   const [switchMsg, setSwitchMsg] = useState<string | null>(null);
+
+  const loadSyncedFiles = async () => {
+    try {
+      const res = await apiGet<{ files: string[] }>('/api/sync/files');
+      setSyncedFiles(res.files);
+      if (res.files.length > 0 && !selectedSynced) {
+        setSelectedSynced(res.files[0]);
+      }
+    } catch {
+      // ignore initial load error
+    }
+  };
+
+  useEffect(() => {
+    void loadSyncedFiles();
+  }, []);
+
+  const handleOpenSyncedFile = async (relPath: string) => {
+    if (!relPath) return;
+    setSelectedSynced(relPath);
+    const data = await apiGet<{ path: string; content: string; bytes: number; blake3: string }>(
+      `/api/sync/file?path=${encodeURIComponent(relPath)}`,
+    );
+    setSyncedContent(data);
+  };
 
   // Live Google AI Studio / Gemini Tier 1 console
   const [geminiPrompt, setGeminiPrompt] = useState('Составь краткий чек-лист проверки PrivacyGate и zeroize перед релизом OmniAgents v8.1.');
@@ -26,6 +54,7 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
       simulateOversize,
     });
     setCompiled(res);
+    await loadSyncedFiles();
   };
 
   const handleFailover429 = async (accountId: string) => {
@@ -161,6 +190,47 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
                 </div>
               ))}
             </div>
+          </div>
+        )}
+
+        {syncedFiles.length > 0 && (
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                Сгенерированные файлы на диске (.omni/synced/: {syncedFiles.length})
+              </span>
+              <div className="flex items-center gap-2">
+                <select
+                  aria-label="Выбор сгенерированного файла OmniSync"
+                  value={selectedSynced}
+                  onChange={(e) => handleOpenSyncedFile(e.target.value)}
+                  className="px-2.5 py-1 text-xs font-mono rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 max-w-xs"
+                >
+                  {syncedFiles.map((f) => (
+                    <option key={f} value={f}>{f}</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => handleOpenSyncedFile(selectedSynced)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  <FileCode2 className="w-3.5 h-3.5" />
+                  Открыть
+                </button>
+              </div>
+            </div>
+            {syncedContent && (
+              <div className="rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F17] p-3 space-y-1">
+                <div className="flex flex-wrap justify-between text-[11px] font-mono text-slate-500">
+                  <span>{syncedContent.path} ({syncedContent.bytes} Б)</span>
+                  <span>BLAKE3 {syncedContent.blake3.slice(0, 16)}…</span>
+                </div>
+                <pre className="text-xs font-mono text-slate-700 dark:text-slate-300 overflow-x-auto max-h-48 whitespace-pre-wrap">
+                  {syncedContent.content}
+                </pre>
+              </div>
+            )}
           </div>
         )}
       </section>

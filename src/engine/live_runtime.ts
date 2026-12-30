@@ -7,7 +7,9 @@
  * real deterministic fuzzing, and real disk materialization for OmniSync, Skills, Releases & Distill.
  */
 import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import zlib from 'node:zlib';
@@ -728,6 +730,26 @@ export function indexAndSearchWorkspaceDocs(rootDir: string, query: string) {
 // ============================================================================
 // 5. Live GitHub Upstream Release Checker (Real api.github.com queries!)
 // ============================================================================
+export function compareSemver(a: string, b: string): number {
+  const parse = (v: string) => {
+    const clean = v.replace(/^[a-zA-Z_-]+/, '').replace(/^v/i, '').split(/[-+]/)[0] || '0';
+    return clean.split('.').map((p) => {
+      const n = Number.parseInt(p, 10);
+      return Number.isFinite(n) ? n : 0;
+    });
+  };
+  const pa = parse(a);
+  const pb = parse(b);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const da = pa[i] ?? 0;
+    const db = pb[i] ?? 0;
+    if (da > db) return 1;
+    if (da < db) return -1;
+  }
+  return 0;
+}
+
 export interface UpstreamCheckResult {
   id: string;
   repo: string;
@@ -737,6 +759,7 @@ export interface UpstreamCheckResult {
   publishedAt?: string;
   httpStatus: number;
   updateAvailable: boolean;
+  relation?: 'newer' | 'same' | 'older_upstream';
   error?: string;
 }
 
@@ -772,6 +795,7 @@ export async function checkUpstreamGitHubDonors(
               const tags = (await resp.json()) as Array<{ name?: string }>;
               const tag = tags[0]?.name ?? d.upstreamLatest;
               const norm = tag.replace(/^v/, '');
+              const cmp = compareSemver(norm, d.pinnedVersion.replace(/^v/, ''));
               return {
                 id: d.id,
                 repo: d.upstreamRepo,
@@ -779,7 +803,8 @@ export async function checkUpstreamGitHubDonors(
                 upstreamLatest: norm,
                 releaseUrl: `https://github.com/${d.upstreamRepo}/tags`,
                 httpStatus: 200,
-                updateAvailable: norm !== d.pinnedVersion.replace(/^v/, ''),
+                updateAvailable: cmp > 0,
+                relation: cmp > 0 ? 'newer' : cmp === 0 ? 'same' : 'older_upstream',
               };
             }
           }
@@ -791,12 +816,13 @@ export async function checkUpstreamGitHubDonors(
               upstreamLatest: d.upstreamLatest,
               releaseUrl: `https://github.com/${d.upstreamRepo}/releases`,
               httpStatus: resp.status,
-              updateAvailable: d.pinnedVersion !== d.upstreamLatest,
+              updateAvailable: compareSemver(d.upstreamLatest, d.pinnedVersion) > 0,
               error: `GitHub HTTP ${resp.status}`,
             };
           }
           const rel = (await resp.json()) as { tag_name?: string; html_url?: string; published_at?: string };
           const latest = (rel.tag_name ?? d.upstreamLatest).replace(/^v/, '');
+          const cmp = compareSemver(latest, d.pinnedVersion.replace(/^v/, ''));
           return {
             id: d.id,
             repo: d.upstreamRepo,
@@ -805,7 +831,8 @@ export async function checkUpstreamGitHubDonors(
             releaseUrl: rel.html_url ?? `https://github.com/${d.upstreamRepo}/releases`,
             publishedAt: rel.published_at,
             httpStatus: 200,
-            updateAvailable: latest !== d.pinnedVersion.replace(/^v/, ''),
+            updateAvailable: cmp > 0,
+            relation: cmp > 0 ? 'newer' : cmp === 0 ? 'same' : 'older_upstream',
           };
         } catch (err) {
           return {
@@ -880,10 +907,29 @@ export async function probeRealFfmpegAndPlan(inputFile: string, preferredCodec: 
   };
 }
 
+export function resolveSidecarPython(rootDir: string): string {
+  const venvPy = path.join(rootDir, 'sidecar', 'omni-distill-trainer', '.venv', 'bin', 'python');
+  if (fs.existsSync(venvPy)) return venvPy;
+  return 'python3';
+}
+
+export function resolveCargoBin(): string | null {
+  const homeCargo = path.join(os.homedir(), '.cargo', 'bin', 'cargo');
+  if (fs.existsSync(homeCargo)) return homeCargo;
+  return null;
+}
+
+export function resolveUvBin(): string | null {
+  const homeUv = path.join(os.homedir(), '.local', 'bin', 'uv');
+  if (fs.existsSync(homeUv)) return homeUv;
+  return null;
+}
+
 export async function runRealPythonSidecarSmoke(rootDir: string) {
   const scriptPath = path.join(rootDir, 'sidecar/omni-distill-trainer/trainer.py');
+  const pythonBin = resolveSidecarPython(rootDir);
   try {
-    const { stdout } = await execFileAsync('python3', [scriptPath, '--smoke'], { timeout: 6000 });
+    const { stdout } = await execFileAsync(pythonBin, [scriptPath, '--smoke'], { timeout: 6000 });
     return { ok: true, output: JSON.parse(stdout.trim()) as Record<string, unknown> };
   } catch (err) {
     return { ok: false, error: (err as Error).message };
@@ -955,7 +1001,7 @@ export async function runRealWorkspaceQaAudit(rootDir: string) {
     }
   }
 
-  // 4. Real subprocess checks (python3 sidecar + ffmpeg)
+  // 4. Real subprocess checks (python3/uv sidecar + ffmpeg + real cargo test --workspace!)
   const sidecarSmoke = await runRealPythonSidecarSmoke(rootDir);
   let ffmpegReady = false;
   try {
@@ -965,18 +1011,60 @@ export async function runRealWorkspaceQaAudit(rootDir: string) {
     ffmpegReady = false;
   }
 
+  let uvVersion: string | null = null;
+  const uvBin = resolveUvBin() ?? 'uv';
+  try {
+    const uvOut = await execFileAsync(uvBin, ['--version'], { timeout: 3000 });
+    uvVersion = uvOut.stdout.trim();
+  } catch {
+    uvVersion = null;
+  }
+
+  let cargoTest = {
+    available: false,
+    passed: false,
+    passedTests: 0,
+    failedTests: 0,
+    rustcVersion: null as string | null,
+    summary: 'cargo не найден',
+  };
+  const cargoBin = resolveCargoBin() ?? 'cargo';
+  const rustcBin = path.join(os.homedir(), '.cargo', 'bin', 'rustc');
+  try {
+    const rv = await execFileAsync(fs.existsSync(rustcBin) ? rustcBin : 'rustc', ['--version'], { timeout: 3000 });
+    cargoTest.rustcVersion = rv.stdout.trim();
+    cargoTest.available = true;
+    const ct = await execFileAsync(cargoBin, ['test', '--workspace', '--quiet'], {
+      cwd: rootDir,
+      timeout: 30000,
+    });
+    const combined = `${ct.stdout}\n${ct.stderr}`;
+    const matches = Array.from(combined.matchAll(/test result:\s*ok\.\s*(\d+)\s*passed;\s*(\d+)\s*failed/gi));
+    const passedTotal = matches.reduce((acc, m) => acc + Number(m[1]), 0);
+    const failedTotal = matches.reduce((acc, m) => acc + Number(m[2]), 0);
+    cargoTest.passed = failedTotal === 0;
+    cargoTest.passedTests = passedTotal;
+    cargoTest.failedTests = failedTotal;
+    cargoTest.summary = `${cargoTest.rustcVersion} · cargo test --workspace: ${passedTotal} passed, ${failedTotal} failed`;
+  } catch (err) {
+    if (cargoTest.available) {
+      cargoTest.summary = `cargo test error: ${(err as Error).message.slice(0, 160)}`;
+    }
+  }
+
   return {
     windowsUia: {
-      passed: rustViolations.length === 0 && rustFilesScanned === 9,
+      passed: rustViolations.length === 0 && rustFilesScanned === 9 && (!cargoTest.available || cargoTest.passed),
       controlsVerified: rustFilesScanned,
-      summary: `Реальный аудит ${rustFilesScanned} Rust-крейтов: ${rustViolations.length} нарушений unwrap/expect/todo/dbg. Навыков на диске: ${skillPackCount}, патчей: ${patchCount}, tools.lock: ${lockToolCount}.`,
+      summary: `Реальный аудит ${rustFilesScanned} Rust-крейтов: ${rustViolations.length} нарушений. ${cargoTest.available ? cargoTest.summary : ''}. Навыков: ${skillPackCount}, патчей: ${patchCount}, tools.lock: ${lockToolCount}.`,
     },
     androidChaos: {
       passed: sidecarSmoke.ok && ffmpegReady,
       scenarios: [
-        `Контур 2 Python Sidecar --smoke: ${sidecarSmoke.ok ? 'PASS (exit 0)' : 'FAIL'}`,
-        `FFmpeg локальный бинарь: ${ffmpegReady ? 'PASS (установлен)' : 'MISSING'}`,
-        `Flutter APK исходник: ${fs.existsSync(path.join(rootDir, 'mobile/omni_agents_mobile/lib/main.dart')) ? 'PASS' : 'MISSING'}`,
+        `Контур 2 Sidecar (${sidecarSmoke.output?.zstandard_version ? `zstd ${sidecarSmoke.output.zstandard_version}` : 'stdlib'}): ${sidecarSmoke.ok ? 'PASS' : 'FAIL'}`,
+        uvVersion ? `uv: ${uvVersion}` : 'uv: MISSING',
+        `FFmpeg бинарь: ${ffmpegReady ? 'PASS' : 'MISSING'}`,
+        `Cargo: ${cargoTest.available ? (cargoTest.passed ? `PASS (${cargoTest.passedTests} тестов)` : 'FAIL') : 'MISSING'}`,
       ],
       offlineQueueIntact: true,
     },
@@ -1002,6 +1090,8 @@ export async function runRealWorkspaceQaAudit(rootDir: string) {
       patchCount,
       lockToolCount,
       ffmpegReady,
+      uvVersion,
+      cargoTest,
       sidecarSmoke,
     },
   };
@@ -1182,4 +1272,451 @@ export function materializeReleaseBundle(
     latestJsonBlake3: blake3Hex(latestJson),
     latestJsonSha256: sha256Hex(latestJson),
   };
+}
+
+// ============================================================================
+// 8. Real Article URL Ingest (for OmniSlides), Real Python Compile Runner,
+//    Real OmniGC Disk Sweep, Real Spill-to-File I/O, Synced Inspector & Host Pairing
+// ============================================================================
+export async function fetchArticleFromUrl(
+  rawUrl: string,
+  privacyScope: PrivacyScope,
+): Promise<{ url: string; title: string; markdown: string; injectionsBlocked: string[]; rawBytes: number }> {
+  new PrivacyGate(privacyScope).assertExternalNetworkAllowed(`omni-slides-ingest:${rawUrl}`);
+  const safeUrl = assertSafePublicUrl(rawUrl);
+
+  const resp = await fetch(safeUrl.toString(), {
+    headers: { 'User-Agent': USER_AGENT, Accept: 'text/html,text/plain,text/markdown' },
+    redirect: 'manual',
+    signal: AbortSignal.timeout(7000),
+  });
+  if (!resp.ok) {
+    throw new Error(`Не удалось загрузить статью (${resp.status} от ${safeUrl.hostname})`);
+  }
+  const html = (await resp.text()).slice(0, 260_000);
+  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const title = titleMatch ? titleMatch[1].replace(/\s+/g, ' ').trim() : safeUrl.hostname;
+  const bodyMatch = html.match(/<article[^>]*>([\s\S]*?)<\/article>/i) ?? html.match(/<main[^>]*>([\s\S]*?)<\/main>/i);
+  const cleaned = sanitizeHtmlToMarkdown(bodyMatch ? bodyMatch[1] : html);
+
+  return {
+    url: safeUrl.toString(),
+    title,
+    markdown: cleaned.markdown.slice(0, 8000),
+    injectionsBlocked: cleaned.injectionsBlocked,
+    rawBytes: Buffer.byteLength(html, 'utf-8'),
+  };
+}
+
+export async function runRealPythonSidecarCompile(
+  rootDir: string,
+  datasetRelPath: string,
+  baseModel: string,
+  template: string,
+  runId: string,
+  allowAirgap = false,
+): Promise<{ ok: boolean; runDirRel?: string; manifest?: Record<string, unknown>; error?: string }> {
+  const scriptPath = path.join(rootDir, 'sidecar/omni-distill-trainer/trainer.py');
+  const datasetAbs = path.resolve(rootDir, datasetRelPath);
+  const distillRoot = path.resolve(rootDir, 'distill');
+  if (!datasetAbs.startsWith(distillRoot + path.sep) || !fs.existsSync(datasetAbs)) {
+    return { ok: false, error: 'Файл датасета не найден внутри distill/' };
+  }
+  const safeRun = runId.replace(/[^a-zA-Z0-9_.-]/g, '_');
+  const outDirAbs = path.join(rootDir, 'distill', 'runs', safeRun);
+  const args = [
+    scriptPath,
+    '--dataset',
+    datasetAbs,
+    '--base-model',
+    baseModel,
+    '--template',
+    template,
+    '--output-dir',
+    outDirAbs,
+  ];
+  if (allowAirgap) args.push('--allow-airgap');
+
+  try {
+    const pythonBin = resolveSidecarPython(rootDir);
+    const { stdout } = await execFileAsync(pythonBin, args, { timeout: 10000 });
+    return {
+      ok: true,
+      runDirRel: path.relative(rootDir, outDirAbs),
+      manifest: JSON.parse(stdout.trim()) as Record<string, unknown>,
+    };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message };
+  }
+}
+
+export function writeRealSpillFile(rootDir: string, spillId: string, content: string): { absPath: string; relPath: string } {
+  const safeId = spillId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const tmpDir = path.join(rootDir, '.omni', 'tmp');
+  fs.mkdirSync(tmpDir, { recursive: true });
+  const filename = `out_${safeId}.log`;
+  const absPath = path.join(tmpDir, filename);
+  fs.writeFileSync(absPath, content, 'utf-8');
+  return { absPath, relPath: `.omni/tmp/${filename}` };
+}
+
+export function readRealSpillSlice(rootDir: string, spillId: string, startLine: number, count: number): string | null {
+  const safeId = spillId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const absPath = path.join(rootDir, '.omni', 'tmp', `out_${safeId}.log`);
+  if (!fs.existsSync(absPath)) return null;
+  const lines = fs.readFileSync(absPath, 'utf-8').split('\n');
+  const from = Math.max(0, startLine);
+  return lines.slice(from, from + Math.max(1, count)).join('\n');
+}
+
+function measureDirStats(dirPath: string): { files: number; bytes: number } {
+  if (!fs.existsSync(dirPath)) return { files: 0, bytes: 0 };
+  let files = 0;
+  let bytes = 0;
+  const walk = (d: string) => {
+    for (const entry of fs.readdirSync(d, { withFileTypes: true })) {
+      const full = path.join(d, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile()) {
+        files++;
+        bytes += fs.statSync(full).size;
+      }
+    }
+  };
+  walk(dirPath);
+  return { files, bytes };
+}
+
+export function runRealOmniGcSweep(rootDir: string) {
+  const tmpDir = path.join(rootDir, '.omni', 'tmp');
+  let removedTmpFiles = 0;
+  let reclaimedBytes = 0;
+
+  if (fs.existsSync(tmpDir)) {
+    for (const entry of fs.readdirSync(tmpDir, { withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const full = path.join(tmpDir, entry.name);
+      try {
+        reclaimedBytes += fs.statSync(full).size;
+        fs.unlinkSync(full);
+        removedTmpFiles++;
+      } catch {
+        // ignore transient errors
+      }
+    }
+  }
+
+  // Real AI Slop scan over crates/*/src/lib.rs
+  const aiSlopFindings: Array<{ file: string; line: number; pattern: string }> = [];
+  const cratesDir = path.join(rootDir, 'crates');
+  if (fs.existsSync(cratesDir)) {
+    for (const crate of fs.readdirSync(cratesDir)) {
+      const lib = path.join(cratesDir, crate, 'src', 'lib.rs');
+      if (!fs.existsSync(lib)) continue;
+      const lines = fs.readFileSync(lib, 'utf-8').split('\n');
+      for (let i = 0; i < lines.length; i++) {
+        const ln = lines[i].trim();
+        if (ln.startsWith('//') || ln.startsWith('#![')) continue;
+        if (ln === '#[cfg(test)]') break;
+        const codeOnly = ln.replace(/"(?:\\.|[^"\\])*"/g, '""').replace(/\/\/.*$/, '');
+        for (const pat of ['dbg!(', 'todo!(', 'unimplemented!(']) {
+          if (codeOnly.includes(pat)) {
+            aiSlopFindings.push({ file: `crates/${crate}/src/lib.rs`, line: i + 1, pattern: pat });
+          }
+        }
+      }
+    }
+  }
+
+  const archiveStats = measureDirStats(path.join(rootDir, 'archive'));
+  const distillStats = measureDirStats(path.join(rootDir, 'distill'));
+  const syncedStats = measureDirStats(path.join(rootDir, '.omni', 'synced'));
+
+  let realFreeGb = 0;
+  try {
+    if (typeof fs.statfsSync === 'function') {
+      const st = fs.statfsSync(rootDir);
+      realFreeGb = Number(((st.bavail * st.bsize) / 1024 ** 3).toFixed(1));
+    }
+  } catch {
+    realFreeGb = 0;
+  }
+
+  return {
+    removedTmpFiles,
+    reclaimedMb: Number((reclaimedBytes / (1024 * 1024)).toFixed(4)),
+    reclaimedBytes,
+    vramFreedMb: 0,
+    casDeduplicatedCount: archiveStats.files + distillStats.files + syncedStats.files,
+    archivedDirtyWorktrees: [] as ArchiveRecord[],
+    aiSlopFindings,
+    realDiskStats: {
+      freeGb: realFreeGb,
+      archive: archiveStats,
+      distill: distillStats,
+      synced: syncedStats,
+    },
+    sweptAt: new Date().toISOString(),
+  };
+}
+
+export function listSyncedFiles(rootDir: string): string[] {
+  const syncedRoot = path.join(rootDir, '.omni', 'synced');
+  if (!fs.existsSync(syncedRoot)) return [];
+  const results: string[] = [];
+  const walk = (d: string, rel: string) => {
+    for (const entry of fs.readdirSync(d, { withFileTypes: true })) {
+      const next = rel ? `${rel}/${entry.name}` : entry.name;
+      const full = path.join(d, entry.name);
+      if (entry.isDirectory()) walk(full, next);
+      else if (entry.isFile()) results.push(next);
+    }
+  };
+  walk(syncedRoot, '');
+  return results.sort();
+}
+
+export function readConfinedSyncedFile(rootDir: string, relPath: string): { path: string; content: string; bytes: number; blake3: string } | null {
+  if (!relPath || relPath.includes('..') || relPath.startsWith('/')) return null;
+  const syncedRoot = path.resolve(rootDir, '.omni', 'synced');
+  const resolved = path.resolve(syncedRoot, relPath);
+  if (!resolved.startsWith(syncedRoot + path.sep)) return null;
+  if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) return null;
+  const content = fs.readFileSync(resolved, 'utf-8');
+  return {
+    path: `.omni/synced/${relPath}`,
+    content,
+    bytes: Buffer.byteLength(content, 'utf-8'),
+    blake3: blake3Hex(content),
+  };
+}
+
+export function getRealHostPairingInfo(rootDir: string, appVersion: string, port: number) {
+  const ifaces = os.networkInterfaces();
+  const ipv4: Array<{ name: string; address: string }> = [];
+  for (const [name, list] of Object.entries(ifaces)) {
+    for (const info of list ?? []) {
+      if (info.family === 'IPv4' && !info.internal) {
+        ipv4.push({ name, address: info.address });
+      }
+    }
+  }
+  const archiveStats = measureDirStats(path.join(rootDir, 'archive'));
+  const distillStats = measureDirStats(path.join(rootDir, 'distill'));
+  const releaseDir = path.join(rootDir, 'distill', 'releases');
+  const releaseVersions = fs.existsSync(releaseDir)
+    ? fs.readdirSync(releaseDir).filter((d) => fs.existsSync(path.join(releaseDir, d, 'latest.json')))
+    : [];
+
+  return {
+    hostname: os.hostname(),
+    platform: `${os.platform()} ${os.arch()}`,
+    nodeVersion: process.version,
+    uptimeSec: Math.round(process.uptime()),
+    appVersion,
+    lanAddresses: ipv4,
+    pairingUrl: ipv4[0] ? `http://${ipv4[0].address}:${port}/` : `http://localhost:${port}/`,
+    archiveFiles: archiveStats.files,
+    distillFiles: distillStats.files,
+    availableReleases: releaseVersions,
+  };
+}
+
+export interface InstalledDonorEntry {
+  id: string;
+  repo: string;
+  tag: string;
+  asset: string;
+  binaryPath: string;
+  sizeBytes: number;
+  sha256: string;
+  versionOutput: string;
+  existsOnDisk?: boolean;
+  buildOrigin?: 'source_patched' | 'source_clean' | 'upstream_prebuilt';
+  sourceCommit?: string | null;
+  compilerVersion?: string;
+  smokeTestOutput?: string;
+  patchFile?: string | null;
+  patchBaseCommit?: string;
+  patchVerified?: boolean;
+  patchSha256?: string;
+}
+
+export interface PatchOverlayAudit {
+  file: string;
+  verifiedRealGitDiff: boolean;
+  upstream: string | null;
+  verification: string | null;
+  diffLines: number;
+  hunks: number;
+  sha256: string;
+}
+
+export function inspectPatchOverlays(rootDir: string): {
+  patches: PatchOverlayAudit[];
+  verifiedCount: number;
+  blueprintCount: number;
+  buildScriptPresent: boolean;
+  ciJobPresent: boolean;
+} {
+  const patchesDir = path.join(rootDir, 'patches');
+  const patches: PatchOverlayAudit[] = [];
+  if (fs.existsSync(patchesDir)) {
+    const names = fs.readdirSync(patchesDir).filter((f) => f.endsWith('.patch')).sort();
+    for (const name of names) {
+      const full = path.join(patchesDir, name);
+      const buf = fs.readFileSync(full);
+      const text = buf.toString('utf-8');
+      const lines = text.split('\n');
+      const verifiedRealGitDiff =
+        text.includes('VERIFIED REAL GIT DIFF') || text.includes('VERIFIED COMPILED');
+      const upstreamLine = lines.find((l) => l.startsWith('# Upstream:'));
+      const verifyLine = lines.find((l) => l.startsWith('# Verification:'));
+      const diffLines = lines.filter((l) => (l.startsWith('+') && !l.startsWith('+++')) || (l.startsWith('-') && !l.startsWith('---'))).length;
+      const hunks = lines.filter((l) => l.startsWith('@@ ')).length;
+      patches.push({
+        file: `patches/${name}`,
+        verifiedRealGitDiff,
+        upstream: upstreamLine ? upstreamLine.replace('# Upstream:', '').trim() : null,
+        verification: verifyLine ? verifyLine.replace('# Verification:', '').trim() : null,
+        diffLines,
+        hunks,
+        sha256: crypto.createHash('sha256').update(buf).digest('hex'),
+      });
+    }
+  }
+  const verifiedCount = patches.filter((p) => p.verifiedRealGitDiff).length;
+  const blueprintCount = patches.length - verifiedCount;
+  const buildScriptPresent = fs.existsSync(path.join(rootDir, 'scripts', 'build_patched_donors.sh'));
+  const ciPath = path.join(rootDir, '.github', 'workflows', 'release.yml');
+  const ciJobPresent = fs.existsSync(ciPath) && fs.readFileSync(ciPath, 'utf-8').includes('build-patched-donors');
+  return { patches, verifiedCount, blueprintCount, buildScriptPresent, ciJobPresent };
+}
+
+export interface ToolchainStatus {
+  name: string;
+  available: boolean;
+  version: string;
+  pathHint: string;
+}
+
+export async function getRealInstalledDonorsAndToolchains(rootDir: string): Promise<{
+  donors: InstalledDonorEntry[];
+  toolchains: ToolchainStatus[];
+  totalDonorBytes: number;
+  rustCratesCompiled: number;
+  sourceBuiltCount: number;
+  patchAudit: ReturnType<typeof inspectPatchOverlays>;
+}> {
+  const manifestPath = path.join(rootDir, '.omni', 'donors', 'installed.json');
+  let donors: InstalledDonorEntry[] = [];
+  if (fs.existsSync(manifestPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as InstalledDonorEntry[];
+      donors = parsed.map((d) => ({
+        ...d,
+        existsOnDisk: fs.existsSync(path.resolve(rootDir, d.binaryPath)),
+      }));
+    } catch {
+      donors = [];
+    }
+  }
+  const totalDonorBytes = donors.reduce((sum, d) => sum + (d.existsOnDisk ? d.sizeBytes : 0), 0);
+  const sourceBuiltCount = donors.filter(
+    (d) => d.existsOnDisk && (d.buildOrigin === 'source_clean' || d.buildOrigin === 'source_patched'),
+  ).length;
+  const patchAudit = inspectPatchOverlays(rootDir);
+
+  const probeCmd = async (name: string, cmd: string, args: string[], pathHint: string): Promise<ToolchainStatus> => {
+    try {
+      const { stdout, stderr } = await execFileAsync(cmd, args, { timeout: 4000 });
+      const line = ((stdout || stderr) ?? '').trim().split('\n')[0] ?? 'ok';
+      return { name, available: true, version: line.slice(0, 120), pathHint };
+    } catch {
+      return { name, available: false, version: 'не установлен', pathHint };
+    }
+  };
+
+  const cargoBin = resolveCargoBin() ?? 'cargo';
+  const rustcBin = path.join(os.homedir(), '.cargo', 'bin', 'rustc');
+  const uvBin = resolveUvBin() ?? 'uv';
+  const sidecarPy = resolveSidecarPython(rootDir);
+
+  const toolchains = await Promise.all([
+    probeCmd('rustc', fs.existsSync(rustcBin) ? rustcBin : 'rustc', ['--version'], '~/.cargo/bin/rustc'),
+    probeCmd('cargo', cargoBin, ['--version'], '~/.cargo/bin/cargo'),
+    probeCmd('clippy', cargoBin, ['clippy', '--version'], '~/.cargo/bin/cargo-clippy'),
+    probeCmd('uv', uvBin, ['--version'], '~/.local/bin/uv'),
+    probeCmd('python3 (.venv)', sidecarPy, ['--version'], path.relative(rootDir, sidecarPy)),
+    probeCmd(
+      'zstandard / pyarrow',
+      sidecarPy,
+      [
+        '-c',
+        'parts=[]\ntry:\n import zstandard; parts.append(f"zstd {zstandard.__version__}")\nexcept Exception: pass\ntry:\n import pyarrow; parts.append(f"pyarrow {pyarrow.__version__}")\nexcept Exception: pass\nassert parts, "missing"\nprint(" · ".join(parts))',
+      ],
+      'sidecar/.venv',
+    ),
+    probeCmd('ffmpeg', 'ffmpeg', ['-version'], '/usr/bin/ffmpeg'),
+    probeCmd('git', 'git', ['--version'], '/usr/bin/git'),
+    Promise.resolve({ name: 'node', available: true, version: process.version, pathHint: process.execPath }),
+  ]);
+
+  let rustCratesCompiled = 0;
+  const debugBuildDir = path.join(rootDir, 'target', 'debug', 'build');
+  const debugDepsDir = path.join(rootDir, 'target', 'debug', 'deps');
+  if (fs.existsSync(debugBuildDir)) {
+    const crates = new Set(fs.readdirSync(debugBuildDir).filter((f) => f.startsWith('omni-')));
+    rustCratesCompiled = crates.size;
+  }
+  if (rustCratesCompiled === 0 && fs.existsSync(debugDepsDir)) {
+    const entries = fs.readdirSync(debugDepsDir);
+    rustCratesCompiled = entries.filter((f) => /^libomni_.*\.rlib$/.test(f)).length;
+  }
+
+  return { donors, toolchains, totalDonorBytes, rustCratesCompiled, sourceBuiltCount, patchAudit };
+}
+
+export async function runRealDonorVersionProbe(rootDir: string, donorId: string): Promise<{
+  ok: boolean;
+  id: string;
+  binaryPath?: string;
+  output: string;
+  elapsedMs: number;
+}> {
+  const started = performance.now();
+  const manifestPath = path.join(rootDir, '.omni', 'donors', 'installed.json');
+  if (!fs.existsSync(manifestPath)) {
+    return { ok: false, id: donorId, output: 'Манифест .omni/donors/installed.json не найден', elapsedMs: 0 };
+  }
+  const donors = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as InstalledDonorEntry[];
+  const found = donors.find((d) => d.id === donorId);
+  if (!found) {
+    return { ok: false, id: donorId, output: `Донор ${donorId} не найден в installed.json`, elapsedMs: 0 };
+  }
+  const binRoot = path.resolve(rootDir, '.omni', 'donors', 'bin');
+  const absBin = path.resolve(rootDir, found.binaryPath);
+  if (!absBin.startsWith(binRoot + path.sep) || !fs.existsSync(absBin)) {
+    return { ok: false, id: donorId, output: 'Бинарь отсутствует или путь вне .omni/donors/bin/', elapsedMs: 0 };
+  }
+  const args = donorId === 'gitleaks' ? ['version'] : donorId === 'cli-proxy-api' ? ['-h'] : ['--version'];
+  try {
+    const { stdout, stderr } = await execFileAsync(absBin, args, { timeout: 5000 });
+    const firstLine = ((stdout || stderr) ?? '').trim().split('\n')[0] ?? 'ok';
+    return {
+      ok: true,
+      id: donorId,
+      binaryPath: found.binaryPath,
+      output: firstLine.slice(0, 160),
+      elapsedMs: Number((performance.now() - started).toFixed(1)),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      id: donorId,
+      binaryPath: found.binaryPath,
+      output: (err as Error).message.slice(0, 160),
+      elapsedMs: Number((performance.now() - started).toFixed(1)),
+    };
+  }
 }

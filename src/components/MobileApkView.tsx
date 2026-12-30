@@ -1,6 +1,19 @@
-import React, { useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, Mic, PauseCircle, Play, RefreshCw, ShieldAlert, Smartphone, Terminal, Trash2, X } from 'lucide-react';
-import { apiPost, type OmniAppState } from '../api/client';
+import React, { useEffect, useState } from 'react';
+import { Check, ChevronLeft, ChevronRight, Download, Mic, PauseCircle, Play, RefreshCw, ShieldAlert, Smartphone, Terminal, Trash2, X } from 'lucide-react';
+import { apiGet, apiPost, type OmniAppState } from '../api/client';
+
+interface HostPairingInfo {
+  hostname: string;
+  platform: string;
+  nodeVersion: string;
+  uptimeSec: number;
+  appVersion: string;
+  lanAddresses: Array<{ name: string; address: string }>;
+  pairingUrl: string;
+  archiveFiles: number;
+  distillFiles: number;
+  availableReleases: string[];
+}
 
 interface Props {
   state: OmniAppState;
@@ -14,11 +27,23 @@ export const MobileApkView: React.FC<Props> = ({ state, onRefresh }) => {
   const [mobileTheme, setMobileTheme] = useState<'dark_obsidian' | 'oled_black' | 'daylight_paper'>('dark_obsidian');
   const [termInput, setTermInput] = useState('cargo nextest run --workspace');
   const [termLogs, setTermLogs] = useState<string[]>([
-    '[iroh QUIC Noise_IK] Подключено к RTX-3060-WORKSTATION (LAN 1.2 мс)',
     '[OmniMCP] Lazy Hydration активен: 7 тулов в окне',
   ]);
+  const [pairing, setPairing] = useState<HostPairingInfo | null>(null);
   const [slideIndex, setSlideIndex] = useState(1);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    apiGet<HostPairingInfo>('/api/mobile/pairing')
+      .then((info) => {
+        setPairing(info);
+        setTermLogs((prev) => [
+          `[Host] ${info.hostname} (${info.platform}, Node ${info.nodeVersion}) → ${info.pairingUrl}`,
+          ...prev,
+        ]);
+      })
+      .catch(() => {});
+  }, []);
 
   const pendingApprovals = state.approvals.filter((a) => a.status === 'pending');
 
@@ -78,17 +103,48 @@ export const MobileApkView: React.FC<Props> = ({ state, onRefresh }) => {
 
           <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2 text-xs">
             <div className="flex flex-wrap justify-between gap-x-3 gap-y-0.5">
-              <span className="text-slate-500">Каскад связи</span>
-              <span className="font-mono text-emerald-700 dark:text-emerald-400">LAN mDNS → iroh QUIC → RoadShield</span>
+              <span className="text-slate-500">Хост / Платформа</span>
+              <span className="font-mono text-emerald-700 dark:text-emerald-400">
+                {pairing ? `${pairing.hostname} · ${pairing.platform}` : 'определение…'}
+              </span>
             </div>
             <div className="flex flex-wrap justify-between gap-x-3 gap-y-0.5">
-              <span className="text-slate-500">Спаривание / Офлайн</span>
-              <span className="font-mono text-slate-700 dark:text-slate-300">QR Noise_IK · Road Queue SQLCipher</span>
+              <span className="text-slate-500">URL спаривания / Runtime</span>
+              <span className="font-mono text-slate-700 dark:text-slate-300">
+                {pairing ? `${pairing.pairingUrl} · ${pairing.nodeVersion}` : 'загрузка…'}
+              </span>
             </div>
             <div className="flex flex-wrap justify-between gap-x-3 gap-y-0.5">
-              <span className="text-slate-500">Голос Hands-Free</span>
-              <span className="font-mono text-slate-700 dark:text-slate-300">sherpa-onnx VAD + whisper.cpp</span>
+              <span className="text-slate-500">LAN IPv4 интерфейсы</span>
+              <span className="font-mono text-slate-700 dark:text-slate-300">
+                {pairing && pairing.lanAddresses.length > 0
+                  ? pairing.lanAddresses.map((a) => `${a.name}: ${a.address}`).join(', ')
+                  : 'только localhost'}
+              </span>
             </div>
+            <div className="flex flex-wrap justify-between gap-x-3 gap-y-0.5">
+              <span className="text-slate-500">Файлы archive / distill</span>
+              <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                {pairing ? `${pairing.archiveFiles} / ${pairing.distillFiles}` : '—'}
+              </span>
+            </div>
+            {pairing && pairing.availableReleases.length > 0 && (
+              <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1">
+                <div className="text-slate-500">Манифесты релизов на диске ({pairing.availableReleases.join(', ')}):</div>
+                <div className="flex flex-wrap gap-2">
+                  {['latest.json', 'SHA256SUMS.txt', 'BLAKE3SUMS.txt'].map((file) => (
+                    <a
+                      key={file}
+                      href={`/api/releases/download?version=${encodeURIComponent(pairing.availableReleases[0])}&file=${encodeURIComponent(file)}`}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 font-mono text-[11px] text-blue-600 dark:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <Download className="w-3 h-3" />
+                      {file}
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="pt-3 border-t border-slate-200 dark:border-slate-800">

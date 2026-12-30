@@ -97,3 +97,42 @@ impl OmniCoderEngine {
         self.local_llm.active_lora_path = Some(lora_gguf_path);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_omnicoder_preflight_dcg_and_lora_hotswap() -> Result<(), CoderError> {
+        let router = OmniSkillRouter::new("CANONICAL PREFIX".to_string(), vec![]);
+        let llm = LlamaLoraConfig {
+            model_path: "models/qwen2.5-coder-7b-q4_k_m.gguf".into(),
+            active_lora_path: None,
+            vram_ceiling_mb: 5200,
+            ctx_size: 16384,
+        };
+        let mut engine = OmniCoderEngine::new("omni-test", PrivacyScope::StandardCloudAllowed, router, llm);
+
+        let allowed = engine.run_preflight_and_plan(
+            "check workspace safety",
+            vec!["Cargo.toml".into()],
+            vec![],
+            "",
+            Some("cargo check --workspace"),
+        )?;
+        assert!(!allowed.static_prefix_blake3.is_empty());
+
+        let denied = engine.run_preflight_and_plan(
+            "dangerous delete",
+            vec![],
+            vec![],
+            "",
+            Some("rm -rf /"),
+        );
+        assert!(denied.is_err());
+
+        engine.hot_swap_lora("loras/lora-rust_core.gguf".into());
+        assert_eq!(engine.local_llm.active_lora_path.as_deref(), Some("loras/lora-rust_core.gguf"));
+        Ok(())
+    }
+}

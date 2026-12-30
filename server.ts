@@ -19,6 +19,7 @@ import {
 import {
   AtomicTransactionSandbox,
   blake3Hex,
+  BudgetExceededError,
   BudgetRunwayGuard,
   compileOmniSyncForCoder,
   ContextEconomyEngine,
@@ -35,7 +36,6 @@ import {
   generatePresentationFromArticle,
   performAtomicDonorUpdate,
   recompileOmnidistillForModel,
-  runOmniGcSweep,
   runShadowExamGate,
   sanitizeSecrets,
   type ArchiveRecord,
@@ -53,19 +53,30 @@ import {
 } from './src/engine/research_qa_media';
 import {
   checkUpstreamGitHubDonors,
+  fetchArticleFromUrl,
+  getRealHostPairingInfo,
+  getRealInstalledDonorsAndToolchains,
   indexAndSearchWorkspaceDocs,
   inspectLiveWebPage,
+  inspectPatchOverlays,
+  listSyncedFiles,
   materializeOmniSyncFiles,
   materializeReleaseBundle,
   probeRealFfmpegAndPlan,
+  readConfinedSyncedFile,
+  readRealSpillSlice,
   runLiveMetaSearch,
+  runRealDonorVersionProbe,
   runRealGitHistoryInspect,
+  runRealOmniGcSweep,
+  runRealPythonSidecarCompile,
   runRealPythonSidecarSmoke,
   runRealWorkspaceQaAudit,
   verifyCitationLive,
   writeAgentSkillToDisk,
   writeRealDonorArchive,
   writeRealPortableDistillBundle,
+  writeRealSpillFile,
 } from './src/engine/live_runtime';
 
 const WORKSPACE_ROOT = path.resolve(process.cwd());
@@ -144,7 +155,7 @@ interface PersistedState {
   accounts: SwitchAccount[];
   releases: ReleaseRecord[];
   sessionSteps: SessionStepRecord[];
-  lastGcReport: ReturnType<typeof runOmniGcSweep> | null;
+  lastGcReport: ReturnType<typeof runRealOmniGcSweep> | null;
 }
 
 function createInitialState(): PersistedState {
@@ -533,14 +544,26 @@ async function startServer() {
 
   app.post('/api/economy/spill', (req, res) => {
     const rawText = String(req.body?.rawText ?? '');
-    res.json(contextEconomy.spillOrInline(rawText));
+    const result = contextEconomy.spillOrInline(rawText);
+    if (result.spilled && result.id) {
+      const written = writeRealSpillFile(WORKSPACE_ROOT, result.id, rawText);
+      res.json({ ...result, filePath: written.relPath });
+      return;
+    }
+    res.json(result);
   });
 
   app.post('/api/economy/read-slice', (req, res) => {
+    const { spillId, startLine = 0, count = 20 } = req.body ?? {};
+    const safeId = String(spillId ?? '');
+    const diskSlice = readRealSpillSlice(WORKSPACE_ROOT, safeId, Number(startLine), Number(count));
+    if (diskSlice !== null) {
+      res.json({ slice: diskSlice, source: 'disk' });
+      return;
+    }
     try {
-      const { spillId, startLine = 0, count = 20 } = req.body ?? {};
-      const slice = contextEconomy.readSlice(String(spillId), Number(startLine), Number(count));
-      res.json({ slice });
+      const slice = contextEconomy.readSlice(safeId, Number(startLine), Number(count));
+      res.json({ slice, source: 'memory' });
     } catch (err) {
       res.status(404).json({ error: (err as Error).message });
     }
@@ -884,6 +907,41 @@ async function startServer() {
     res.json({ ...compiled, writtenFiles });
   });
 
+  app.get('/api/sync/files', (_req, res) => {
+    res.json({ files: listSyncedFiles(WORKSPACE_ROOT) });
+  });
+
+  app.get('/api/sync/file', (req, res) => {
+    const relPath = String(req.query?.path ?? '');
+    const found = readConfinedSyncedFile(WORKSPACE_ROOT, relPath);
+    if (!found) {
+      res.status(404).json({ error: 'Файл не найден или доступ запрещён' });
+      return;
+    }
+    res.json(found);
+  });
+
+  app.get('/api/mobile/pairing', (_req, res) => {
+    res.json(getRealHostPairingInfo(WORKSPACE_ROOT, state.appVersion, Number(process.env.PORT || 3000)));
+  });
+
+  app.get('/api/donors/installed', async (_req, res) => {
+    res.json(await getRealInstalledDonorsAndToolchains(WORKSPACE_ROOT));
+  });
+
+  app.get('/api/donors/patches', (_req, res) => {
+    res.json(inspectPatchOverlays(WORKSPACE_ROOT));
+  });
+
+  app.post('/api/donors/probe', async (req, res) => {
+    const donorId = String(req.body?.id ?? '');
+    if (!donorId) {
+      res.status(400).json({ error: 'Укажите id донора' });
+      return;
+    }
+    res.json(await runRealDonorVersionProbe(WORKSPACE_ROOT, donorId));
+  });
+
   app.post('/api/switch/failover-429', (req, res) => {
     const accountId = String(req.body?.accountId ?? state.accounts[0]?.id ?? '');
     const failed = state.accounts.find((a) => a.id === accountId);
@@ -972,6 +1030,15 @@ async function startServer() {
       res.status(400).json({ error: 'Укажите описание инженерной задачи' });
       return;
     }
+    try {
+      budgetGuard.recordStep(1200, 15);
+    } catch (err) {
+      if (err instanceof BudgetExceededError) {
+        res.status(429).json({ error: err.message, budget: budgetGuard.snapshot() });
+        return;
+      }
+      throw err;
+    }
     const worker: SwarmWorker = {
       id: `wrk-${Date.now().toString(36).slice(-4)}`,
       title: String(title).trim(),
@@ -994,7 +1061,7 @@ async function startServer() {
       timestamp: new Date().toISOString(),
     });
     saveState(state);
-    res.json({ worker, workers: state.workers, sessionSteps: state.sessionSteps });
+    res.json({ worker, workers: state.workers, sessionSteps: state.sessionSteps, budget: budgetGuard.snapshot() });
   });
 
   app.post('/api/session/fork', (req, res) => {
@@ -1093,6 +1160,17 @@ async function startServer() {
 
     const sidecarResult = await runRealPythonSidecarSmoke(WORKSPACE_ROOT);
     const generalTraces = state.distillTraces.filter((t) => t.privacyScope === 'STANDARD_CLOUD_ALLOWED');
+    const pkg = exportPortableOmnidistill(generalTraces, true, true);
+    const diskBundle = writeRealPortableDistillBundle(WORKSPACE_ROOT, pkg.filename, pkg.jsonlPayload, pkg.blake3Manifest);
+    const runId = `run-${domain}-${Date.now().toString(36)}`;
+    const compileResult = await runRealPythonSidecarCompile(
+      WORKSPACE_ROOT,
+      diskBundle.archivePath,
+      String(baseModel),
+      String(template),
+      runId,
+      false,
+    );
     const orpoCount = generalTraces.filter((t) => t.kind === 'orpo_correction').length;
     const currentBest = state.loras.find((l) => l.active)?.shadowExamScore ?? 0.80;
     const exam = runShadowExamGate(Math.min(0.84, currentBest), generalTraces.length + 12, orpoCount + 2, 0.02);
@@ -1131,7 +1209,7 @@ async function startServer() {
       state.loras.unshift(newLora);
     }
     saveState(state);
-    res.json({ exam, lora: newLora, loras: state.loras, archives: state.archives, sidecarResult });
+    res.json({ exam, lora: newLora, loras: state.loras, archives: state.archives, sidecarResult, compileResult });
   });
 
   app.post('/api/distill/activate-lora', (req, res) => {
@@ -1241,40 +1319,72 @@ async function startServer() {
     res.json({ release, manifestPaths, releases: state.releases, appVersion: state.appVersion, archives: state.archives });
   });
 
+  app.get('/api/releases/download', (req, res) => {
+    const version = String(req.query?.version ?? '').replace(/[^a-zA-Z0-9_.-]/g, '');
+    const file = String(req.query?.file ?? '');
+    const ALLOWED_RELEASE_FILES = new Set(['latest.json', 'SHA256SUMS.txt', 'BLAKE3SUMS.txt']);
+    if (!version || !ALLOWED_RELEASE_FILES.has(file)) {
+      res.status(400).json({ error: 'Недопустимая версия или имя файла релиза' });
+      return;
+    }
+    const releasesRoot = path.resolve(WORKSPACE_ROOT, 'distill', 'releases');
+    const targetAbs = path.resolve(releasesRoot, version, file);
+    if (!targetAbs.startsWith(releasesRoot + path.sep) || !fs.existsSync(targetAbs)) {
+      res.status(404).json({ error: 'Артефакт релиза не найден на диске' });
+      return;
+    }
+    res.setHeader('Content-Disposition', `attachment; filename="${version}-${file}"`);
+    res.type(file.endsWith('.json') ? 'application/json' : 'text/plain');
+    res.send(fs.readFileSync(targetAbs, 'utf-8'));
+  });
+
   app.post('/api/gc/run', (_req, res) => {
-    const report = runOmniGcSweep(
-      [
-        { name: 'out_a8f912c0.log', sizeKb: 428 },
-        { name: 'out_b31e094a.log', sizeKb: 1120 },
-      ],
-      [{ branch: 'wt/stale-experiment-04', patch: '+// uncommitted draft from crashed agent\n+fn draft() {}' }],
-      { 'crates/omni-sandbox/src/lib.rs': atomicSandbox.files.get('crates/omni-sandbox/src/lib.rs') ?? '' },
-      [{ name: 'comfyui-sidecar (idle 240s)', vramMb: 1840 }],
-    );
+    const report = runRealOmniGcSweep(WORKSPACE_ROOT);
     state.lastGcReport = report;
-    state.vramUsedMb = Math.max(820, state.vramUsedMb - report.vramFreedMb);
-    state.nvmeFreeGb = Number((state.nvmeFreeGb + report.reclaimedMb / 1024 + 2.4).toFixed(1));
-    state.archives.unshift(...report.archivedDirtyWorktrees);
+    if (report.realDiskStats.freeGb > 0) {
+      state.nvmeFreeGb = report.realDiskStats.freeGb;
+    }
     saveState(state);
     res.json({ report, vramUsedMb: state.vramUsedMb, nvmeFreeGb: state.nvmeFreeGb, archives: state.archives });
   });
 
-  // 11. OmniSlides (Verbatim 100% / Condensed Executive + Real .pptx + Multi-Format Typst/HTML5/Audio) & OmniScience Citation Gate
+  // 11. OmniSlides (Verbatim 100% / Condensed Executive + Live URL Ingest + Real .pptx + Multi-Format Typst/HTML5/Audio) & OmniScience Citation Gate
   app.post('/api/slides/generate', async (req, res) => {
     const { articleText = '', mode = 'verbatim_100', bgHex = '#1E3A5F', citations = [] } = req.body ?? {};
-    if (!String(articleText).trim()) {
-      res.status(400).json({ error: 'Вставьте текст статьи для генерации презентации' });
+    const trimmed = String(articleText).trim();
+    if (!trimmed) {
+      res.status(400).json({ error: 'Вставьте текст статьи или https:// URL для генерации презентации' });
       return;
     }
+
+    let sourceText = trimmed;
+    let sourceUrl: string | undefined;
+    let sourceTitle: string | undefined;
+    let injectionsBlocked: string[] = [];
+
+    if (/^https?:\/\/\S+$/i.test(trimmed)) {
+      try {
+        const fetched = await fetchArticleFromUrl(trimmed, state.privacyScope);
+        sourceText = fetched.markdown || fetched.title;
+        sourceUrl = fetched.url;
+        sourceTitle = fetched.title;
+        injectionsBlocked = fetched.injectionsBlocked;
+      } catch (err) {
+        const msg = (err as Error).message;
+        res.status(msg.includes('SSRF') || msg.includes('Privacy') ? 403 : 502).json({ error: msg });
+        return;
+      }
+    }
+
     const deck = generatePresentationFromArticle(
-      String(articleText),
+      sourceText,
       mode as DeckMode,
       String(bgHex),
       Array.isArray(citations) ? citations.map(String) : [],
     );
     const pptx = await buildNativePptxBase64(deck);
     const multiFormat = buildMultiFormatPublication(deck);
-    res.json({ deck, pptx, multiFormat });
+    res.json({ deck, pptx, multiFormat, sourceUrl, sourceTitle, injectionsBlocked });
   });
 
   app.post('/api/science/verify-citation', async (req, res) => {

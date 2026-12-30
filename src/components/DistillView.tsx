@@ -37,6 +37,12 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
   // Training & Shadow Exam state
   const [examResult, setExamResult] = useState<ShadowExamResult | null>(null);
   const [sidecarSmoke, setSidecarSmoke] = useState<{ ok: boolean; output?: Record<string, unknown>; error?: string } | null>(null);
+  const [compileResult, setCompileResult] = useState<{
+    ok: boolean;
+    runDirRel?: string;
+    manifest?: Record<string, unknown>;
+    error?: string;
+  } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -118,6 +124,7 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
           exam: ShadowExamResult;
           lora: { filename: string };
           sidecarResult?: { ok: boolean; output?: Record<string, unknown>; error?: string };
+          compileResult?: { ok: boolean; runDirRel?: string; manifest?: Record<string, unknown>; error?: string };
         }>('/api/distill/train-and-exam', {
           baseModel: modelInfo.baseModel,
           template: targetTemplate,
@@ -125,6 +132,7 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
         });
         setExamResult(res.exam);
         setSidecarSmoke(res.sidecarResult ?? null);
+        setCompileResult(res.compileResult ?? null);
         setNotice(`Контур 2 QLoRA (<=5.2 ГБ VRAM) завершён -> ${res.lora.filename}. ${res.exam.verdict}`);
       }
       await onRefresh();
@@ -261,6 +269,40 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
           <pre className="p-3 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 text-[11px] font-mono overflow-x-auto text-emerald-700 dark:text-emerald-400">
             {`python3 sidecar/omni-distill-trainer/trainer.py --smoke (${sidecarSmoke.ok ? 'EXIT 0' : 'FAIL'}):\n${JSON.stringify(sidecarSmoke.output ?? sidecarSmoke.error, null, 2)}`}
           </pre>
+        )}
+
+        {compileResult && (
+          <div className={`p-3 rounded border text-xs font-mono space-y-1.5 ${compileResult.ok ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900 text-emerald-900 dark:text-emerald-200' : 'bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-900 text-red-800 dark:text-red-200'}`}>
+            <div className="font-sans font-semibold">
+              Компиляция датасета trainer.py ({compileResult.ok ? 'OK' : 'FAIL'}){compileResult.runDirRel ? ` → ${compileResult.runDirRel}` : ''}
+            </div>
+            {compileResult.manifest ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-[11px]">
+                <div>Записей скомпилировано: {String(compileResult.manifest.records_compiled ?? 0)}</div>
+                <div>
+                  Гигиена: dup={String((compileResult.manifest.hygiene as Record<string, unknown> | undefined)?.duplicates_dropped ?? 0)},
+                  sec={String((compileResult.manifest.hygiene as Record<string, unknown> | undefined)?.redacted_secrets ?? 0)},
+                  airgap={String((compileResult.manifest.hygiene as Record<string, unknown> | undefined)?.airgap_blocked ?? 0)}
+                </div>
+                <div className="truncate">
+                  Zstd: {compileResult.manifest.compiled_zst_file
+                    ? `${String(compileResult.manifest.compiled_zst_file)} (${String(compileResult.manifest.compiled_zst_bytes ?? 0)} Б · zstd ${String(compileResult.manifest.zstandard_version ?? '')})`
+                    : '—'}
+                </div>
+                <div className="truncate">
+                  Parquet: {compileResult.manifest.compiled_parquet_file
+                    ? `${String(compileResult.manifest.compiled_parquet_file)} (pyarrow ${String(compileResult.manifest.pyarrow_version ?? '')})`
+                    : '—'}
+                </div>
+                <div className="truncate">Бэкенд: {String(compileResult.manifest.backend ?? 'cpu_dataset_compile_only')}</div>
+                <div className="truncate">
+                  SHA256: {String(compileResult.manifest.compiled_sha256 ?? '').slice(0, 24)}…
+                </div>
+              </div>
+            ) : (
+              <div>{compileResult.error}</div>
+            )}
+          </div>
         )}
       </section>
 
