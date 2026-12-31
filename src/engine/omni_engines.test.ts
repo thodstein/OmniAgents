@@ -1334,3 +1334,584 @@ test('Workspace Inspector, SKILL.md Disk Editor (CAS backup + secret redaction) 
   assert.equal(sense.suggestedTasks.length, 3);
 });
 
+test('Remote Agent Bridge & ISO QR SVG: PIN/token pairing, BLAKE3 token auth, revocation, multi-coder sessions, and host daemon script', async () => {
+  const rb = await import('./remote_agent_bridge');
+  const qr = await import('./qr_svg');
+
+  // 1. Fresh state & default Frankenstein mobile sessions
+  const state = rb.createInitialRemoteBridgeState(process.cwd());
+  assert.equal(state.sessions.length, 4);
+  assert.equal(state.activeTicket.pin.length, 6);
+  assert.ok(state.activeTicket.pairingToken.length >= 24);
+
+  // 2. Reject invalid PIN
+  const bad = rb.claimPairingTicket(state, { pin: '000000', deviceName: 'Rogue Phone' });
+  assert.equal(bad.ok, false);
+
+  // 3. Accept valid 6-digit PIN & verify cryptographic device token
+  const claimed = rb.claimPairingTicket(state, {
+    pin: state.activeTicket.pin,
+    deviceName: 'Pixel 9 Pro Mobile',
+    role: 'mobile_client',
+    persona: 'opencode_mobile',
+  });
+  assert.equal(claimed.ok, true);
+  assert.ok(claimed.device && claimed.deviceToken);
+  const verified = rb.verifyDeviceToken(state, claimed.deviceToken!);
+  assert.equal(verified?.id, claimed.device!.id);
+  assert.equal(rb.verifyDeviceToken(state, 'invalid_token_xyz'), null);
+
+  // 4. Device revocation immediately invalidates token, local host cannot be revoked
+  assert.equal(rb.revokePairedDevice(state, 'dev-local-host'), false);
+  assert.equal(rb.revokePairedDevice(state, claimed.device!.id), true);
+  assert.equal(rb.verifyDeviceToken(state, claimed.deviceToken!), null);
+
+  // 5. Create, update, clear & delete remote coder session
+  const sess = rb.createRemoteSession(state, { coder: 'claude_code', persona: 'opencode_mobile', title: 'Test Claude Mobile' });
+  const msg = rb.appendRemoteSessionMessage(state, sess.id, {
+    role: 'user',
+    coder: 'claude_code',
+    content: '/rg blake3Hex',
+  });
+  assert.ok(msg && msg.id.startsWith('msg-'));
+  assert.equal(sess.messages.length, 2);
+
+  const updated = rb.updateRemoteSession(state, sess.id, {
+    coder: 'opencode',
+    model: 'deepseek-r1',
+    title: 'Updated OpenCode Session',
+  });
+  assert.equal(updated?.coder, 'opencode');
+  assert.equal(updated?.model, 'deepseek-r1');
+
+  const cleared = rb.clearRemoteSessionMessages(state, sess.id);
+  assert.equal(cleared?.messages.length, 1);
+
+  assert.equal(rb.deleteRemoteSession(state, sess.id), true);
+  assert.equal(state.sessions.some((s) => s.id === sess.id), false);
+
+  // 6. Real ISO QR code matrix + SVG & pairing bundle
+  const bundle = rb.buildMobilePairingBundle('https://example.app', state.activeTicket, 'antigravity_mobile');
+  assert.ok(bundle.mobileUrl.includes('?mode=mobile&persona=antigravity_mobile&pair='));
+  assert.ok(bundle.wsUrl === 'wss://example.app/ws/remote');
+  assert.ok(bundle.qrSvg.startsWith('<svg') && bundle.qrSvg.includes('<path d='));
+  const matrix = qr.encodeQrMatrix(bundle.mobileUrl);
+  assert.ok(matrix.size >= 25 && matrix.modules.length === matrix.size);
+
+  // 7. External host CLI daemon generator
+  const daemonCode = rb.generateHostBridgeDaemonScript({
+    wsUrl: bundle.wsUrl,
+    httpBaseUrl: 'https://example.app',
+    pairingToken: state.activeTicket.pairingToken,
+    coder: 'opencode',
+  });
+  assert.ok(daemonCode.includes('/api/remote/pair/claim'));
+  assert.ok(daemonCode.includes('daemon:register'));
+  assert.ok(daemonCode.includes('opencode run'));
+});
+
+test('Detailed Agent Control Engine: modes, effort, policy, @files token budget, /compact, todos, checkpoints/rewind, diffs, queue & legacy upgrade', async () => {
+  const rb = await import('./remote_agent_bridge');
+  const state = rb.createInitialRemoteBridgeState(process.cwd());
+  const sess = state.sessions[0];
+
+  // 1. Execution mode, reasoning effort, permission policy, pinned Skills & MCPs
+  const updated = rb.updateRemoteSession(state, sess.id, {
+    executionMode: 'plan',
+    reasoningEffort: 'high',
+    permissionPolicy: 'read_only',
+    pinnedSkills: ['skill-1', 'skill-2', 'skill-1'],
+    pinnedMcps: ['mcp-git', 'mcp-fs'],
+  });
+  assert.equal(updated?.executionMode, 'plan');
+  assert.equal(updated?.reasoningEffort, 'high');
+  assert.equal(updated?.permissionPolicy, 'read_only');
+  assert.deepEqual(updated?.pinnedSkills, ['skill-1', 'skill-2']);
+  assert.deepEqual(updated?.pinnedMcps, ['mcp-git', 'mcp-fs']);
+
+  // 2. Attach / detach @contextFiles & context token recomputation
+  const tokensBeforeFile = sess.contextUsedTokens;
+  rb.attachContextFile(state, sess.id, { path: 'src/App.tsx', bytes: 14000, lines: 420 });
+  assert.equal(sess.contextFiles.length, 1);
+  assert.ok(sess.contextUsedTokens > tokensBeforeFile + 3000);
+  rb.detachContextFile(state, sess.id, 'src/App.tsx');
+  assert.equal(sess.contextFiles.length, 0);
+  assert.equal(sess.contextUsedTokens, tokensBeforeFile);
+
+  // 3. Interactive Todos CRUD
+  const todo = rb.addSessionTodo(state, sess.id, 'Проверить маршруты API', 'server.ts');
+  assert.ok(todo && todo.status === 'pending');
+  rb.toggleSessionTodo(state, sess.id, todo!.id);
+  assert.equal(sess.todos.find((t) => t.id === todo!.id)?.status, 'done');
+
+  // 4. Checkpoints & Rewind
+  const cp = rb.createSessionCheckpoint(state, sess.id, 'Базовый снимок', [
+    { path: 'README.md', originalContent: '# Old' },
+  ]);
+  assert.ok(cp && cp.merkleHash.length === 20);
+  const countAtCp = sess.messages.length;
+
+  // Add several long messages then test /compact
+  for (let i = 0; i < 6; i++) {
+    rb.appendRemoteSessionMessage(state, sess.id, {
+      role: i % 2 === 0 ? 'user' : 'agent',
+      coder: sess.coder,
+      content: `Длинное сообщение #${i} `.repeat(40),
+    });
+  }
+  assert.ok(sess.messages.length >= countAtCp + 6);
+  const compacted = rb.compactSessionContext(state, sess.id);
+  assert.ok(compacted && compacted.compactedCount > 0);
+  assert.ok(compacted!.tokensAfter < compacted!.tokensBefore);
+  assert.equal(sess.messages.length, 4);
+
+  // Rewind back to original checkpoint
+  const rewound = rb.rewindSessionToCheckpoint(state, sess.id, cp!.id);
+  assert.ok(rewound);
+  assert.equal(sess.messages.length, countAtCp + 1); // snapshot + rewind system notice
+  assert.equal(rewound!.checkpoint.fileBackups?.[0].path, 'README.md');
+
+  // 5. Diff proposal lifecycle
+  const diff = rb.addDiffProposal(state, sess.id, {
+    filePath: 'README.md',
+    title: 'Обновить заголовок',
+    originalContent: '# Old',
+    proposedContent: '# New',
+    unifiedDiff: '--- a/README.md\n+++ b/README.md\n-# Old\n+# New',
+    addedLines: 1,
+    removedLines: 1,
+  });
+  assert.ok(diff && diff.status === 'pending');
+  rb.markDiffProposalStatus(state, sess.id, diff!.id, 'applied', cp!.id);
+  assert.equal(sess.diffProposals[0].status, 'applied');
+  assert.equal(sess.diffProposals[0].backupCheckpointId, cp!.id);
+
+  // 6. Follow-up Prompt Queue
+  rb.enqueueSessionPrompt(state, sess.id, 'Шаг 1 очереди');
+  rb.enqueueSessionPrompt(state, sess.id, 'Шаг 2 очереди');
+  assert.equal(rb.dequeueSessionPrompt(state, sess.id), 'Шаг 1 очереди');
+  assert.equal(sess.promptQueue.length, 1);
+  rb.clearSessionPromptQueue(state, sess.id);
+  assert.equal(sess.promptQueue.length, 0);
+
+  // 7. Legacy session normalization upgrades old persisted records cleanly
+  const upgraded = rb.normalizeRemoteSession({
+    id: 'legacy-1',
+    title: 'Legacy Session',
+    coder: 'opencode',
+    messages: [],
+  });
+  assert.equal(upgraded.executionMode, 'agent');
+  assert.equal(upgraded.reasoningEffort, 'medium');
+  assert.equal(upgraded.permissionPolicy, 'ask_hitl');
+  assert.ok(upgraded.contextLimitTokens >= 200_000);
+  assert.ok(Array.isArray(upgraded.todos) && Array.isArray(upgraded.checkpoints) && Array.isArray(upgraded.diffProposals));
+});
+
+test('Agent Control Wave 2: session forking, customRules token budget, live run metrics, saved slash macros & recent workspace files scanner', async () => {
+  const rb = await import('./remote_agent_bridge');
+  const state = rb.createInitialRemoteBridgeState(process.cwd());
+  const src = state.sessions[0];
+
+  // 1. Custom system rules persist and add to contextUsedTokens
+  const baseTokens = src.contextUsedTokens;
+  const rulesText = 'Всегда используй строгий TypeScript, проверяй BLAKE3 и не меняй существующие REST-контракты. '.repeat(4);
+  const withRules = rb.updateRemoteSession(state, src.id, { customRules: rulesText });
+  assert.equal(withRules?.customRules, rulesText);
+  assert.ok((withRules?.contextUsedTokens ?? 0) > baseTokens);
+
+  // Add context file, todo & pinned skill before forking
+  rb.attachContextFile(state, src.id, { path: 'package.json', bytes: 2048, lines: 80 });
+  rb.addSessionTodo(state, src.id, 'Проверить Wave 2 Fork');
+  rb.updateRemoteSession(state, src.id, { pinnedSkills: ['rust-systems-strict'] });
+
+  // 2. Session forking clones state cleanly and links forkedFromSessionId
+  const forked = rb.forkRemoteSession(state, src.id, { title: 'Ветка эксперимента', coder: 'opencode' });
+  assert.ok(forked);
+  assert.equal(forked!.forkedFromSessionId, src.id);
+  assert.equal(forked!.coder, 'opencode');
+  assert.equal(forked!.customRules, rulesText);
+  assert.equal(forked!.contextFiles.length, 1);
+  assert.equal(forked!.todos.length, src.todos.length);
+  assert.deepEqual(forked!.pinnedSkills, ['rust-systems-strict']);
+  assert.ok(forked!.messages.length >= src.messages.length + 1);
+
+  // Mutating forked session does not mutate source
+  rb.detachContextFile(state, forked!.id, 'package.json');
+  assert.equal(forked!.contextFiles.length, 0);
+  assert.equal(src.contextFiles.length, 1);
+
+  // 3. Real session run metrics accumulation
+  src.totalRunsCount = 1;
+  rb.recordSessionRunMetrics(state, src.id, { toolCalls: 3, durationMs: 120, tokensSavedEst: 450, usedCloudLlm: true });
+  src.totalRunsCount = 2;
+  rb.recordSessionRunMetrics(state, src.id, { toolCalls: 2, durationMs: 180, tokensSavedEst: 350, usedCloudLlm: true });
+  assert.equal(src.metrics.totalToolCalls, 5);
+  assert.equal(src.metrics.avgLatencyMs, 150);
+  assert.equal(src.metrics.tokensSavedEst, 800);
+  assert.ok(src.metrics.estimatedCostUsd > 0);
+
+  // 4. Saved slash macros CRUD (defaults + add + delete)
+  assert.ok(state.savedMacros.length >= 4);
+  const addedMacro = rb.addSavedMacro(state, {
+    command: 'smoke-test',
+    title: 'Дымовой тест',
+    prompt: '/status',
+  });
+  assert.ok(addedMacro);
+  assert.equal(addedMacro!.command, '/smoke-test');
+  assert.equal(state.savedMacros.some((m) => m.id === addedMacro!.id), true);
+  assert.equal(rb.deleteSavedMacro(state, addedMacro!.id), true);
+  assert.equal(state.savedMacros.some((m) => m.id === addedMacro!.id), false);
+
+  // 5. Real workspace recent files scanner returns sorted files with BLAKE3 prefixes and ignores .env/node_modules
+  const recent = rb.scanWorkspaceRecentFiles(process.cwd(), 8);
+  assert.ok(recent.length >= 3);
+  assert.ok(recent.every((f) => f.blake3Prefix.length === 10 && f.bytes > 0));
+  assert.ok(recent.every((f) => !f.path.includes('node_modules') && !f.path.startsWith('.env')));
+});
+
+test('IDE Workbench Engine: workspace tree, real disk CRUD + CAS BLAKE3 backup/restore, and DCG-guarded Live Runner', async () => {
+  const ide = await import('./ide_workbench');
+  const root = process.cwd();
+
+  // 1. Real project workspace tree includes src/server/package.json and omits node_modules/.env
+  const tree = ide.buildWorkspaceIdeTree(root, 2);
+  const topNames = tree.map((n) => n.name);
+  assert.ok(topNames.includes('src'));
+  assert.ok(topNames.includes('server'));
+  assert.ok(topNames.includes('package.json'));
+  assert.equal(topNames.includes('node_modules'), false);
+  assert.equal(topNames.some((n) => n.startsWith('.env')), false);
+
+  // 2. Real disk create -> read -> save with CAS BLAKE3 backup -> list -> restore in isolated temp dir
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-ide-workbench-'));
+  try {
+    const created = ide.createIdeFile(tmpDir, 'src/demo_sample.ts', 'export const version = 1;\n');
+    assert.equal(created.path, 'src/demo_sample.ts');
+    assert.equal(created.language, 'typescript');
+    assert.equal(created.blake3.length, 16);
+
+    const read1 = ide.readIdeFile(tmpDir, 'src/demo_sample.ts');
+    assert.equal(read1.content, 'export const version = 1;\n');
+    assert.equal(read1.blake3, created.blake3);
+
+    const saved = ide.saveIdeFileWithBackup(tmpDir, 'src/demo_sample.ts', 'export const version = 2;\nexport const ok = true;\n');
+    assert.equal(saved.lines, 3);
+    assert.ok(saved.backupId.startsWith('ide-bak-'));
+    assert.notEqual(saved.blake3, created.blake3);
+
+    const backups = ide.listIdeBackups(tmpDir, 'src/demo_sample.ts', 10);
+    assert.equal(backups.length, 1);
+    assert.equal(backups[0].backupId, saved.backupId);
+    assert.equal(backups[0].previousBlake3, created.blake3);
+
+    const restored = ide.restoreIdeBackup(tmpDir, saved.backupId);
+    assert.equal(restored.path, 'src/demo_sample.ts');
+    assert.equal(restored.blake3, created.blake3);
+    const afterRestore = ide.readIdeFile(tmpDir, 'src/demo_sample.ts');
+    assert.equal(afterRestore.content, 'export const version = 1;\n');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 3. DCG-guarded Live Runner: blocks destructive commands, executes node -v and native rg
+  const blocked = await ide.runIdeCommand(root, 'rm -rf /');
+  assert.equal(blocked.allowed, false);
+  assert.equal(blocked.ok, false);
+  assert.ok((blocked.reason ?? '').length > 0);
+
+  const nodeVer = await ide.runIdeCommand(root, 'node -v');
+  assert.equal(nodeVer.allowed, true);
+  assert.equal(nodeVer.ok, true);
+  assert.equal(nodeVer.exitCode, 0);
+  assert.ok(nodeVer.stdout.trim().startsWith('v'));
+
+  const rgRun = await ide.runIdeCommand(root, 'rg /ws/remote');
+  assert.equal(rgRun.allowed, true);
+  assert.equal(rgRun.ok, true);
+  assert.ok(rgRun.stdout.includes('/ws/remote'));
+});
+
+test('IDE Workbench Wave 2: AST symbols, inline diff, diagnostic link parser, project search, Git status & safe CAS delete/restore', async () => {
+  const ide = await import('./ide_workbench');
+  const helpers = await import('../utils/ideClientHelpers');
+  const root = process.cwd();
+
+  // 1. AST Symbols extraction across TypeScript, Rust, Python
+  const tsSyms = ide.extractIdeSymbols(
+    'export interface DemoCfg { ok: boolean }\nexport async function runAudit() {}\nexport const Helper = () => 1;\nclass Engine {}\n',
+    'typescript',
+  );
+  assert.equal(tsSyms.length, 4);
+  assert.equal(tsSyms[0].name, 'DemoCfg');
+  assert.equal(tsSyms[1].name, 'runAudit');
+  assert.equal(tsSyms[1].line, 2);
+
+  const rsSyms = ide.extractIdeSymbols('pub struct Vault {}\npub fn seal_key() -> bool { true }\n', 'rust');
+  assert.equal(rsSyms.length, 2);
+  assert.equal(rsSyms[0].kind, 'struct');
+
+  const pySyms = ide.extractIdeSymbols('class Trainer:\n  pass\ndef compile_trace():\n  return True\n', 'python');
+  assert.equal(pySyms.length, 2);
+
+  // 2. Inline Diff engine & client helper
+  const d1 = ide.computeInlineDiffLines('line1\nline2\nline3', 'line1\nline2_mod\nline2_extra\nline3');
+  assert.equal(d1.removed, 1);
+  assert.equal(d1.added, 2);
+  const d2 = helpers.buildClientInlineDiff('a\nb', 'a\nb_changed');
+  assert.equal(d2.added, 1);
+  assert.equal(d2.removed, 1);
+
+  // 3. Diagnostic jump links parser (tsc + rg formats)
+  const links = helpers.extractDiagnosticLinks(
+    'src/engine/ide_workbench.ts(349,57): error TS2339\nserver/remoteBridgeServer.ts:929: // ws upgrade\n',
+  );
+  assert.equal(links.length, 2);
+  assert.equal(links[0].file, 'src/engine/ide_workbench.ts');
+  assert.equal(links[0].line, 349);
+  assert.equal(links[1].file, 'server/remoteBridgeServer.ts');
+  assert.equal(links[1].line, 929);
+
+  // 4. Real project search & Git status
+  const search = ide.searchIdeWorkspace(root, 'extractIdeSymbols', 'src/engine', 20);
+  assert.ok(search.filesScanned >= 1);
+  assert.ok(search.matches.some((m) => m.file.includes('ide_workbench.ts')));
+
+  const gitSt = await ide.getIdeGitStatus(root);
+  assert.equal(typeof gitSt.branch, 'string');
+  assert.equal(Array.isArray(gitSt.changedFiles), true);
+  assert.equal(Array.isArray(gitSt.recentCommits), true);
+
+  // 5. Safe CAS delete + restore in isolated temp dir + protected file guard
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-ide-del-'));
+  try {
+    ide.createIdeFile(tmpDir, 'src/temp_module.ts', 'export const x = 42;\n');
+    const del = ide.deleteIdeFileWithBackup(tmpDir, 'src/temp_module.ts');
+    assert.ok(del.backupId.startsWith('ide-del-'));
+    assert.equal(fs.existsSync(path.join(tmpDir, 'src/temp_module.ts')), false);
+
+    // Restore deleted file directly from CAS backup
+    ide.restoreIdeBackup(tmpDir, del.backupId);
+    const restored = ide.readIdeFile(tmpDir, 'src/temp_module.ts');
+    assert.equal(restored.content, 'export const x = 42;\n');
+
+    // Protected files cannot be deleted
+    fs.writeFileSync(path.join(tmpDir, 'package.json'), '{}', 'utf-8');
+    assert.throws(() => ide.deleteIdeFileWithBackup(tmpDir, 'package.json'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Mobile Agent Control Helpers: unified diff parser, follow-up chips, keybar, badges & notification summary', async () => {
+  const mob = await import('./mobile_control_helpers');
+
+  // 1. Unified diff parser with line numbers
+  const sampleDiff = [
+    'diff --git a/src/app.ts b/src/app.ts',
+    '--- a/src/app.ts',
+    '+++ b/src/app.ts',
+    '@@ -10,3 +10,4 @@ export function run() {',
+    ' const a = 1;',
+    '-const b = 2;',
+    '+const b = 3;',
+    '+const c = 4;',
+    ' return a + b;',
+  ].join('\n');
+  const parsed = mob.parseUnifiedDiffLines(sampleDiff);
+  assert.equal(parsed.hunksCount, 1);
+  assert.equal(parsed.addedCount, 2);
+  assert.equal(parsed.removedCount, 1);
+  const delLine = parsed.lines.find((l) => l.kind === 'del');
+  const addLines = parsed.lines.filter((l) => l.kind === 'add');
+  assert.equal(delLine?.oldLine, 11);
+  assert.equal(addLines[0]?.newLine, 11);
+  assert.equal(addLines[1]?.newLine, 12);
+
+  // 2. Empty diff edge case
+  assert.deepEqual(mob.parseUnifiedDiffLines(''), { lines: [], addedCount: 0, removedCount: 0, hunksCount: 0 });
+
+  // 3. Contextual follow-up chips
+  const errChips = mob.buildMobileFollowUpChips('Ошибка HTTP 502 при обращении к upstream', 'antigravity');
+  assert.ok(errChips.length >= 2 && errChips.length <= 3);
+  assert.ok(errChips.some((c) => c.label.includes('причину') || c.label.includes('тестами')));
+  const planChips = mob.buildMobileFollowUpChips('Сформирован пошаговый план Phase 1 DAG', 'opencode');
+  assert.ok(planChips.some((c) => c.label === 'Выполнить план'));
+
+  // 4. Terminal keybar sanity
+  assert.ok(mob.MOBILE_TERMINAL_KEYBAR.length >= 8);
+  assert.ok(mob.MOBILE_TERMINAL_KEYBAR.some((k) => k.id === 'ctrl-c' && k.action === 'interrupt'));
+  assert.ok(mob.MOBILE_TERMINAL_KEYBAR.some((k) => k.id === 'hist-up' && k.action === 'history_up'));
+  assert.ok(mob.MOBILE_TERMINAL_KEYBAR.some((k) => k.id === 'git-st' && k.action === 'run'));
+
+  // 5. Session badges & diff stats
+  const badges = mob.computeMobileSessionBadges(
+    [
+      { status: 'running', diffProposals: [{ status: 'pending' }, { status: 'applied' }], promptQueue: ['a', 'b'] },
+      { status: 'idle', diffProposals: [{ status: 'pending' }], promptQueue: [] },
+    ],
+    3,
+  );
+  assert.equal(badges.runningCount, 1);
+  assert.equal(badges.pendingDiffsCount, 2);
+  assert.equal(badges.queuedPromptsCount, 2);
+  assert.equal(badges.waitingHitlCount, 3);
+  assert.equal(badges.totalAttentionCount, 5);
+
+  const stats = mob.buildCompactDiffStats([
+    { status: 'pending', addedLines: 10, removedLines: 3 },
+    { status: 'applied', addedLines: 50, removedLines: 20 },
+    { status: 'pending', addedLines: 4, removedLines: 1 },
+  ]);
+  assert.deepEqual(stats, { pending: 2, added: 14, removed: 4 });
+
+  // 6. Safe notification summary truncation
+  const note = mob.formatNotificationSummary('  Агент   завершил  ', 'x'.repeat(220), 60);
+  assert.equal(note.title, 'Агент завершил');
+  assert.equal(note.body.length, 60);
+  assert.ok(note.body.endsWith('…'));
+});
+
+test('Agent Markdown parser & queue removal: fenced code blocks, headings, lists, inline tokens, file:line refs & removeQueuedPromptAt', async () => {
+  const md = await import('./agent_markdown');
+  const bridge = await import('./remote_agent_bridge');
+
+  const sample = [
+    '## План правки',
+    'Проверьте **важный** файл `src/engine/agent_markdown.ts:12` и server/remoteBridgeServer.ts:928.',
+    '- Первый пункт',
+    '- Второй пункт',
+    '1. Запустить сборку',
+    '2. Проверить UI',
+    '```ts',
+    'export const ok = true;',
+    '```',
+  ].join('\n');
+
+  const blocks = md.parseMarkdownBlocks(sample);
+  assert.equal(blocks[0]?.type, 'heading');
+  if (blocks[0]?.type === 'heading') {
+    assert.equal(blocks[0].level, 2);
+    assert.equal(blocks[0].text, 'План правки');
+  }
+  assert.equal(blocks[1]?.type, 'paragraph');
+  assert.equal(blocks[2]?.type, 'list');
+  if (blocks[2]?.type === 'list') {
+    assert.equal(blocks[2].ordered, false);
+    assert.deepEqual(blocks[2].items, ['Первый пункт', 'Второй пункт']);
+  }
+  assert.equal(blocks[3]?.type, 'list');
+  if (blocks[3]?.type === 'list') {
+    assert.equal(blocks[3].ordered, true);
+    assert.equal(blocks[3].items.length, 2);
+  }
+  assert.equal(blocks[4]?.type, 'code');
+  if (blocks[4]?.type === 'code') {
+    assert.equal(blocks[4].lang, 'ts');
+    assert.equal(blocks[4].content, 'export const ok = true;');
+  }
+
+  const inline = md.parseInlineTokens('Файл **core** в `src/engine/agent_markdown.ts:12`, src/components/MobileApkView.tsx:196 и server/remoteBridgeServer.ts:928.');
+  assert.ok(inline.some((t) => t.type === 'bold' && t.text === 'core'));
+  assert.ok(inline.some((t) => t.type === 'code' && t.text === 'src/engine/agent_markdown.ts:12'));
+  const tsxRef = inline.find((t) => t.type === 'file_ref' && t.path === 'src/components/MobileApkView.tsx');
+  assert.ok(tsxRef && tsxRef.type === 'file_ref' && tsxRef.line === 196);
+  const plainRef = inline.find((t) => t.type === 'file_ref' && t.path === 'server/remoteBridgeServer.ts');
+  assert.ok(plainRef && plainRef.type === 'file_ref' && plainRef.line === 928);
+
+  const uniqueRefs = md.extractUniqueFileRefs(sample);
+  assert.equal(uniqueRefs.length, 2);
+  assert.equal(uniqueRefs[0].path, 'src/engine/agent_markdown.ts');
+  assert.equal(uniqueRefs[0].line, 12);
+
+  // removeQueuedPromptAt (valid index & out-of-bounds no-op)
+  const st = bridge.createInitialRemoteBridgeState(process.cwd());
+  const sid = st.sessions[0].id;
+  bridge.enqueueSessionPrompt(st, sid, 'first task');
+  bridge.enqueueSessionPrompt(st, sid, 'second task');
+  bridge.enqueueSessionPrompt(st, sid, 'third task');
+  const resValid = bridge.removeQueuedPromptAt(st, sid, 1);
+  assert.ok(resValid);
+  assert.deepEqual(resValid.promptQueue, ['first task', 'third task']);
+  const resOob = bridge.removeQueuedPromptAt(st, sid, 99);
+  assert.ok(resOob);
+  assert.deepEqual(resOob.promptQueue, ['first task', 'third task']);
+});
+
+test('Autonomous agent edit helpers & real isolated git stage/unstage/commit lifecycle', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const helpers = await import('./agent_edit_helpers');
+  const ide = await import('./ide_workbench');
+
+  // 1. Surgical edit checks
+  const orig = 'export function add(a: number, b: number) {\n  return a - b;\n}\n';
+  const okEdit = helpers.applySurgicalEdit(orig, 'return a - b;', 'return a + b;');
+  assert.equal(okEdit.ok, true);
+  assert.equal(okEdit.matchCount, 1);
+  assert.ok(okEdit.content.includes('return a + b;'));
+
+  const crlfOrig = 'const x = 1;\r\nconst y = 2;\r\n';
+  const crlfEdit = helpers.applySurgicalEdit(crlfOrig, 'const y = 2;', 'const y = 3;');
+  assert.equal(crlfEdit.ok, true);
+  assert.equal(crlfEdit.content, 'const x = 1;\r\nconst y = 3;\r\n');
+
+  assert.equal(helpers.applySurgicalEdit(orig, '', 'x').ok, false);
+  assert.equal(helpers.applySurgicalEdit(orig, 'not present', 'x').ok, false);
+  assert.equal(helpers.applySurgicalEdit('dup dup', 'dup', 'one').ok, false);
+  assert.equal(helpers.applySurgicalEdit(orig, 'return a - b;', 'return a - b;').ok, false);
+
+  // 2. /diff argument parsing
+  assert.deepEqual(helpers.parseDiffCommandArgs('server/remoteBridgeServer.ts проверь ошибки WS'), {
+    filePath: 'server/remoteBridgeServer.ts',
+    instruction: 'проверь ошибки WS',
+  });
+  assert.deepEqual(helpers.parseDiffCommandArgs('package.json'), {
+    filePath: 'package.json',
+    instruction: '',
+  });
+  assert.deepEqual(helpers.parseDiffCommandArgs('   '), {
+    filePath: '',
+    instruction: '',
+  });
+
+  // 3. Git commit message validation
+  assert.equal(helpers.sanitizeGitCommitMessage('feat: real agent loop').ok, true);
+  assert.equal(helpers.sanitizeGitCommitMessage('   ').ok, false);
+  assert.equal(helpers.sanitizeGitCommitMessage('a'.repeat(501)).ok, false);
+
+  // 4. Isolated temp git repo stage / unstage / status / commit
+  const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-git-stage-'));
+  try {
+    execFileSync('git', ['init'], { cwd: tmpRepo });
+    execFileSync('git', ['config', 'user.email', 'test@omniagents.local'], { cwd: tmpRepo });
+    execFileSync('git', ['config', 'user.name', 'Omni Test'], { cwd: tmpRepo });
+    fs.mkdirSync(path.join(tmpRepo, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(tmpRepo, 'src', 'hello.ts'), 'export const hello = 1;\n', 'utf-8');
+
+    const stInitial = await ide.getIdeGitStatus(tmpRepo);
+    assert.equal(stInitial.available, true);
+    assert.equal(stInitial.clean, false);
+    assert.equal(stInitial.stagedCount, 0);
+
+    await ide.stageIdeGitFiles(tmpRepo, ['src/hello.ts']);
+    const stStaged = await ide.getIdeGitStatus(tmpRepo);
+    assert.equal(stStaged.stagedCount, 1);
+    assert.equal(stStaged.changedFiles[0]?.staged, true);
+
+    await ide.unstageIdeGitFiles(tmpRepo, ['src/hello.ts']);
+    const stUnstaged = await ide.getIdeGitStatus(tmpRepo);
+    assert.equal(stUnstaged.stagedCount, 0);
+
+    await ide.stageIdeGitFiles(tmpRepo, ['src/hello.ts']);
+    const commitRes = await ide.commitIdeGitChanges(tmpRepo, 'feat: initial test commit');
+    assert.equal(commitRes.ok, true);
+    assert.ok(commitRes.hash.length >= 4);
+
+    const stClean = await ide.getIdeGitStatus(tmpRepo);
+    assert.equal(stClean.clean, true);
+    assert.equal(stClean.recentCommits[0]?.message, 'feat: initial test commit');
+  } finally {
+    fs.rmSync(tmpRepo, { recursive: true, force: true });
+  }
+});

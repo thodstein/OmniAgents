@@ -1,0 +1,1539 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Bot,
+  ChevronDown,
+  ChevronRight,
+  Code2,
+  FileCode2,
+  FileDiff,
+  FilePlus2,
+  Folder,
+  FolderOpen,
+  GitBranch,
+  History,
+  ListTree,
+  Play,
+  RefreshCw,
+  Replace,
+  RotateCcw,
+  Save,
+  Search,
+  Send,
+  Terminal,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { apiDelete, apiGet, apiPost, apiPut } from '../api/client';
+import { buildClientInlineDiff, extractDiagnosticLinks } from '../utils/ideClientHelpers';
+
+export interface IdeTreeNode {
+  name: string;
+  path: string;
+  type: 'dir' | 'file';
+  bytes?: number;
+  ext?: string;
+  children?: IdeTreeNode[];
+}
+
+interface IdeFileDoc {
+  path: string;
+  content: string;
+  bytes: number;
+  lines: number;
+  blake3: string;
+  mtime: string;
+  language: string;
+}
+
+interface IdeBackupItem {
+  backupId: string;
+  path: string;
+  previousBlake3: string;
+  nextBlake3: string;
+  addedLines: number;
+  removedLines: number;
+  createdAt: string;
+  bytes: number;
+}
+
+interface IdeSymbolItem {
+  name: string;
+  kind: 'function' | 'class' | 'interface' | 'type' | 'const' | 'struct' | 'method';
+  line: number;
+  exported: boolean;
+}
+
+interface IdeSearchHit {
+  file: string;
+  line: number;
+  column: number;
+  text: string;
+}
+
+interface IdeGitStatus {
+  available: boolean;
+  branch: string;
+  clean: boolean;
+  changedFiles: Array<{ status: string; path: string }>;
+  recentCommits: Array<{ hash: string; message: string; when: string }>;
+  error?: string;
+}
+
+interface OpenEditorTab {
+  path: string;
+  savedContent: string;
+  draftContent: string;
+  language: string;
+  blake3: string;
+  bytes: number;
+  lines: number;
+  backups: IdeBackupItem[];
+  symbols: IdeSymbolItem[];
+}
+
+interface RunnerLogItem {
+  id: string;
+  command: string;
+  ok: boolean;
+  allowed: boolean;
+  exitCode: number;
+  durationMs: number;
+  stdout: string;
+  stderr: string;
+  ts: string;
+}
+
+interface WorkspaceIdeViewProps {
+  initialFilePath?: string;
+  onSendFileToAgent: (filePath: string) => Promise<void> | void;
+  onRefreshState: () => Promise<void>;
+}
+
+const PRESET_RUN_COMMANDS = [
+  { label: 'npm run lint', cmd: 'npm run lint', desc: 'Проверка типов TypeScript' },
+  { label: 'npm test', cmd: 'npm test', desc: 'Запуск всех юнит-тестов' },
+  { label: 'gitleaks src', cmd: 'gitleaks src', desc: 'Сканер секретов' },
+  { label: 'rg /ws/remote', cmd: 'rg /ws/remote', desc: 'Поиск по коду' },
+  { label: 'fd engine', cmd: 'fd engine', desc: 'Поиск модулей' },
+  { label: 'node -v', cmd: 'node -v', desc: 'Версия Node.js' },
+];
+
+const PROTECTED_FILES = new Set([
+  'package.json',
+  'package-lock.json',
+  'server.ts',
+  'tsconfig.json',
+  'vite.config.ts',
+  'index.html',
+  'metadata.json',
+  'src/App.tsx',
+  'src/main.tsx',
+]);
+
+function filterTree(nodes: IdeTreeNode[], q: string): IdeTreeNode[] {
+  if (!q) return nodes;
+  const out: IdeTreeNode[] = [];
+  for (const n of nodes) {
+    if (n.type === 'file') {
+      if (n.name.toLowerCase().includes(q) || n.path.toLowerCase().includes(q)) {
+        out.push(n);
+      }
+    } else if (n.children) {
+      const sub = filterTree(n.children, q);
+      if (sub.length > 0 || n.name.toLowerCase().includes(q)) {
+        out.push({ ...n, children: sub });
+      }
+    }
+  }
+  return out;
+}
+
+export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
+  initialFilePath,
+  onSendFileToAgent,
+  onRefreshState,
+}) => {
+  // Left Sidebar Mode: Files | Project Search | Git Source Control
+  const [sidebarMode, setSidebarMode] = useState<'files' | 'search' | 'git'>('files');
+
+  const [tree, setTree] = useState<IdeTreeNode[]>([]);
+  const [treeLoading, setTreeLoading] = useState(false);
+  const [treeFilter, setTreeFilter] = useState('');
+  const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({
+    src: true,
+    'src/components': true,
+    'src/engine': true,
+    server: true,
+  });
+
+  // Project-Wide Search (rg)
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchSubDir, setSearchSubDir] = useState('');
+  const [searchBusy, setSearchBusy] = useState(false);
+  const [searchHits, setSearchHits] = useState<IdeSearchHit[]>([]);
+  const [searchScanned, setSearchScanned] = useState(0);
+
+  // Git Source Control
+  const [gitStatus, setGitStatus] = useState<IdeGitStatus | null>(null);
+  const [gitLoading, setGitLoading] = useState(false);
+  const [gitDiffPreview, setGitDiffPreview] = useState<{ path: string; diff: string } | null>(null);
+
+  // Multi-tab real code editor
+  const [tabs, setTabs] = useState<OpenEditorTab[]>([]);
+  const [activePath, setActivePath] = useState<string>('');
+  const [editorMode, setEditorMode] = useState<'code' | 'diff'>('code');
+  const [saving, setSaving] = useState(false);
+  const [sendingDiff, setSendingDiff] = useState(false);
+  const [showBackups, setShowBackups] = useState(false);
+  const [showSymbols, setShowSymbols] = useState(false);
+  const [showFindBar, setShowFindBar] = useState(false);
+  const [findText, setFindText] = useState('');
+  const [replaceText, setReplaceText] = useState('');
+  const [highlightedLine, setHighlightedLine] = useState<number | null>(null);
+  const [confirmDeletePath, setConfirmDeletePath] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // New file inline creator
+  const [creatingFile, setCreatingFile] = useState(false);
+  const [newFilePath, setNewFilePath] = useState('src/utils/new_helper.ts');
+  const [creatingBusy, setCreatingBusy] = useState(false);
+
+  // Live Command Runner
+  const [runnerCmd, setRunnerCmd] = useState('npm run lint');
+  const [runnerBusy, setRunnerBusy] = useState(false);
+  const [runnerLogs, setRunnerLogs] = useState<RunnerLogItem[]>([]);
+
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const gutterRef = useRef<HTMLDivElement | null>(null);
+  const pendingJumpLineRef = useRef<number | null>(null);
+
+  const loadTree = useCallback(async () => {
+    setTreeLoading(true);
+    try {
+      const res = await apiGet<{ ok: boolean; tree: IdeTreeNode[] }>('/api/ide/tree');
+      setTree(res.tree ?? []);
+    } catch (err) {
+      setNotice(`Ошибка чтения дерева проекта: ${(err as Error).message}`);
+    } finally {
+      setTreeLoading(false);
+    }
+  }, []);
+
+  const loadGitStatus = useCallback(async () => {
+    setGitLoading(true);
+    try {
+      const res = await apiGet<IdeGitStatus & { ok: boolean }>('/api/ide/git/status');
+      setGitStatus(res);
+    } catch (err) {
+      setNotice(`Не удалось прочитать статус Git: ${(err as Error).message}`);
+    } finally {
+      setGitLoading(false);
+    }
+  }, []);
+
+  const jumpToLine = useCallback((lineNo: number, contentOverride?: string) => {
+    const safeLine = Math.max(1, Math.floor(lineNo));
+    setEditorMode('code');
+    setHighlightedLine(safeLine);
+    window.requestAnimationFrame(() => {
+      const ta = textareaRef.current;
+      if (!ta) return;
+      const text = contentOverride ?? ta.value;
+      const lines = text.split('\n');
+      let charIdx = 0;
+      for (let i = 0; i < Math.min(safeLine - 1, lines.length); i++) {
+        charIdx += lines[i].length + 1;
+      }
+      const lineLen = lines[Math.min(safeLine - 1, lines.length - 1)]?.length ?? 0;
+      ta.focus();
+      ta.setSelectionRange(charIdx, charIdx + lineLen);
+      const scrollY = Math.max(0, (safeLine - 5) * 24);
+      ta.scrollTop = scrollY;
+      if (gutterRef.current) gutterRef.current.scrollTop = scrollY;
+    });
+  }, []);
+
+  const openFile = useCallback(
+    async (relPath: string, targetLine?: number) => {
+      const clean = relPath.trim();
+      if (!clean) return;
+      const existing = tabs.find((t) => t.path === clean);
+      if (existing) {
+        setActivePath(clean);
+        if (targetLine) {
+          jumpToLine(targetLine, existing.draftContent);
+        }
+        return;
+      }
+      try {
+        const res = await apiGet<{
+          ok: boolean;
+          file: IdeFileDoc;
+          backups: IdeBackupItem[];
+          symbols?: IdeSymbolItem[];
+        }>(`/api/ide/file?path=${encodeURIComponent(clean)}`);
+        const nextTab: OpenEditorTab = {
+          path: res.file.path,
+          savedContent: res.file.content,
+          draftContent: res.file.content,
+          language: res.file.language,
+          blake3: res.file.blake3,
+          bytes: res.file.bytes,
+          lines: res.file.lines,
+          backups: res.backups ?? [],
+          symbols: res.symbols ?? [],
+        };
+        setTabs((prev) => [...prev.filter((t) => t.path !== nextTab.path), nextTab]);
+        setActivePath(nextTab.path);
+        setEditorMode('code');
+        setNotice(null);
+        if (targetLine) {
+          pendingJumpLineRef.current = targetLine;
+        }
+      } catch (err) {
+        setNotice(`Не удалось открыть файл ${clean}: ${(err as Error).message}`);
+      }
+    },
+    [tabs, jumpToLine],
+  );
+
+  useEffect(() => {
+    void loadTree();
+  }, [loadTree]);
+
+  useEffect(() => {
+    if (sidebarMode === 'git' && !gitStatus) {
+      void loadGitStatus();
+    }
+  }, [sidebarMode, gitStatus, loadGitStatus]);
+
+  useEffect(() => {
+    if (initialFilePath) {
+      void openFile(initialFilePath);
+    } else if (tabs.length === 0) {
+      void openFile('package.json');
+    }
+  }, [initialFilePath]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const activeTab = useMemo(
+    () => tabs.find((t) => t.path === activePath) ?? tabs[0] ?? null,
+    [tabs, activePath],
+  );
+
+  // Execute deferred line jump after newly opened tab renders, and keep gutter scroll synced
+  useEffect(() => {
+    if (activeTab && pendingJumpLineRef.current !== null) {
+      const target = pendingJumpLineRef.current;
+      pendingJumpLineRef.current = null;
+      jumpToLine(target, activeTab.draftContent);
+      return;
+    }
+    if (editorMode === 'code' && gutterRef.current && textareaRef.current) {
+      gutterRef.current.scrollTop = textareaRef.current.scrollTop;
+    }
+  }, [activeTab, editorMode, jumpToLine]);
+
+  const isDirty = activeTab ? activeTab.draftContent !== activeTab.savedContent : false;
+
+  const inlineDiff = useMemo(() => {
+    if (!activeTab) return { lines: [], added: 0, removed: 0 };
+    return buildClientInlineDiff(activeTab.savedContent, activeTab.draftContent);
+  }, [activeTab]);
+
+  const findMatchCount = useMemo(() => {
+    if (!activeTab || !findText) return 0;
+    const escaped = findText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const matches = activeTab.draftContent.match(new RegExp(escaped, 'gi'));
+    return matches ? matches.length : 0;
+  }, [activeTab, findText]);
+
+  const handleDraftChange = (val: string) => {
+    if (!activeTab) return;
+    setTabs((prev) =>
+      prev.map((t) =>
+        t.path === activeTab.path
+          ? { ...t, draftContent: val, lines: val.split('\n').length }
+          : t,
+      ),
+    );
+  };
+
+  const handleSaveActive = useCallback(async () => {
+    if (!activeTab || saving || activeTab.draftContent === activeTab.savedContent) return;
+    setSaving(true);
+    try {
+      const res = await apiPut<{
+        ok: boolean;
+        saved: {
+          path: string;
+          bytes: number;
+          lines: number;
+          blake3: string;
+          backupId: string;
+          addedLines: number;
+          removedLines: number;
+        };
+        backups: IdeBackupItem[];
+        symbols?: IdeSymbolItem[];
+      }>('/api/ide/file', {
+        path: activeTab.path,
+        content: activeTab.draftContent,
+      });
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.path === activeTab.path
+            ? {
+                ...t,
+                savedContent: activeTab.draftContent,
+                blake3: res.saved.blake3,
+                bytes: res.saved.bytes,
+                lines: res.saved.lines,
+                backups: res.backups ?? t.backups,
+                symbols: res.symbols ?? t.symbols,
+              }
+            : t,
+        ),
+      );
+      setNotice(
+        `Сохранено на диск: ${res.saved.path} (+${res.saved.addedLines}/-${res.saved.removedLines} · BLAKE3 ${res.saved.blake3.slice(0, 10)} · бэкап создан).`,
+      );
+      if (sidebarMode === 'git') void loadGitStatus();
+      void onRefreshState();
+    } catch (err) {
+      setNotice(`Ошибка сохранения: ${(err as Error).message}`);
+    } finally {
+      setSaving(false);
+    }
+  }, [activeTab, saving, onRefreshState, sidebarMode, loadGitStatus]);
+
+  // Keyboard shortcuts: Ctrl+S (save), Ctrl+F (in-file find)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        if (activeTab && activeTab.draftContent !== activeTab.savedContent) {
+          e.preventDefault();
+          void handleSaveActive();
+        }
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        if (activeTab) {
+          e.preventDefault();
+          setShowFindBar(true);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [activeTab, handleSaveActive]);
+
+  const handleRevertUnsaved = () => {
+    if (!activeTab) return;
+    setTabs((prev) =>
+      prev.map((t) =>
+        t.path === activeTab.path
+          ? { ...t, draftContent: t.savedContent, lines: t.savedContent.split('\n').length }
+          : t,
+      ),
+    );
+    setEditorMode('code');
+    setNotice(`Несохранённые правки в ${activeTab.path} отменены.`);
+  };
+
+  const handleProposeDiffToAgent = async () => {
+    if (!activeTab || !isDirty || sendingDiff) return;
+    setSendingDiff(true);
+    try {
+      await apiPost<{ ok: boolean }>('/api/ide/propose-diff', {
+        filePath: activeTab.path,
+        proposedContent: activeTab.draftContent,
+        title: `Правка IDE: ${activeTab.path} (+${inlineDiff.added}/-${inlineDiff.removed})`,
+      });
+      setNotice(`Diff-патч для ${activeTab.path} отправлен в очередь утверждения агента.`);
+      void onRefreshState();
+    } catch (err) {
+      setNotice(`Не удалось отправить Diff агенту: ${(err as Error).message}`);
+    } finally {
+      setSendingDiff(false);
+    }
+  };
+
+  const handleRestoreBackup = async (backupId: string) => {
+    if (!activeTab) return;
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        file: IdeFileDoc;
+        backups: IdeBackupItem[];
+        symbols?: IdeSymbolItem[];
+      }>('/api/ide/file/restore', { backupId });
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.path === res.file.path
+            ? {
+                ...t,
+                savedContent: res.file.content,
+                draftContent: res.file.content,
+                blake3: res.file.blake3,
+                bytes: res.file.bytes,
+                lines: res.file.lines,
+                backups: res.backups ?? t.backups,
+                symbols: res.symbols ?? t.symbols,
+              }
+            : t,
+        ),
+      );
+      setShowBackups(false);
+      setEditorMode('code');
+      setNotice(`Файл ${res.file.path} восстановлен из CAS-бэкапа (${res.file.blake3.slice(0, 10)}).`);
+    } catch (err) {
+      setNotice(`Ошибка восстановления: ${(err as Error).message}`);
+    }
+  };
+
+  const handleCreateNewFile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newFilePath.trim();
+    if (!clean || creatingBusy) return;
+    setCreatingBusy(true);
+    try {
+      const res = await apiPost<{ ok: boolean; file: IdeFileDoc; symbols?: IdeSymbolItem[] }>(
+        '/api/ide/file/create',
+        {
+          path: clean,
+          content:
+            clean.endsWith('.ts') || clean.endsWith('.tsx')
+              ? `// Создано в OmniAgents IDE\nexport const createdAt = '${new Date().toISOString()}';\n`
+              : '',
+        },
+      );
+      setCreatingFile(false);
+      await loadTree();
+      const nextTab: OpenEditorTab = {
+        path: res.file.path,
+        savedContent: res.file.content,
+        draftContent: res.file.content,
+        language: res.file.language,
+        blake3: res.file.blake3,
+        bytes: res.file.bytes,
+        lines: res.file.lines,
+        backups: [],
+        symbols: res.symbols ?? [],
+      };
+      setTabs((prev) => [...prev.filter((t) => t.path !== nextTab.path), nextTab]);
+      setActivePath(nextTab.path);
+      setNotice(`Создан новый файл на диске: ${res.file.path}.`);
+    } catch (err) {
+      setNotice(`Не удалось создать файл: ${(err as Error).message}`);
+    } finally {
+      setCreatingBusy(false);
+    }
+  };
+
+  const handleDeleteFile = async (relPath: string) => {
+    try {
+      const res = await apiDelete<{ ok: boolean; deleted: { path: string; backupId: string } }>(
+        `/api/ide/file?path=${encodeURIComponent(relPath)}`,
+      );
+      setConfirmDeletePath(null);
+      handleCloseTab(relPath);
+      await loadTree();
+      setNotice(
+        `Файл ${res.deleted.path} удалён (создан CAS-бэкап ${res.deleted.backupId} для возможного восстановления).`,
+      );
+    } catch (err) {
+      setConfirmDeletePath(null);
+      setNotice(`Ошибка удаления: ${(err as Error).message}`);
+    }
+  };
+
+  const handleCloseTab = (pathToClose: string) => {
+    setTabs((prev) => {
+      const next = prev.filter((t) => t.path !== pathToClose);
+      if (activePath === pathToClose) {
+        setActivePath(next[next.length - 1]?.path ?? '');
+      }
+      return next;
+    });
+  };
+
+  const handleProjectSearch = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const q = searchQuery.trim();
+    if (!q || searchBusy) return;
+    setSearchBusy(true);
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        filesScanned: number;
+        matches: IdeSearchHit[];
+      }>('/api/ide/search', {
+        query: q,
+        subDir: searchSubDir.trim() || undefined,
+        maxMatches: 80,
+      });
+      setSearchHits(res.matches ?? []);
+      setSearchScanned(res.filesScanned ?? 0);
+    } catch (err) {
+      setNotice(`Ошибка поиска: ${(err as Error).message}`);
+    } finally {
+      setSearchBusy(false);
+    }
+  };
+
+  const handleInspectGitDiff = async (relPath?: string) => {
+    try {
+      const query = relPath ? `?path=${encodeURIComponent(relPath)}` : '';
+      const res = await apiGet<{ ok: boolean; path: string; diff: string }>(`/api/ide/git/diff${query}`);
+      setGitDiffPreview({ path: res.path, diff: res.diff });
+    } catch (err) {
+      setNotice(`Не удалось загрузить git diff: ${(err as Error).message}`);
+    }
+  };
+
+  const handleReplaceInFile = (replaceAll: boolean) => {
+    if (!activeTab || !findText) return;
+    const content = activeTab.draftContent;
+    if (replaceAll) {
+      const escaped = findText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const next = content.replace(new RegExp(escaped, 'g'), replaceText);
+      if (next !== content) {
+        handleDraftChange(next);
+        setNotice(`Выполнена замена всех вхождений «${findText}».`);
+      }
+    } else {
+      const idx = content.indexOf(findText);
+      if (idx >= 0) {
+        const next = content.slice(0, idx) + replaceText + content.slice(idx + findText.length);
+        handleDraftChange(next);
+        const targetLine = content.slice(0, idx).split('\n').length;
+        jumpToLine(targetLine, next);
+      }
+    }
+  };
+
+  const handleRunCommand = async (overrideCmd?: string) => {
+    const cmd = (overrideCmd ?? runnerCmd).trim();
+    if (!cmd || runnerBusy) return;
+    setRunnerCmd(cmd);
+    setRunnerBusy(true);
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        allowed: boolean;
+        command: string;
+        exitCode: number;
+        durationMs: number;
+        stdout: string;
+        stderr: string;
+      }>('/api/ide/run', { command: cmd });
+      setRunnerLogs((prev) =>
+        [
+          {
+            id: `run-${Date.now().toString(36)}`,
+            command: res.command || cmd,
+            ok: Boolean(res.ok),
+            allowed: Boolean(res.allowed),
+            exitCode: res.exitCode ?? 0,
+            durationMs: res.durationMs ?? 0,
+            stdout: res.stdout || '',
+            stderr: res.stderr || '',
+            ts: new Date().toLocaleTimeString('ru-RU'),
+          },
+          ...prev,
+        ].slice(0, 12),
+      );
+    } catch (err) {
+      setRunnerLogs((prev) =>
+        [
+          {
+            id: `run-${Date.now().toString(36)}`,
+            command: cmd,
+            ok: false,
+            allowed: false,
+            exitCode: 1,
+            durationMs: 0,
+            stdout: '',
+            stderr: (err as Error).message,
+            ts: new Date().toLocaleTimeString('ru-RU'),
+          },
+          ...prev,
+        ].slice(0, 12),
+      );
+    } finally {
+      setRunnerBusy(false);
+    }
+  };
+
+  const filteredTree = useMemo(
+    () => filterTree(tree, treeFilter.trim().toLowerCase()),
+    [tree, treeFilter],
+  );
+
+  const renderTreeNodes = (nodes: IdeTreeNode[], depth = 0) =>
+    nodes.map((node) => {
+      if (node.type === 'dir') {
+        const expanded = treeFilter.trim().length > 0 ? true : Boolean(expandedDirs[node.path]);
+        return (
+          <div key={node.path}>
+            <button
+              type="button"
+              onClick={() =>
+                setExpandedDirs((prev) => ({ ...prev, [node.path]: !prev[node.path] }))
+              }
+              style={{ paddingLeft: `${8 + depth * 12}px` }}
+              className="w-full py-1 pr-2 flex items-center gap-1.5 text-left text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/60"
+            >
+              {expanded ? (
+                <ChevronDown className="w-3 h-3 shrink-0 text-slate-400" />
+              ) : (
+                <ChevronRight className="w-3 h-3 shrink-0 text-slate-400" />
+              )}
+              {expanded ? (
+                <FolderOpen className="w-3.5 h-3.5 shrink-0 text-blue-500" />
+              ) : (
+                <Folder className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+              )}
+              <span className="truncate font-medium">{node.name}</span>
+            </button>
+            {expanded && node.children && renderTreeNodes(node.children, depth + 1)}
+          </div>
+        );
+      }
+      const isSelected = activeTab?.path === node.path;
+      const canDelete = !PROTECTED_FILES.has(node.path);
+      return (
+        <div
+          key={node.path}
+          style={{ paddingLeft: `${22 + depth * 12}px` }}
+          className={`group pr-1.5 flex items-center justify-between gap-1 text-xs font-mono transition-colors ${
+            isSelected
+              ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-medium'
+              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => void openFile(node.path)}
+            className="flex-1 min-w-0 py-1 flex items-center gap-1.5 text-left"
+          >
+            <FileCode2 className="w-3 h-3 shrink-0 opacity-70" />
+            <span className="truncate">{node.name}</span>
+          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            {typeof node.bytes === 'number' && (
+              <span className="text-[10px] text-slate-400 tabular-nums">
+                {node.bytes >= 1024 ? `${(node.bytes / 1024).toFixed(1)}K` : `${node.bytes}B`}
+              </span>
+            )}
+            {canDelete && (
+              <button
+                type="button"
+                aria-label={`Удалить ${node.path}`}
+                onClick={() => setConfirmDeletePath(node.path)}
+                className="opacity-0 group-hover:opacity-100 p-0.5 text-slate-400 hover:text-red-500 transition-opacity"
+              >
+                <Trash2 className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+        </div>
+      );
+    });
+
+  const lineCount = activeTab ? activeTab.draftContent.split('\n').length : 0;
+
+  return (
+    <div className="space-y-4">
+      {/* Top IDE Header */}
+      <section className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="min-w-0 space-y-0.5">
+          <h1 className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100">
+            Код и IDE Workbench
+          </h1>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Полноценная среда разработки: дерево файлов, поиск по кодовой базе, Git, символы AST, предпросмотр Diff, CAS-бэкапы и Live Runner.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setCreatingFile((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-500"
+          >
+            <FilePlus2 className="w-3.5 h-3.5" />
+            Новый файл
+          </button>
+          {activeTab && isDirty && (
+            <button
+              type="button"
+              disabled={sendingDiff}
+              onClick={() => void handleProposeDiffToAgent()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-emerald-500/50 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 disabled:opacity-40"
+            >
+              <Send className="w-3.5 h-3.5" />
+              {sendingDiff ? 'Отправляю…' : 'В Diff агента'}
+            </button>
+          )}
+          {activeTab && (
+            <button
+              type="button"
+              onClick={() => void onSendFileToAgent(activeTab.path)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-indigo-500/50 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50"
+            >
+              <Bot className="w-3.5 h-3.5" />
+              Обсудить с агентом (@файл)
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={!isDirty || saving}
+            onClick={() => void handleSaveActive()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-md bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-40"
+          >
+            <Save className="w-3.5 h-3.5" />
+            {saving ? 'Сохраняю…' : 'Сохранить (Ctrl+S)'}
+          </button>
+        </div>
+      </section>
+
+      {notice && (
+        <div
+          role="status"
+          className="px-4 py-2 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs text-slate-700 dark:text-slate-200"
+        >
+          <span>{notice}</span>
+          <button
+            type="button"
+            aria-label="Скрыть уведомление"
+            onClick={() => setNotice(null)}
+            className="text-slate-400 hover:text-slate-200"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {confirmDeletePath && (
+        <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-300 dark:border-red-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="text-red-800 dark:text-red-200 font-mono">
+            Удалить {confirmDeletePath}? Перед удалением будет создан CAS BLAKE3-бэкап.
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleDeleteFile(confirmDeletePath)}
+              className="px-3 py-1 rounded bg-red-600 hover:bg-red-700 text-white font-medium"
+            >
+              Подтвердить удаление
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmDeletePath(null)}
+              className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300"
+            >
+              Отмена
+            </button>
+          </div>
+        </div>
+      )}
+
+      {creatingFile && (
+        <form
+          onSubmit={(e) => void handleCreateNewFile(e)}
+          className="p-3.5 rounded-lg bg-white dark:bg-[#111827] border border-blue-300 dark:border-blue-800 flex flex-wrap items-center gap-2"
+        >
+          <input
+            type="text"
+            value={newFilePath}
+            onChange={(e) => setNewFilePath(e.target.value)}
+            placeholder="src/utils/my_module.ts"
+            className="flex-1 min-w-[220px] px-3 py-1.5 text-xs font-mono rounded-md bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+          />
+          <button
+            type="submit"
+            disabled={creatingBusy || !newFilePath.trim()}
+            className="px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium disabled:opacity-40"
+          >
+            Создать на диске
+          </button>
+          <button
+            type="button"
+            onClick={() => setCreatingFile(false)}
+            className="px-2.5 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300"
+          >
+            Отмена
+          </button>
+        </form>
+      )}
+
+      {/* Main Split IDE Layout: Explorer/Search/Git (3 cols) + Editor & Live Runner (9 cols) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+        {/* LEFT: 3-Mode Sidebar */}
+        <aside className="xl:col-span-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col">
+          {/* Sidebar Mode Switcher */}
+          <div className="grid grid-cols-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0E131F] text-xs font-medium">
+            <button
+              type="button"
+              onClick={() => setSidebarMode('files')}
+              className={`py-2 px-2 flex items-center justify-center gap-1 border-b-2 transition-colors ${
+                sidebarMode === 'files'
+                  ? 'border-blue-600 text-blue-600 dark:text-blue-400 bg-white dark:bg-[#111827]'
+                  : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+              }`}
+            >
+              <Folder className="w-3.5 h-3.5" />
+              Файлы
+            </button>
+            <button
+              type="button"
+              onClick={() => setSidebarMode('search')}
+              className={`py-2 px-2 flex items-center justify-center gap-1 border-b-2 transition-colors ${
+                sidebarMode === 'search'
+                  ? 'border-blue-600 text-blue-600 dark:text-blue-400 bg-white dark:bg-[#111827]'
+                  : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+              }`}
+            >
+              <Search className="w-3.5 h-3.5" />
+              Поиск
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSidebarMode('git');
+                void loadGitStatus();
+              }}
+              className={`py-2 px-2 flex items-center justify-center gap-1 border-b-2 transition-colors ${
+                sidebarMode === 'git'
+                  ? 'border-blue-600 text-blue-600 dark:text-blue-400 bg-white dark:bg-[#111827]'
+                  : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+              }`}
+            >
+              <GitBranch className="w-3.5 h-3.5" />
+              Git
+            </button>
+          </div>
+
+          {/* MODE 1: File Explorer */}
+          {sidebarMode === 'files' && (
+            <>
+              <div className="p-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center gap-1.5">
+                <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <input
+                  type="text"
+                  value={treeFilter}
+                  onChange={(e) => setTreeFilter(e.target.value)}
+                  placeholder="Фильтр файлов..."
+                  className="flex-1 min-w-0 bg-transparent text-xs text-slate-900 dark:text-slate-100 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => void loadTree()}
+                  aria-label="Обновить дерево проекта"
+                  className="p-1 rounded text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${treeLoading ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+              <div className="max-h-[600px] overflow-y-auto py-1">
+                {filteredTree.length === 0 ? (
+                  <div className="p-3 text-xs text-slate-500">
+                    {treeLoading ? 'Загрузка дерева файлов…' : 'Файлы не найдены.'}
+                  </div>
+                ) : (
+                  renderTreeNodes(filteredTree)
+                )}
+              </div>
+            </>
+          )}
+
+          {/* MODE 2: Project-Wide Code Search */}
+          {sidebarMode === 'search' && (
+            <div className="flex flex-col max-h-[640px]">
+              <form
+                onSubmit={(e) => void handleProjectSearch(e)}
+                className="p-2.5 border-b border-slate-200 dark:border-slate-800 space-y-2"
+              >
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Поиск по коду (например: useRemoteBridge)"
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 font-mono text-xs text-slate-900 dark:text-slate-100"
+                />
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={searchSubDir}
+                    onChange={(e) => setSearchSubDir(e.target.value)}
+                    placeholder="Папка (напр. src)"
+                    className="flex-1 min-w-0 px-2 py-1 rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 font-mono text-[11px] text-slate-900 dark:text-slate-100"
+                  />
+                  <button
+                    type="submit"
+                    disabled={searchBusy || !searchQuery.trim()}
+                    className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium disabled:opacity-40"
+                  >
+                    {searchBusy ? '…' : 'Найти'}
+                  </button>
+                </div>
+              </form>
+              <div className="px-2.5 py-1.5 text-[11px] font-mono text-slate-500 border-b border-slate-200 dark:border-slate-800 tabular-nums">
+                Найдено: {searchHits.length} {searchScanned > 0 ? `· проверено ${searchScanned} ф.` : ''}
+              </div>
+              <div className="flex-1 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800">
+                {searchHits.length === 0 ? (
+                  <div className="p-3 text-xs text-slate-500">
+                    Введите текст или имя функции для мгновенного поиска по всему проекту (rg).
+                  </div>
+                ) : (
+                  searchHits.map((hit, idx) => (
+                    <button
+                      key={`${hit.file}:${hit.line}:${idx}`}
+                      type="button"
+                      onClick={() => void openFile(hit.file, hit.line)}
+                      className="w-full px-2.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/60 space-y-0.5"
+                    >
+                      <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-blue-600 dark:text-blue-400">
+                        <span className="truncate">{hit.file}</span>
+                        <span className="shrink-0 tabular-nums text-slate-400">:{hit.line}</span>
+                      </div>
+                      <div className="font-mono text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                        {hit.text}
+                      </div>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* MODE 3: Real Git Source Control */}
+          {sidebarMode === 'git' && (
+            <div className="flex flex-col max-h-[640px]">
+              <div className="p-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1.5 font-mono text-xs text-slate-800 dark:text-slate-200 truncate">
+                  <GitBranch className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                  <span className="truncate">{gitStatus?.branch || 'загрузка…'}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void loadGitStatus()}
+                  aria-label="Обновить статус Git"
+                  className="p-1 rounded text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${gitLoading ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+
+              <div className="overflow-y-auto p-2.5 space-y-3 text-xs">
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">
+                      Изменения ({gitStatus?.changedFiles.length ?? 0})
+                    </span>
+                    {gitStatus && gitStatus.changedFiles.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void handleInspectGitDiff()}
+                        className="text-[11px] text-blue-600 dark:text-blue-400 hover:underline"
+                      >
+                        Весь diff
+                      </button>
+                    )}
+                  </div>
+                  {!gitStatus || gitStatus.changedFiles.length === 0 ? (
+                    <div className="text-[11px] text-slate-500">Рабочее дерево чистое.</div>
+                  ) : (
+                    <div className="space-y-1">
+                      {gitStatus.changedFiles.map((f) => (
+                        <div
+                          key={`${f.status}-${f.path}`}
+                          className="flex items-center justify-between gap-1.5 py-1 px-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800/60 font-mono text-[11px]"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => void openFile(f.path)}
+                            className="flex-1 min-w-0 text-left truncate text-slate-700 dark:text-slate-300"
+                          >
+                            <span className="text-amber-500 mr-1.5 font-semibold">{f.status}</span>
+                            {f.path}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleInspectGitDiff(f.path)}
+                            className="text-[10px] px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 text-slate-500 hover:text-blue-400 shrink-0"
+                          >
+                            diff
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {gitDiffPreview && (
+                  <div className="rounded border border-slate-200 dark:border-slate-800 bg-[#070B14] overflow-hidden">
+                    <div className="px-2 py-1 border-b border-slate-800 flex items-center justify-between text-[10px] font-mono text-slate-400">
+                      <span className="truncate">git diff: {gitDiffPreview.path}</span>
+                      <button
+                        type="button"
+                        onClick={() => setGitDiffPreview(null)}
+                        className="text-slate-400 hover:text-white"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                    <pre className="p-2 text-[10px] font-mono text-slate-200 max-h-48 overflow-auto whitespace-pre-wrap break-words">
+                      {gitDiffPreview.diff}
+                    </pre>
+                  </div>
+                )}
+
+                <div>
+                  <div className="font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                    Последние коммиты
+                  </div>
+                  {!gitStatus || gitStatus.recentCommits.length === 0 ? (
+                    <div className="text-[11px] text-slate-500">История коммитов недоступна.</div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {gitStatus.recentCommits.map((c) => (
+                        <div
+                          key={c.hash}
+                          className="p-1.5 rounded bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800/80 space-y-0.5"
+                        >
+                          <div className="flex items-center justify-between font-mono text-[10px] text-slate-500">
+                            <span className="text-blue-500">{c.hash}</span>
+                            <span>{c.when}</span>
+                          </div>
+                          <div className="text-[11px] text-slate-700 dark:text-slate-300 truncate">
+                            {c.message}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </aside>
+
+        {/* RIGHT: Multi-Tab Code Editor + Bottom Live Runner */}
+        <section className="xl:col-span-9 space-y-4">
+          <div className="rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col">
+            {/* Row 1: Open Editor Tabs Bar (dedicated horizontal scroll, zero overlap) */}
+            <div className="flex items-center gap-1 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0E131F] px-2 pt-1.5 overflow-x-auto">
+              {tabs.map((t) => {
+                const selected = t.path === activeTab?.path;
+                const tabDirty = t.draftContent !== t.savedContent;
+                return (
+                  <div
+                    key={t.path}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-t-md border-t border-x text-xs font-mono shrink-0 ${
+                      selected
+                        ? 'bg-white dark:bg-[#111827] border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 font-medium'
+                        : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActivePath(t.path);
+                        setHighlightedLine(null);
+                      }}
+                      className="truncate max-w-[200px]"
+                    >
+                      {t.path.split('/').pop()}
+                      {tabDirty ? ' *' : ''}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Закрыть ${t.path}`}
+                      onClick={() => handleCloseTab(t.path)}
+                      className="text-slate-400 hover:text-red-500"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Row 2: Active File Breadcrumb & Editor Controls Toolbar */}
+            {activeTab && (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] text-[11px] font-mono tabular-nums text-slate-500">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="truncate text-slate-700 dark:text-slate-300">{activeTab.path}</span>
+                  <span>·</span>
+                  <span className="shrink-0">{activeTab.lines} стр.</span>
+                  <span className="hidden sm:inline">·</span>
+                  <span className="hidden sm:inline shrink-0">{activeTab.blake3.slice(0, 10)}</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setEditorMode((m) => (m === 'code' ? 'diff' : 'code'))}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border ${
+                      editorMode === 'diff'
+                        ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                        : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-blue-500'
+                    }`}
+                  >
+                    {editorMode === 'diff' ? <Code2 className="w-3 h-3" /> : <FileDiff className="w-3 h-3" />}
+                    {editorMode === 'diff'
+                      ? 'Код'
+                      : isDirty
+                        ? `Diff (+${inlineDiff.added}/-${inlineDiff.removed})`
+                        : 'Diff'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowFindBar((v) => !v)}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border ${
+                      showFindBar
+                        ? 'border-blue-500 text-blue-600 dark:text-blue-400'
+                        : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-blue-500'
+                    }`}
+                  >
+                    <Replace className="w-3 h-3" />
+                    Замена
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowSymbols((v) => !v)}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border ${
+                      showSymbols
+                        ? 'border-indigo-500 text-indigo-600 dark:text-indigo-400'
+                        : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-500'
+                    }`}
+                  >
+                    <ListTree className="w-3 h-3" />
+                    Символы ({activeTab.symbols.length})
+                  </button>
+                  {isDirty && (
+                    <button
+                      type="button"
+                      onClick={handleRevertUnsaved}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 text-amber-600 dark:text-amber-400 hover:border-amber-500"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      Сбросить
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowBackups((v) => !v)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-500"
+                  >
+                    <History className="w-3 h-3" />
+                    Бэкапы ({activeTab.backups.length})
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* In-File Find & Replace Bar */}
+            {showFindBar && activeTab && (
+              <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B101B] flex flex-wrap items-center gap-2 text-xs">
+                <input
+                  type="text"
+                  value={findText}
+                  onChange={(e) => setFindText(e.target.value)}
+                  placeholder="Найти в файле..."
+                  className="px-2.5 py-1 rounded bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 font-mono text-xs text-slate-900 dark:text-slate-100 w-44"
+                />
+                <input
+                  type="text"
+                  value={replaceText}
+                  onChange={(e) => setReplaceText(e.target.value)}
+                  placeholder="Заменить на..."
+                  className="px-2.5 py-1 rounded bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 font-mono text-xs text-slate-900 dark:text-slate-100 w-44"
+                />
+                <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                  {findText ? `совпадений: ${findMatchCount}` : ''}
+                </span>
+                <button
+                  type="button"
+                  disabled={!findText || findMatchCount === 0}
+                  onClick={() => handleReplaceInFile(false)}
+                  className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 hover:border-blue-500 text-slate-700 dark:text-slate-200 disabled:opacity-40"
+                >
+                  Заменить
+                </button>
+                <button
+                  type="button"
+                  disabled={!findText || findMatchCount === 0}
+                  onClick={() => handleReplaceInFile(true)}
+                  className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-40"
+                >
+                  Все
+                </button>
+                <button
+                  type="button"
+                  aria-label="Закрыть поиск по файлу"
+                  onClick={() => setShowFindBar(false)}
+                  className="ml-auto text-slate-400 hover:text-slate-200"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {/* AST Symbols Outline Drawer */}
+            {showSymbols && activeTab && (
+              <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/70 space-y-1.5">
+                <div className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <span>Символы AST в {activeTab.path}</span>
+                  <span className="font-mono text-[11px] font-normal text-slate-500">
+                    {activeTab.language} · {activeTab.blake3.slice(0, 10)}
+                  </span>
+                </div>
+                {activeTab.symbols.length === 0 ? (
+                  <div className="text-xs text-slate-500">
+                    В этом файле не обнаружено функций, классов или интерфейсов.
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
+                    {activeTab.symbols.map((sym) => (
+                      <button
+                        key={`${sym.kind}-${sym.name}-${sym.line}`}
+                        type="button"
+                        onClick={() => jumpToLine(sym.line, activeTab.draftContent)}
+                        className="inline-flex items-center gap-1.5 px-2 py-1 rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-indigo-500 font-mono text-[11px] text-slate-700 dark:text-slate-200"
+                      >
+                        <span className="text-[10px] text-indigo-500 uppercase">{sym.kind.slice(0, 3)}</span>
+                        <span>{sym.name}</span>
+                        <span className="text-[10px] text-slate-400 tabular-nums">:{sym.line}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* CAS Backups Drawer */}
+            {showBackups && activeTab && (
+              <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/70 space-y-1.5">
+                <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  История автоматических CAS-бэкапов для {activeTab.path}
+                </div>
+                {activeTab.backups.length === 0 ? (
+                  <div className="text-xs text-slate-500">
+                    Бэкапы создаются автоматически при каждом сохранении файла (Ctrl+S).
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-md max-h-36 overflow-y-auto">
+                    {activeTab.backups.map((b) => (
+                      <div
+                        key={b.backupId}
+                        className="px-2.5 py-1.5 bg-white dark:bg-slate-950 flex items-center justify-between gap-2 text-[11px] font-mono"
+                      >
+                        <span className="truncate text-slate-600 dark:text-slate-300">
+                          {new Date(b.createdAt).toLocaleString('ru-RU')} · +{b.addedLines}/-{b.removedLines} · {b.previousBlake3.slice(0, 8)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleRestoreBackup(b.backupId)}
+                          className="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-sans shrink-0"
+                        >
+                          Восстановить
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Editor Surface OR Live Inline Diff Surface */}
+            {activeTab ? (
+              editorMode === 'diff' ? (
+                <div className="bg-[#0A0F1A] text-slate-100 h-[380px] overflow-auto font-mono text-xs leading-6">
+                  {inlineDiff.lines.length === 0 ? (
+                    <div className="h-full flex items-center justify-center text-slate-400">
+                      Нет несохранённых изменений в {activeTab.path} по сравнению с диском.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-900/60">
+                      {inlineDiff.lines.map((dl, idx) => (
+                        <div
+                          key={idx}
+                          className={`flex px-3 ${
+                            dl.type === 'add'
+                              ? 'bg-emerald-950/50 text-emerald-200'
+                              : dl.type === 'remove'
+                                ? 'bg-red-950/50 text-red-200'
+                                : 'text-slate-400'
+                          }`}
+                        >
+                          <span className="w-10 shrink-0 text-right pr-2 select-none text-slate-500 tabular-nums">
+                            {dl.oldLine ?? ''}
+                          </span>
+                          <span className="w-10 shrink-0 text-right pr-3 select-none text-slate-500 tabular-nums">
+                            {dl.newLine ?? ''}
+                          </span>
+                          <span className="w-4 shrink-0 select-none">
+                            {dl.type === 'add' ? '+' : dl.type === 'remove' ? '-' : ' '}
+                          </span>
+                          <span className="whitespace-pre flex-1">{dl.text}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="flex bg-[#0A0F1A] text-slate-100 h-[380px] overflow-hidden font-mono text-xs leading-6">
+                  <div
+                    ref={gutterRef}
+                    aria-hidden="true"
+                    className="w-12 shrink-0 py-3 pr-2.5 text-right text-slate-500 bg-[#080C14] border-r border-slate-800/80 select-none overflow-hidden tabular-nums"
+                  >
+                    {Array.from({ length: lineCount }, (_, idx) => {
+                      const ln = idx + 1;
+                      return (
+                        <div
+                          key={idx}
+                          className={highlightedLine === ln ? 'text-blue-400 font-bold' : undefined}
+                        >
+                          {ln}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <textarea
+                    ref={textareaRef}
+                    aria-label={`Редактор файла ${activeTab.path}`}
+                    spellCheck={false}
+                    value={activeTab.draftContent}
+                    onChange={(e) => handleDraftChange(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Tab') {
+                        e.preventDefault();
+                        const ta = e.currentTarget;
+                        const s = ta.selectionStart;
+                        const end = ta.selectionEnd;
+                        const nextVal =
+                          activeTab.draftContent.slice(0, s) + '  ' + activeTab.draftContent.slice(end);
+                        handleDraftChange(nextVal);
+                        window.requestAnimationFrame(() => {
+                          ta.setSelectionRange(s + 2, s + 2);
+                        });
+                      }
+                    }}
+                    onScroll={(e) => {
+                      if (gutterRef.current) {
+                        gutterRef.current.scrollTop = e.currentTarget.scrollTop;
+                      }
+                    }}
+                    className="flex-1 min-w-0 p-3 bg-transparent text-slate-100 resize-none focus:outline-none overflow-auto whitespace-pre"
+                  />
+                </div>
+              )
+            ) : (
+              <div className="h-[340px] flex items-center justify-center text-xs text-slate-500">
+                Выберите любой файл из дерева проекта слева для редактирования.
+              </div>
+            )}
+          </div>
+
+          {/* Real Live Build, Typecheck & Test Runner Console with Clickable File:Line Jumps */}
+          <div className="rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-hidden">
+            <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0E131F] flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                <Terminal className="w-3.5 h-3.5 text-emerald-500" />
+                Live Runner (Lint / Тесты / Поиск / Аудит)
+              </div>
+              <div className="flex flex-wrap items-center gap-1">
+                {PRESET_RUN_COMMANDS.map((p) => (
+                  <button
+                    key={p.cmd}
+                    type="button"
+                    title={p.desc}
+                    disabled={runnerBusy}
+                    onClick={() => void handleRunCommand(p.cmd)}
+                    className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-[11px] text-slate-700 dark:text-slate-300 hover:border-emerald-500 disabled:opacity-40"
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="p-3 space-y-2.5">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleRunCommand();
+                }}
+                className="flex gap-2"
+              >
+                <input
+                  type="text"
+                  value={runnerCmd}
+                  onChange={(e) => setRunnerCmd(e.target.value)}
+                  placeholder="npm run lint, npm test, rg <запрос>, gitleaks src..."
+                  className="flex-1 min-w-0 px-3 py-1.5 rounded-md bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 font-mono text-xs text-slate-900 dark:text-slate-100"
+                />
+                <button
+                  type="submit"
+                  disabled={runnerBusy || !runnerCmd.trim()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium disabled:opacity-40"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  {runnerBusy ? 'Выполняю…' : 'Запустить'}
+                </button>
+              </form>
+
+              <div className="p-3 rounded-md bg-[#060911] border border-slate-800 font-mono text-[11px] max-h-56 overflow-y-auto space-y-2.5">
+                {runnerLogs.length === 0 ? (
+                  <div className="text-slate-500">
+                    Нажмите «npm run lint», «npm test» или введите команду выше — вывод реального процесса появится здесь.
+                  </div>
+                ) : (
+                  runnerLogs.map((log) => {
+                    const links = extractDiagnosticLinks(`${log.stdout}\n${log.stderr}`, 8);
+                    return (
+                      <div key={log.id} className="space-y-1.5 pb-2 border-b border-slate-800/80 last:border-0">
+                        <div className="flex items-center justify-between gap-2 text-[10px]">
+                          <span className="text-emerald-400">$ {log.command}</span>
+                          <span className={log.ok ? 'text-emerald-400 tabular-nums' : 'text-red-400 tabular-nums'}>
+                            {log.ok ? 'OK' : `FAIL (${log.exitCode})`} · {log.durationMs} мс · {log.ts}
+                          </span>
+                        </div>
+                        {links.length > 0 && (
+                          <div className="flex flex-wrap gap-1">
+                            {links.map((lk) => (
+                              <button
+                                key={lk.label}
+                                type="button"
+                                onClick={() => void openFile(lk.file, lk.line)}
+                                className="px-1.5 py-0.5 rounded bg-blue-950/70 border border-blue-800/80 text-blue-300 hover:bg-blue-900 text-[10px]"
+                              >
+                                ↗ {lk.label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        {log.stdout && (
+                          <pre className="whitespace-pre-wrap break-words text-slate-200 leading-relaxed">
+                            {log.stdout}
+                          </pre>
+                        )}
+                        {log.stderr && (
+                          <pre className="whitespace-pre-wrap break-words text-amber-300 leading-relaxed">
+                            {log.stderr}
+                          </pre>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+};

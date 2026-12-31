@@ -1,0 +1,45 @@
+{
+  "id": "/?mode=mobile",
+  "name": "OmniAgents Mobile Frankenstein",
+  "short_name": "OmniMobile",
+  "description": "Полноэкранный мобильный клиент удалённого управления агентами Antigravity, OpenCode, Claude Code и OmniCoder.",
+  "start_url": "/?mode=mobile",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "theme_color": "#0B0F17",
+  "background_color": "#0B0F17",
+  "categories": ["developer", "productivity", "utilities"],
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Antigravity Mobile",
+      "short_name": "Antigravity",
+      "url": "/?mode=mobile&persona=antigravity_mobile"
+    },
+    {
+      "name": "OpenCode Mobile",
+      "short_name": "OpenCode",
+      "url": "/?mode=mobile&persona=opencode_mobile"
+    }
+  ]
+}

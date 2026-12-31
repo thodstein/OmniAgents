@@ -1,0 +1,404 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  Bot,
+  Check,
+  Minimize2,
+  PauseCircle,
+  Send,
+  ShieldAlert,
+  Smartphone,
+  Terminal,
+  Wifi,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import { apiPost, type OmniAppState } from '../api/client';
+import { useRemoteBridge, type ExecutionMode, type MobilePersona } from '../hooks/useRemoteBridge';
+
+interface DashboardAgentsSummaryProps {
+  state: OmniAppState;
+  onRefresh: () => Promise<void>;
+  onOpenAgentsTab: (sessionId?: string) => void;
+  onOpenMobileClient?: (persona: MobilePersona) => void;
+}
+
+const MODES: Array<{ id: ExecutionMode; label: string }> = [
+  { id: 'plan', label: 'Plan' },
+  { id: 'agent', label: 'Agent' },
+  { id: 'auto', label: 'Auto' },
+  { id: 'ask', label: 'Ask' },
+];
+
+export const DashboardAgentsSummary: React.FC<DashboardAgentsSummaryProps> = ({
+  state,
+  onRefresh,
+  onOpenAgentsTab,
+  onOpenMobileClient,
+}) => {
+  const [selectedSessionId, setSelectedSessionId] = useState('');
+  const [quickPrompt, setQuickPrompt] = useState('');
+  const [sending, setSending] = useState(false);
+  const [quickNote, setQuickNote] = useState<string | null>(null);
+
+  const bridge = useRemoteBridge({
+    persona: 'antigravity_mobile',
+    autoConnectWs: true,
+    onHitlUpdated: () => {
+      void onRefresh();
+    },
+  });
+
+  useEffect(() => {
+    if (!selectedSessionId && bridge.sessions.length > 0) {
+      setSelectedSessionId(bridge.sessions[0].id);
+    }
+  }, [bridge.sessions, selectedSessionId]);
+
+  const activeSession = useMemo(
+    () => bridge.sessions.find((s) => s.id === selectedSessionId) ?? bridge.sessions[0] ?? null,
+    [bridge.sessions, selectedSessionId],
+  );
+
+  const latestAgentReply = useMemo(() => {
+    if (!activeSession) return null;
+    for (let i = activeSession.messages.length - 1; i >= 0; i--) {
+      const m = activeSession.messages[i];
+      if (m.role === 'agent') return m;
+    }
+    return null;
+  }, [activeSession]);
+
+  const pendingApprovals = useMemo(
+    () => state.approvals.filter((a) => a.status === 'pending'),
+    [state.approvals],
+  );
+
+  const runningSessionsCount = bridge.sessions.filter((s) => s.status === 'running').length;
+  const totalPendingDiffs = bridge.sessions.reduce(
+    (acc, s) => acc + s.diffProposals.filter((d) => d.status === 'pending').length,
+    0,
+  );
+  const totalQueuedPrompts = bridge.sessions.reduce(
+    (acc, s) => acc + (s.promptQueue?.length ?? 0),
+    0,
+  );
+
+  const handleQuickSend = async (overrideText?: string) => {
+    const text = (overrideText ?? quickPrompt).trim();
+    if (!text || !activeSession || sending) return;
+    setSending(true);
+    if (!overrideText) setQuickPrompt('');
+    setQuickNote(null);
+    try {
+      await bridge.sendSessionPrompt(activeSession.id, text);
+    } catch (err) {
+      setQuickNote(`Ошибка: ${(err as Error).message}`);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleModeSwitch = async (mode: ExecutionMode) => {
+    if (!activeSession) return;
+    await bridge.updateSession(activeSession.id, { executionMode: mode });
+    setQuickNote(`Режим «${activeSession.title.split('·')[0].trim()}» -> ${mode.toUpperCase()}`);
+  };
+
+  const handleQuickCompact = async () => {
+    if (!activeSession) return;
+    const res = await bridge.compactContext(activeSession.id);
+    setQuickNote(
+      res.compactedCount > 0
+        ? `Сжат контекст: ${res.compactedCount} сообщ. (${res.tokensBefore} -> ${res.tokensAfter} ток.)`
+        : 'История уже компактна.',
+    );
+  };
+
+  const handleQuickVramPreempt = async () => {
+    setQuickNote(null);
+    try {
+      await apiPost('/api/distill/train-and-exam', { preemptTest: true });
+      setQuickNote('VRAM освобождён (Preempt выполнен).');
+      await onRefresh();
+    } catch (err) {
+      setQuickNote(`Ошибка VRAM: ${(err as Error).message}`);
+    }
+  };
+
+  return (
+    <section
+      aria-label="Сводка по агентам и быстрое управление"
+      className="rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-hidden"
+    >
+      {/* Header Strip */}
+      <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="min-w-0 space-y-0.5">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Сводка по агентам и быстрое управление
+            </h2>
+            <span
+              className={`inline-flex items-center gap-1 text-xs font-mono ${
+                bridge.wsState === 'connected'
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-amber-600 dark:text-amber-400'
+              }`}
+            >
+              {bridge.wsState === 'connected' ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
+              {bridge.wsState === 'connected' ? 'WS онлайн' : 'WS переподкл.'}
+            </span>
+          </div>
+          <div className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums flex flex-wrap gap-x-1.5 gap-y-0.5">
+            <span className="whitespace-nowrap">{bridge.sessions.length} сессий ({runningSessionsCount} акт.)</span>
+            <span aria-hidden="true">·</span>
+            <span className="whitespace-nowrap">{bridge.status?.liveWsClientsCount ?? 0} узл.</span>
+            <span aria-hidden="true">·</span>
+            <span className="whitespace-nowrap">{bridge.status?.hostDaemonsCount ?? 0} CLI</span>
+            <span aria-hidden="true">·</span>
+            <span className="whitespace-nowrap">{totalPendingDiffs} Diff</span>
+            {totalQueuedPrompts > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="whitespace-nowrap">{totalQueuedPrompts} очередь</span>
+              </>
+            )}
+            <span aria-hidden="true">·</span>
+            <span className="whitespace-nowrap">{pendingApprovals.length} HITL</span>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => void handleQuickVramPreempt()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-amber-500 whitespace-nowrap shrink-0"
+          >
+            <PauseCircle className="w-3.5 h-3.5 text-amber-500" />
+            VRAM
+          </button>
+          {onOpenMobileClient && (
+            <>
+              <button
+                type="button"
+                onClick={() => onOpenMobileClient('antigravity_mobile')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-blue-500 whitespace-nowrap shrink-0"
+              >
+                <Smartphone className="w-3.5 h-3.5 text-blue-500" />
+                Antigravity Mobile
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenMobileClient('opencode_mobile')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-emerald-500 whitespace-nowrap shrink-0"
+              >
+                <Terminal className="w-3.5 h-3.5 text-emerald-500" />
+                OpenCode Mobile
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={() => onOpenAgentsTab(activeSession?.id)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-md bg-blue-600 hover:bg-blue-700 text-white whitespace-nowrap shrink-0"
+          >
+            <span>Открыть пульт</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Main 2-Column Body */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800">
+        {/* Left: Compact Agent Sessions Overview */}
+        <div className="lg:col-span-5 divide-y divide-slate-200 dark:divide-slate-800">
+          {bridge.sessions.slice(0, 4).map((sess) => {
+            const isSelected = sess.id === activeSession?.id;
+            const doneT = sess.todos.filter((t) => t.status === 'done').length;
+            const ctxPct = Math.min(100, Math.round((sess.contextUsedTokens / (sess.contextLimitTokens || 200000)) * 100));
+            return (
+              <div
+                key={sess.id}
+                className={`px-4 py-3 flex items-center justify-between gap-3 transition-colors ${
+                  isSelected ? 'bg-blue-50/60 dark:bg-blue-950/30' : 'hover:bg-slate-50 dark:hover:bg-slate-800/30'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setSelectedSessionId(sess.id)}
+                  className="flex-1 min-w-0 text-left"
+                >
+                  <div className="flex items-center gap-2">
+                    <Bot className={`w-3.5 h-3.5 shrink-0 ${isSelected ? 'text-blue-600 dark:text-blue-400' : 'text-slate-400'}`} />
+                    <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                      {sess.title}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate">
+                    {sess.executionMode.toUpperCase()} · {sess.coder} · план {doneT}/{sess.todos.length} · ctx {ctxPct}%
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenAgentsTab(sess.id)}
+                  className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0"
+                >
+                  Пульт →
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Right: Quick Mode Switch + Command Dispatch + Last Reply + Urgent HITL */}
+        <div className="lg:col-span-7 p-4 space-y-3">
+          {activeSession && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="inline-flex p-0.5 rounded-md bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                {MODES.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => void handleModeSwitch(m.id)}
+                    className={`px-2.5 py-1 text-[11px] font-semibold rounded transition-colors ${
+                      activeSession.executionMode === m.id
+                        ? 'bg-blue-600 text-white'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-2 text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                <span>@файлов: {activeSession.contextFiles.length}</span>
+                <span aria-hidden="true">·</span>
+                <span>чекпоинтов: {activeSession.checkpoints.length}</span>
+                <button
+                  type="button"
+                  onClick={() => void handleQuickCompact()}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-500"
+                >
+                  <Minimize2 className="w-3 h-3" />
+                  /compact
+                </button>
+              </div>
+            </div>
+          )}
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleQuickSend();
+            }}
+            className="flex flex-col sm:flex-row gap-2"
+          >
+            <select
+              aria-label="Выбрать агента для быстрой команды"
+              value={activeSession?.id ?? ''}
+              onChange={(e) => setSelectedSessionId(e.target.value)}
+              className="sm:w-44 px-2.5 py-2 text-xs font-medium rounded-md bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+            >
+              {bridge.sessions.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.title.split('·')[0].trim()}
+                </option>
+              ))}
+            </select>
+            <input
+              type="text"
+              value={quickPrompt}
+              onChange={(e) => setQuickPrompt(e.target.value)}
+              placeholder="Быстрая команда агенту (/status, /dag, /diff, /rg или задача)..."
+              className="flex-1 min-w-0 px-3 py-2 text-xs rounded-md bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-blue-500"
+            />
+            <button
+              type="submit"
+              disabled={sending || !quickPrompt.trim() || !activeSession}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium rounded-md bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-40 whitespace-nowrap shrink-0"
+            >
+              <Send className="w-3.5 h-3.5" />
+              {sending ? 'Запуск...' : 'Выполнить'}
+            </button>
+          </form>
+
+          {/* 1-Tap Quick Macros */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[
+              { label: '/status', cmd: '/status' },
+              { label: '/dag Аудит', cmd: '/dag Провести аудит безопасности src' },
+              { label: '/diff package.json', cmd: '/diff package.json' },
+              { label: '/gitleaks src', cmd: '/gitleaks src' },
+            ].map((m) => (
+              <button
+                key={m.label}
+                type="button"
+                onClick={() => void handleQuickSend(m.cmd)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-mono text-[11px] text-slate-700 dark:text-slate-300 hover:border-blue-500 transition-colors"
+              >
+                <Terminal className="w-3 h-3 text-slate-400" />
+                {m.label}
+              </button>
+            ))}
+          </div>
+
+          {quickNote && (
+            <div className="text-xs text-emerald-700 dark:text-emerald-300 font-mono">{quickNote}</div>
+          )}
+
+          {/* Latest Live Agent Output Preview */}
+          {latestAgentReply ? (
+            <div className="p-3 rounded-md bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 space-y-1">
+              <div className="flex items-center justify-between text-[11px] font-mono text-slate-500">
+                <span>
+                  Последний ответ · {latestAgentReply.coder} ({latestAgentReply.toolName ?? 'agent'})
+                </span>
+                <span className="tabular-nums">
+                  {latestAgentReply.durationMs ? `${latestAgentReply.durationMs} мс` : ''}
+                  {latestAgentReply.toolCalls?.length ? ` · ${latestAgentReply.toolCalls.length} вызов.` : ''}
+                </span>
+              </div>
+              <pre className="text-xs text-slate-800 dark:text-slate-200 whitespace-pre-wrap break-words line-clamp-3 font-sans">
+                {latestAgentReply.content}
+              </pre>
+            </div>
+          ) : (
+            <div className="text-xs text-slate-500 dark:text-slate-400">
+              Отправьте команду выше — результат синхронизируется с вкладкой «Управление агентами» и мобильным клиентом.
+            </div>
+          )}
+
+          {/* Urgent Pending HITL Quick Action */}
+          {pendingApprovals.length > 0 && (
+            <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <ShieldAlert className="w-4 h-4 text-amber-500 shrink-0" />
+                <span className="text-slate-700 dark:text-slate-200 truncate font-mono">
+                  HITL: {pendingApprovals[0].commandOrAction}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void bridge.decideHitl(pendingApprovals[0].id, 'approved')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium"
+                >
+                  <Check className="w-3 h-3" />
+                  Разрешить
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void bridge.decideHitl(pendingApprovals[0].id, 'rejected')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-xs font-medium"
+                >
+                  <X className="w-3 h-3" />
+                  Отклонить
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+};

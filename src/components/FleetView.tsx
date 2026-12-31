@@ -20,12 +20,16 @@ import {
 import { apiDelete, apiGet, apiPost, type OmniAppState, type SlashCommandDef, type SwarmWorker } from '../api/client';
 import type { LifecyclePhase } from '../engine/catalog';
 import { ExplainDisclosure } from './ExplainDisclosure';
+import { DashboardAgentsSummary } from './DashboardAgentsSummary';
+import type { MobilePersona } from '../hooks/useRemoteBridge';
 
 interface Props {
   state: OmniAppState;
   onRefresh: () => Promise<void>;
   onNavigateTab: (tab: string) => void;
   onPlanInOrchestrator?: (prompt: string) => void;
+  onOpenAgentsTab?: (sessionId?: string) => void;
+  onOpenMobileClient?: (persona: MobilePersona) => void;
   initialTaskPrompt?: string;
 }
 
@@ -46,6 +50,8 @@ export const FleetView: React.FC<Props> = ({
   onRefresh,
   onNavigateTab,
   onPlanInOrchestrator,
+  onOpenAgentsTab,
+  onOpenMobileClient,
   initialTaskPrompt,
 }) => {
   const [selectedProjectId, setSelectedProjectId] = useState<string>(state.projects[0]?.id ?? 'proj-omniagents-core');
@@ -543,34 +549,34 @@ export const FleetView: React.FC<Props> = ({
   return (
     <div className="space-y-8">
       {/* Informative Executive Summary KPI Strip */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
-          <div className="text-xs text-slate-500 dark:text-slate-400">Рой, Проекты и /Команды</div>
-          <div className="mt-1.5 flex items-baseline justify-between gap-2">
-            <span className="text-lg font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap">
+      <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 min-w-0 flex flex-col justify-between gap-2">
+          <div className="text-xs text-slate-500 dark:text-slate-400 truncate">Рой, Проекты и /Команды</div>
+          <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 min-w-0">
+            <span className="text-base font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap">
               {runningWorkersCount} акт · {completedWorkersCount} гот
             </span>
-            <span className="text-xs font-mono tabular-nums text-blue-600 dark:text-blue-400 whitespace-nowrap shrink-0">
+            <span className="text-[11px] font-mono tabular-nums text-blue-600 dark:text-blue-400 whitespace-nowrap">
               {state.projects.length} пр · {state.slashCommands.length} /cmd
             </span>
           </div>
-          <div className="mt-2 text-xs text-slate-500 dark:text-slate-400 truncate">
+          <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
             Проект: <span className="font-medium text-slate-700 dark:text-slate-300">{selectedProject?.name}</span>
           </div>
         </div>
 
-        <div className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
-          <div className="text-xs text-slate-500 dark:text-slate-400">Модели и Antigravity CLOUD_CODE_URL</div>
-          <div className="mt-1.5 flex items-baseline justify-between gap-2">
-            <span className="text-lg font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap">
+        <div className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 min-w-0 flex flex-col justify-between gap-2">
+          <div className="text-xs text-slate-500 dark:text-slate-400 truncate">Модели и CLOUD_CODE_URL</div>
+          <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 min-w-0">
+            <span className="text-base font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap">
               {enabledModelsCount}/{state.llmModels.length} LLM
             </span>
-            <span className={`text-xs font-mono tabular-nums whitespace-nowrap shrink-0 ${state.antigravityProxyRunning ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
+            <span className={`text-[11px] font-mono tabular-nums whitespace-nowrap ${state.antigravityProxyRunning ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
               :{state.antigravityProxy.port} {state.antigravityProxyRunning ? 'LIVE' : 'OFF'}
             </span>
           </div>
-          <div className="mt-2 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <span className="truncate">{state.llmProviders.length} провайдеров · 9 кодеров</span>
+          <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <span className="truncate">{state.llmProviders.length} пров. · 9 кодеров</span>
             <button
               type="button"
               onClick={() => onNavigateTab('sync')}
@@ -581,28 +587,28 @@ export const FleetView: React.FC<Props> = ({
           </div>
         </div>
 
-        <div className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
-          <div className="text-xs text-slate-500 dark:text-slate-400">Свитчер и Байпас Франкенштейн</div>
-          <div className="mt-1.5 text-lg font-semibold text-slate-900 dark:text-slate-100 truncate">
+        <div className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 min-w-0 flex flex-col justify-between gap-2">
+          <div className="text-xs text-slate-500 dark:text-slate-400 truncate">Свитчер и Байпас</div>
+          <div className="text-base font-semibold text-slate-900 dark:text-slate-100 truncate">
             {activeAccount?.label ?? 'Нет профиля'}
           </div>
-          <div className="mt-2 flex items-center justify-between gap-2 text-xs font-mono text-slate-500 dark:text-slate-400">
+          <div className="flex items-center justify-between gap-2 text-xs font-mono text-slate-500 dark:text-slate-400">
             <span className="truncate">{activeAccount?.stickyIp}</span>
             <span className="text-emerald-600 dark:text-emerald-400 whitespace-nowrap shrink-0">{bypassActiveLayers.length} слоя</span>
           </div>
         </div>
 
-        <div className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
-          <div className="text-xs text-slate-500 dark:text-slate-400">RTX 3060 VRAM и Арсенал</div>
-          <div className="mt-1.5 flex items-baseline justify-between gap-2">
-            <span className="text-lg font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap">
+        <div className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 min-w-0 flex flex-col justify-between gap-2">
+          <div className="text-xs text-slate-500 dark:text-slate-400 truncate">VRAM и Арсенал</div>
+          <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 min-w-0">
+            <span className="text-base font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap">
               {state.vramUsedMb} МБ ({vramPct}%)
             </span>
-            <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+            <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
               {state.skills.length} SK · {state.mcpServers.length} MCP
             </span>
           </div>
-          <div className="mt-2 flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-2">
             <div className="flex-1 h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
               <div className={`h-full ${vramPct > 85 ? 'bg-amber-500' : 'bg-blue-600'}`} style={{ width: `${vramPct}%` }} />
             </div>
@@ -618,6 +624,14 @@ export const FleetView: React.FC<Props> = ({
           </div>
         </div>
       </section>
+
+      {/* Executive Agent Summary & Quick Control */}
+      <DashboardAgentsSummary
+        state={state}
+        onRefresh={onRefresh}
+        onOpenAgentsTab={(sid) => (onOpenAgentsTab ? onOpenAgentsTab(sid) : onNavigateTab('agents'))}
+        onOpenMobileClient={onOpenMobileClient}
+      />
 
       {notice && (
         <div role="status" className="px-4 py-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-sm text-emerald-800 dark:text-emerald-200">

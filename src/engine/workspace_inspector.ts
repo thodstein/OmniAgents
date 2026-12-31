@@ -87,7 +87,7 @@ export interface WorkspaceAutoSenseReport {
   }>;
 }
 
-const ALLOWED_TOP_SCOPES = new Set(['.omni', 'skills', 'patches', 'src', 'crates', 'canonical', 'distill', 'scripts', 'sidecar']);
+const ALLOWED_TOP_SCOPES = new Set(['.omni', 'skills', 'patches', 'src', 'server', 'public', 'crates', 'canonical', 'distill', 'scripts', 'sidecar']);
 const BLOCKED_BASENAMES = new Set(['.env', '.env.local', '.env.production', 'id_rsa', 'id_ed25519']);
 const BLOCKED_DIR_NAMES = new Set(['node_modules', '.git', 'target', 'dist', '.playwright-cli']);
 const ANTIGRAVITY_BYTE_LIMIT = 24 * 1024;
@@ -105,7 +105,10 @@ export function resolveSafeWorkspacePath(workspaceRoot: string, relPath: string)
     throw new Error('Недопустимый путь: переходы ".." запрещены.');
   }
   const topSegment = cleanRel.split('/')[0];
-  if (!ALLOWED_TOP_SCOPES.has(topSegment) && !['package.json', 'Cargo.toml', 'server.ts', 'README.md'].includes(cleanRel)) {
+  if (
+    !ALLOWED_TOP_SCOPES.has(topSegment) &&
+    !['package.json', 'Cargo.toml', 'server.ts', 'README.md', 'tsconfig.json', 'vite.config.ts', 'index.html', 'metadata.json'].includes(cleanRel)
+  ) {
     throw new Error(`Доступ ограничен рабочими разделами: ${Array.from(ALLOWED_TOP_SCOPES).join(', ')}.`);
   }
   const baseName = path.basename(cleanRel).toLowerCase();

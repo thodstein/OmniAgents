@@ -61,6 +61,7 @@ import {
   runWorkspaceAutoSense,
   saveSkillFilesToDisk,
 } from './src/engine/workspace_inspector';
+import { attachRemoteBridgeServer } from './server/remoteBridgeServer';
 
 const execFileAsync = promisify(execFile);
 
@@ -997,17 +998,74 @@ async function startAntigravityProxyServer(): Promise<{ running: boolean; port: 
         }
       }
 
+      const runGeminiProxyFallback = async (reason: string) => {
+        if (!process.env.GEMINI_API_KEY || state.privacyScope !== 'STANDARD_CLOUD_ALLOWED') {
+          return false;
+        }
+        try {
+          const contents = Array.isArray(parsedBody.contents) ? parsedBody.contents : [];
+          const firstParts =
+            contents[0] && typeof contents[0] === 'object' && Array.isArray((contents[0] as { parts?: unknown[] }).parts)
+              ? (contents[0] as { parts: Array<{ text?: string }> }).parts
+              : [];
+          const promptText =
+            firstParts.map((p) => String(p?.text || '')).join('\n').trim() ||
+            String(parsedBody.prompt || 'Ответь коротко: прокси Antigravity активен.');
+          const ai = new GoogleGenAI({
+            apiKey: process.env.GEMINI_API_KEY,
+            httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+          });
+          const interaction = await ai.interactions.create({
+            model: 'gemini-3.5-flash-lite',
+            input: promptText,
+            generation_config: { thinking_level: 'low' },
+            store: false,
+          });
+          const text = interaction.output_text ?? '';
+          res.writeHead(200, {
+            'Content-Type': 'application/json',
+            'X-Omni-Proxy-Fallback': 'gemini-3.5-flash-lite',
+          });
+          res.end(
+            JSON.stringify({
+              model: 'gemini-3.5-flash-lite',
+              fallbackUsed: true,
+              fallbackReason: reason,
+              candidates: [
+                {
+                  content: {
+                    role: 'model',
+                    parts: [{ text }],
+                  },
+                },
+              ],
+            }),
+          );
+          return true;
+        } catch {
+          return false;
+        }
+      };
+
       try {
         const upstreamResp = await fetch(upstreamUrl, {
           method: 'POST',
           headers: fwdHeaders,
           body: JSON.stringify(translated.payload),
-          signal: AbortSignal.timeout(15000),
+          signal: AbortSignal.timeout(isLocal ? 3000 : 25000),
         });
         const txt = await upstreamResp.text();
+        if (isLocal && (upstreamResp.status === 404 || upstreamResp.status === 502 || upstreamResp.status === 503)) {
+          const served = await runGeminiProxyFallback(`Локальный upstream ${upstreamUrl} вернул HTTP ${upstreamResp.status}`);
+          if (served) return;
+        }
         res.writeHead(upstreamResp.status, { 'Content-Type': 'application/json' });
         res.end(txt);
       } catch (err) {
+        if (isLocal) {
+          const served = await runGeminiProxyFallback(`Локальный upstream ${upstreamUrl} недоступен`);
+          if (served) return;
+        }
         res.writeHead(502, { 'Content-Type': 'application/json' });
         res.end(
           JSON.stringify({
@@ -1204,6 +1262,36 @@ async function startServer() {
   app.use(cookieParser());
 
   await startAntigravityProxyServer();
+
+  // Real runtime health endpoint for monitoring, readiness & PWA checks
+  app.get('/api/health', (_req, res) => {
+    const mem = process.memoryUsage();
+    const distBuilt = fs.existsSync(path.join(WORKSPACE_ROOT, 'dist', 'index.html'));
+    res.json({
+      ok: true,
+      appVersion: state.appVersion,
+      nodeVersion: process.version,
+      nodeEnv: process.env.NODE_ENV || 'development',
+      uptimeSec: Math.floor(process.uptime()),
+      rssMb: Math.round(mem.rss / (1024 * 1024)),
+      heapUsedMb: Math.round(mem.heapUsed / (1024 * 1024)),
+      privacyScope: state.privacyScope,
+      skillsCount: state.skills.length,
+      mcpCount: MCP_SERVERS_72.length + (state.customMcps?.length ?? 0),
+      projectsCount: state.projects.length,
+      configStatus: {
+        geminiApiConfigured: Boolean(process.env.GEMINI_API_KEY),
+        appUrlConfigured: Boolean(process.env.APP_URL),
+        githubOAuthConfigured: Boolean(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET),
+        githubTokenConfigured: Boolean(process.env.GITHUB_TOKEN),
+        antigravityProxyRunning,
+        antigravityProxyPort: state.antigravityProxy.port,
+        remoteBridgeWsEnabled: true,
+        distBuilt,
+      },
+      timestamp: new Date().toISOString(),
+    });
+  });
 
   // Real-time Fleet & Worker Execution SSE stream
   app.get('/api/fleet/stream', (req, res) => {
@@ -3360,13 +3448,16 @@ async function startServer() {
           model: modelAlias,
           contents: [{ role: 'user', parts: [{ text: prompt }] }],
         }),
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(45000),
       });
       const raw = await r.text();
+      const fallbackModel = r.headers.get('x-omni-proxy-fallback');
       res.json({
         ok: r.ok,
         httpStatus: r.status,
         latencyMs: Date.now() - started,
+        fallbackUsed: Boolean(fallbackModel),
+        fallbackModel: fallbackModel || null,
         proxyUrl: `http://127.0.0.1:${port}/v1internal:generateContent`,
         responsePreview: raw.slice(0, 1400),
       });
@@ -3404,14 +3495,14 @@ async function startServer() {
         httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
       });
       const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
+        model: 'gemini-3.5-flash-lite',
         input: prompt,
         system_instruction: 'Ты — инженерный движок Tier 1 в составе OmniAgents OS v8.1. Отвечай кратко, структурированно и технически точно на русском языке без заглушек.',
         generation_config: { thinking_level: 'low' },
         store: false,
       });
       res.json({
-        model: 'gemini-helium',
+        model: 'gemini-3.5-flash-lite',
         outputText: interaction.output_text ?? 'Нет текстового ответа.',
         blake3: blake3Hex(interaction.output_text ?? ''),
       });
@@ -5025,21 +5116,20 @@ async function startServer() {
     }
   });
 
-  // 14C. Mobile APK Remote Safe PTY Terminal Execution (guarded by dcg + confined cwd)
-  app.post('/api/mobile/exec', async (req, res) => {
-    const rawCmd = String(req.body?.command ?? '').trim();
-    if (!rawCmd) {
-      res.status(400).json({ error: 'Пустая команда' });
-      return;
+  // 14C. Mobile APK & Remote WebSocket Safe PTY Terminal Execution (guarded by dcg + confined cwd)
+  const runSafeMobilePty = async (rawCmd: string) => {
+    const trimmed = rawCmd.trim();
+    if (!trimmed) {
+      return { allowed: false, verdict: 'DENY', reason: 'Пустая команда' };
     }
-    const baseEval = evaluateDestructiveCommand(rawCmd);
-    const frankDcg = evaluateDcgGuardTs(rawCmd);
+    const baseEval = evaluateDestructiveCommand(trimmed);
+    const frankDcg = evaluateDcgGuardTs(trimmed);
     if (baseEval.verdict !== 'ALLOW' || frankDcg.blocked) {
       if (baseEval.verdict === 'HITL_APPROVAL' || frankDcg.blocked) {
         state.approvals.unshift({
           id: `hitl-mob-${Date.now().toString(36)}`,
-          source: 'Mobile APK PTY Remote',
-          commandOrAction: rawCmd,
+          source: 'Mobile Remote PTY',
+          commandOrAction: trimmed,
           riskLevel: 'high',
           rule: frankDcg.rule || baseEval.rule,
           status: 'pending',
@@ -5047,72 +5137,66 @@ async function startServer() {
         });
         saveState(state);
       }
-      res.json({
+      return {
         allowed: false,
         verdict: baseEval.verdict === 'ALLOW' ? 'HITL_APPROVAL' : baseEval.verdict,
         reason: frankDcg.blocked ? frankDcg.reason : baseEval.reason,
-      });
-      return;
+      };
     }
 
-    const tokens = rawCmd.split(/\s+/).filter(Boolean);
+    const tokens = trimmed.split(/\s+/).filter(Boolean);
     const bin = tokens[0];
     const t0 = Date.now();
     try {
       if (bin === 'rg') {
         const rg = rgSearchWorkspace(WORKSPACE_ROOT, tokens.slice(1).join(' ') || 'OmniAgents', { maxMatches: 15 });
-        res.json({
+        return {
           allowed: true,
           exitCode: 0,
           durationMs: rg.durationMs,
           stdout: rg.matches.map((m) => `${m.file}:${m.line}: ${m.text}`).join('\n') || `No matches across ${rg.filesScanned} files`,
           stderr: '',
-        });
-        return;
+        };
       }
       if (bin === 'fd') {
         const fd = fdFindFiles(WORKSPACE_ROOT, tokens[1] || '', { maxResults: 30 });
-        res.json({
+        return {
           allowed: true,
           exitCode: 0,
           durationMs: fd.durationMs,
           stdout: fd.files.map((f) => `${f.path} (${f.bytes} B)`).join('\n'),
           stderr: '',
-        });
-        return;
+        };
       }
       if (bin === 'gitleaks') {
         const gl = gitleaksScanWorkspace(WORKSPACE_ROOT, tokens[1] || 'src');
-        res.json({
+        return {
           allowed: true,
           exitCode: gl.realRiskCount > 0 ? 1 : 0,
           durationMs: gl.durationMs,
           stdout: `Scanned ${gl.filesScanned} files | Real leaks: ${gl.realRiskCount} | Test patterns: ${gl.findingsCount - gl.realRiskCount}`,
           stderr: '',
-        });
-        return;
+        };
       }
       if (bin === 'bat') {
         const bat = batReadFile(WORKSPACE_ROOT, tokens[1] || 'package.json', 1, 45);
-        res.json({
+        return {
           allowed: true,
           exitCode: 0,
           durationMs: Date.now() - t0,
           stdout: bat.numberedPreview,
           stderr: '',
-        });
-        return;
+        };
       }
       if (bin === 'git' && !fs.existsSync(path.join(WORKSPACE_ROOT, '.git'))) {
         const fd = fdFindFiles(WORKSPACE_ROOT, '', { maxResults: 20 });
-        res.json({
+        return {
           allowed: true,
           exitCode: 0,
           durationMs: fd.durationMs,
           stdout: `[workspace inventory (без .git)] Найдено файлов: ${fd.totalScanned}\n` + fd.files.slice(0, 10).map((f) => ` M ${f.path}`).join('\n'),
           stderr: '',
-        });
-        return;
+        };
       }
 
       const SAFE_BINS: Record<string, string> = {
@@ -5130,37 +5214,45 @@ async function startServer() {
       };
       const targetBin = SAFE_BINS[bin];
       if (!targetBin) {
-        res.json({
+        return {
           allowed: true,
           exitCode: 1,
           durationMs: Date.now() - t0,
           stdout: '',
-          stderr: `Команда "${bin}" не входит в безопасный белый список Mobile PTY. Доступны: ${Object.keys(SAFE_BINS).concat(['rg', 'fd', 'gitleaks']).join(', ')}`,
-        });
-        return;
+          stderr: `Команда "${bin}" не входит в безопасный белый список Mobile PTY. Доступны: ${Object.keys(SAFE_BINS).concat(['rg', 'fd', 'gitleaks', 'bat']).join(', ')}`,
+        };
       }
       const { stdout, stderr } = await execFileAsync(targetBin, tokens.slice(1, 8), {
         cwd: WORKSPACE_ROOT,
         timeout: 8000,
         maxBuffer: 512 * 1024,
       });
-      res.json({
+      return {
         allowed: true,
         exitCode: 0,
         durationMs: Date.now() - t0,
         stdout: stdout.trim().slice(0, 4000),
         stderr: stderr.trim().slice(0, 1000),
-      });
+      };
     } catch (err) {
       const e = err as { code?: number; stdout?: string; stderr?: string; message?: string };
-      res.json({
+      return {
         allowed: true,
         exitCode: typeof e.code === 'number' ? e.code : 1,
         durationMs: Date.now() - t0,
         stdout: (e.stdout ?? '').toString().trim().slice(0, 2000),
         stderr: (e.stderr ?? e.message ?? 'Execution failed').toString().trim().slice(0, 1000),
-      });
+      };
     }
+  };
+
+  app.post('/api/mobile/exec', async (req, res) => {
+    const rawCmd = String(req.body?.command ?? '').trim();
+    if (!rawCmd) {
+      res.status(400).json({ error: 'Пустая команда' });
+      return;
+    }
+    res.json(await runSafeMobilePty(rawCmd));
   });
 
   // 15. Monorepo Real File Inspector (Canonical TOML/MD, Overlays, 50 SKILL.md, Patches, 9 Rust Crates, CI release.yml, Flutter APK, uv Sidecar)
@@ -5172,6 +5264,50 @@ async function startServer() {
       return;
     }
     res.json(file);
+  });
+
+  const httpServer = http.createServer(app);
+
+  // 16. Real Bidirectional Remote Agent Control Bridge (/ws/remote + /api/remote/*)
+  attachRemoteBridgeServer(app, httpServer, {
+    workspaceRoot: WORKSPACE_ROOT,
+    getAppState: () => ({
+      privacyScope: state.privacyScope,
+      skills: state.skills,
+      mcpServers: [...MCP_SERVERS_72, ...(state.customMcps ?? [])],
+      projects: state.projects,
+      workers: state.workers as unknown as Array<Record<string, unknown>>,
+      approvals: state.approvals,
+      accounts: state.accounts,
+    }),
+    saveAppState: () => saveState(state),
+    broadcastFleetEvent,
+    decideApproval: (id, decision) => {
+      const item = state.approvals.find((a) => a.id === id);
+      if (!item) return { ok: false };
+      item.status = decision;
+      saveState(state);
+      broadcastFleetEvent({
+        level: decision === 'approved' ? 'ok' : 'warn',
+        step: 'hitl-remote',
+        message: `HITL ${id}: ${decision === 'approved' ? 'подтверждено' : 'отклонено'} удалённо`,
+      });
+      return { ok: true, item };
+    },
+    runSafePty: runSafeMobilePty,
+  });
+
+  // Guarantee /api/* NEVER falls through to SPA HTML (prevents Unexpected token '<' JSON errors)
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API маршрут не найден' });
+  });
+
+  app.use((err: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (req.path.startsWith('/api')) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Внутренняя ошибка сервера API' });
+      return;
+    }
+    next(err);
   });
 
   // Mount Vite middleware in dev or serve built assets in production
@@ -5190,8 +5326,8 @@ async function startServer() {
   }
 
   const PORT = Number(process.env.PORT || 3000);
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`OmniAgents OS v8.1 server listening on http://0.0.0.0:${PORT}`);
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`OmniAgents OS v8.2 server listening on http://0.0.0.0:${PORT} (WebSocket /ws/remote enabled)`);
   });
 }
 

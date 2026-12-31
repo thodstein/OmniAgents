@@ -8,24 +8,6 @@
       "supportsImages": true,
       "supportsThinking": true
     },
-    "omni-qwen3-coder-32b-q4": {
-      "displayName": "qwen3-coder:32b-q4 [Anthropic]",
-      "model": "omni-qwen3-coder-32b-q4",
-      "upstreamModelId": "qwen3-coder:32b-q4",
-      "upstreamProviderId": "prov-anthropic",
-      "upstreamBaseUrl": "https://api.anthropic.com",
-      "upstreamFormat": "anthropic_messages",
-      "maxTokens": 8192,
-      "contextWindow": 128000,
-      "supportsImages": false,
-      "supportsThinking": true,
-      "supportsTools": true,
-      "recommended": true,
-      "quotaInfo": {
-        "remainingFraction": 1,
-        "resetTime": "2099-01-01T00:00:00Z"
-      }
-    },
     "omni-claude-sonnet-4.6": {
       "displayName": "Claude Sonnet 4.6 [Anthropic]",
       "model": "omni-claude-sonnet-4.6",

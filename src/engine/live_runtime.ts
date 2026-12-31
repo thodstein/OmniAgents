@@ -1673,6 +1673,8 @@ export function getRealHostPairingInfo(rootDir: string, appVersion: string, port
     ? fs.readdirSync(releaseDir).filter((d) => fs.existsSync(path.join(releaseDir, d, 'latest.json')))
     : [];
 
+  const publicAppUrl = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  const routableLan = ipv4.find((a) => !a.address.startsWith('169.254.'));
   return {
     hostname: os.hostname(),
     platform: `${os.platform()} ${os.arch()}`,
@@ -1680,7 +1682,7 @@ export function getRealHostPairingInfo(rootDir: string, appVersion: string, port
     uptimeSec: Math.round(process.uptime()),
     appVersion,
     lanAddresses: ipv4,
-    pairingUrl: ipv4[0] ? `http://${ipv4[0].address}:${port}/` : `http://localhost:${port}/`,
+    pairingUrl: publicAppUrl ? `${publicAppUrl}/` : routableLan ? `http://${routableLan.address}:${port}/` : `http://localhost:${port}/`,
     archiveFiles: archiveStats.files,
     distillFiles: distillStats.files,
     availableReleases: releaseVersions,

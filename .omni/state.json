@@ -1898,6 +1898,49 @@
       "fullBody": "# OpenResearch Dossier: Rust BLAKE3 CAS rollback architecture\n\n- **Режим:** `airgapped_local_codebase` · **Глубина:** 2 раунда · **PrivacyGate:** `STANDARD_CLOUD_ALLOWED`\n- **Источники:** 7 верифицировано (Academic: 0, Code: 3, Local/Context7: 7, Deep Crawled: 7)\n- **Citation Coverage:** 100% · **Средний Trust Score:** 0.94 · **Отозванных заблокировано:** 0\n\n## 1. Декомпозиция STORM / OpenResearch\n1. **Архитектура и механика (STORM #1)** — `Rust BLAKE3 CAS rollback architecture architecture design implementation` (arxiv, wikipedia, context7-local)\n2. **Научная база и доказательства (STORM #2)** — `Rust BLAKE3 CAS rollback architecture benchmark evaluation paper` (openalex, crossref, pubmed)\n3. **Open-Source код, крейты и доноры (STORM #3)** — `Rust BLAKE3 CAS rollback architecture open source repository crate` (github, crates.io, workspace-rg)\n4. **Риски, уязвимости и ограничения (Red-Team #4)** — `Rust BLAKE3 CAS rollback architecture limitations failure rollback` (hn-algolia, openalex, workspace-rg)\n\n## 2. Верифицированные тезисы и доказательства\n1. По теме «Rust BLAKE3 CAS rollback architecture» декомпозировано 4 исследовательских ракурсов и подтверждено 7 независимых источников без отозванных публикаций. [1][2][3] *(Grade 2B, 94%)*\n2. Локальный и открытый инженерный индекс (Context7 BM25 + код репозитория) подтверждает архитектурные инварианты без необходимости внешнего облака. [1][2][3] *(Grade 2B, 86%)*\n3. Практическая применимость подтверждается связкой открытых репозиториев/крейтов и локальных модулей рабочей области (3 локальных совпадений). [1][2][3] *(Grade 2B, 90%)*\n4. Анти-инъекционный фильтр HTML->MD и AdBlock-контур перехватили 0 инъекций и 0 трекеров при сборе данных. [1][2] *(Grade 1B, 98%)*\n\n## 3. Ключевые фрагменты источников\n### [1] [Context7] canonical/tools.lock.toml (line 2)\n- **Источник:** `context7-local` · **Grade:** `2B` · **Trust:** 0.94 · **URL:** workspace://canonical/tools.lock.toml\n- **Выжимка:** # Hash algorithm: BLAKE3 · Patch-Overlay + Canary Smoke-Test + Atomic Rollback enabled\n\n[registry]\noffline_baseline_dir = \"%AppData%\\\\OmniCore\\\\agents\\\\registry\\\\\"\nsnapshots_dir = \"%AppData%\\\\OmniCore\\\\agents\\\\snapshots\\\\\"\n\n# Hash algorithm: BLAKE3 · Patch-Overlay + Canary Smoke-Test + Atomic Rollback enabled\n\n[registry]\noffline_baseline_dir = \"%AppData%\\\\OmniCore\\\\agents\\\\registry\\\\\"\nsnapshots_dir = \"%AppData%\\\\OmniCore\\\\agents\\\\snapshots\\\\\"\n### [2] [Context7] crates/omni-sandbox/src/lib.rs (line 35)\n- **Источник:** `context7-local` · **Grade:** `2B` · **Trust:** 0.94 · **URL:** workspace://crates/omni-sandbox/src/lib.rs\n- **Выжимка:**         let lower = command.trim().to_ascii_lowercase();\n\n        // Stage 1: Hard-deny irreversible filesystem & system destruction patterns\n        let hard_deny_rules: &[(&str, &str)] = &[\n            (\"rm -rf /\", \"Root filesystem wipe blocked\"),\n\n        let lower = command.trim().to_ascii_lowercase();\n\n        // Stage 1: Hard-deny irreversible filesystem & system destruction patterns\n        let hard_deny_rules: &[(&str, &str)] = &[\n            (\"rm -rf /\", \"Root filesystem wipe blocked\"),\n### [3] [Context7] skills/04-rust-systems-strict/SKILL.md (line 2)\n- **Источник:** `context7-local` · **Grade:** `2B` · **Trust:** 0.94 · **URL:** workspace://skills/04-rust-systems-strict/SKILL.md\n- **Выжимка:** id: rust-systems-strict\nindex: 4\ncategory: \"Rust / Win32 / Flutter / Android\"\ntitle: \"Pure Rust 2021, 0 unwrap/expect, thiserror, lifetimes и borrow checker\"\nsource: core_pack\n\nid: rust-systems-strict\nindex: 4\ncategory: \"Rust / Win32 / Flutter / Android\"\ntitle: \"Pure Rust 2021, 0 unwrap/expect, thiserror, lifetimes и borrow checker\"\nsource: core_pack\n### [4] [Context7] crates/omni-skill-router/src/lib.rs (line 54)\n- **Источник:** `context7-local` · **Grade:** `2B` · **Trust:** 0.94 · **URL:** workspace://crates/omni-skill-router/src/lib.rs\n- **Выжимка:**     pub static_prefix_blake3: String,\n    pub dynamic_suffix: String,\n    pub elapsed_micros: u128,\n    pub triggered_",
       "source": "agent_authored",
       "shadowEvalPassed": true
+    },
+    {
+      "index": 52,
+      "id": "allsports-refine-motion",
+      "category": "biomechanics_3d",
+      "title": "AllSports 3D Biomechanics & Motion Refinement (Booca All Sports)",
+      "summary": "Автономная коррекция движений и 3D-аудит 25 парных мышечных групп по каталогу 1678 видов спорта с генерацией edits.json.",
+      "keywords": [
+        "allsports",
+        "biomechanics",
+        "booca",
+        "3d-muscles",
+        "refine-motion",
+        "kinematics",
+        "squat",
+        "deadlift",
+        "sprint"
+      ],
+      "fileGlobs": [
+        "*.rs",
+        "*.ts",
+        "*.json"
+      ],
+      "errorSignatures": [
+        "knee valgus",
+        "lumbar flexion",
+        "shear torque"
+      ],
+      "phases": [
+        "Explore",
+        "Plan",
+        "Verify"
+      ],
+      "activatesMcp": [
+        "omni-allsports-mcp",
+        "omni-ast"
+      ],
+      "requires": [],
+      "conflictsWith": [],
+      "compactBody": "AllSports 3D Biomechanics & Motion Refinement across 1678 sports, 1928 movements, and 25 bilateral muscles.",
+      "fullBody": "AllSports 3D Biomechanics & Motion Refinement skill for autonomous agents.",
+      "source": "agent_authored",
+      "shadowEvalPassed": true
     }
   ],
   "donors": [
@@ -4186,9 +4229,9 @@
     "defaultModelId": "qwen2.5-coder:7b-instruct-q4_K_M",
     "interceptCatalog": true,
     "preserveNativeModels": true,
-    "requestsServed": 0,
-    "lastRequestAt": null,
-    "lastTargetModel": null
+    "requestsServed": 8,
+    "lastRequestAt": "2026-12-31T12:36:43.681Z",
+    "lastTargetModel": "qwen2.5-coder:7b-instruct-q4_K_M"
   },
   "bypassConfig": {
     "preset": "stealth_awg_zapret",
