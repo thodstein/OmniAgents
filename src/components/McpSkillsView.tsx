@@ -120,11 +120,54 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
   const [newSkillBody, setNewSkillBody] = useState('');
   const [skillNotice, setSkillNotice] = useState<string | null>(null);
 
+  // Live 22-Tool JSON-RPC 2.0 Executor
+  const [rpcTools, setRpcTools] = useState<Array<{ name: string; description: string; inputSchema?: Record<string, unknown> }>>([]);
+  const [selectedRpcTool, setSelectedRpcTool] = useState<string>('omni_rg_search');
+  const [rpcArgsJson, setRpcArgsJson] = useState<string>('{\n  "query": "executeRealWorkerPipeline",\n  "subDir": "src/engine"\n}');
+  const [rpcLatencyMs, setRpcLatencyMs] = useState<number | null>(null);
+
+  const DEFAULT_RPC_ARGS: Record<string, Record<string, unknown>> = {
+    omni_discover_tools: { query: 'rust', limit: 6 },
+    omni_ast_skeleton: { source: 'pub fn verify(x: i32) -> bool {\n  let y = x + 1;\n  y > 0\n}' },
+    omni_docs_search: { query: 'blake3' },
+    omni_dcg_evaluate: { command: 'rm -rf /' },
+    omni_verify_doi: { identifier: '10.1038/s41586-021-03819-2' },
+    omni_search_free: { query: 'rust blake3', profile: 'code_verify' },
+    omni_archive_list: {},
+    omni_knowledge_write_skill: { id: 'demo-check', title: 'Demo Skill Check' },
+    omni_distill_status: {},
+    omni_ffmpeg_probe: { inputFile: 'scrcpy_android_crash.mp4', codec: 'h264_nvenc' },
+    omni_frankenstein_run: { subcommand: 'self-test' },
+    omni_openresearch: { topic: 'Rust BLAKE3 CAS rollback architecture', mode: 'deep_academic_code', depth: 2 },
+    omni_d2_render: { source: 'UI -> API -> Frankenstein' },
+    omni_ast_grep: { pattern: 'pub fn $NAME($$$) -> $RET { $$$ }' },
+    omni_typst_compile: { source: '= OmniAgents v8.1\nTypst live compile test.' },
+    omni_secret_redact: { text: 'token=sk-ant-demo1234567890abcdef' },
+    omni_rg_search: { query: 'executeRealWorkerPipeline', subDir: 'src/engine' },
+    omni_fd_find: { pattern: 'native_toolkit', ext: 'ts' },
+    omni_bat_read: { path: 'package.json', startLine: 1, endLine: 25 },
+    omni_delta_diff: { oldText: 'v1\nstable', newText: 'v2\nupgraded' },
+    omni_gitleaks_scan: { subDir: 'src' },
+    omni_jq_query: { expression: '.models | length' },
+    omni_3d_inspect: { preset: 'servo_arm' },
+  };
+
   useEffect(() => {
     apiGet<{ plugins: PluginItem[]; coders: CoderOption[] }>('/api/direct/plugins')
       .then((res) => {
         setPlugins(res.plugins);
         setCoderOptions(res.coders);
+      })
+      .catch(() => {});
+
+    apiPost<{ result?: { tools?: Array<{ name: string; description: string; inputSchema?: Record<string, unknown> }> } }>('/api/mcp/rpc', {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/list',
+    })
+      .then((res) => {
+        const list = res.result?.tools ?? [];
+        if (list.length > 0) setRpcTools(list);
       })
       .catch(() => {});
   }, []);
@@ -268,13 +311,24 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
   const handleRpcTest = async (method: 'initialize' | 'tools/list' | 'tools/call', toolName?: string, args?: Record<string, unknown>) => {
     setInvokeError(null);
     setInvokeOutput(null);
+    setRpcLatencyMs(null);
+    const t0 = performance.now();
     try {
+      let parsedArgs = args;
+      if (method === 'tools/call' && !parsedArgs) {
+        try {
+          parsedArgs = rpcArgsJson.trim() ? (JSON.parse(rpcArgsJson) as Record<string, unknown>) : {};
+        } catch (parseErr) {
+          throw new Error(`Некорректный JSON аргументов: ${(parseErr as Error).message}`);
+        }
+      }
       const payload =
         method === 'tools/call'
-          ? { jsonrpc: '2.0', id: Date.now(), method, params: { name: toolName, arguments: args ?? {} } }
+          ? { jsonrpc: '2.0', id: Date.now(), method, params: { name: toolName || selectedRpcTool, arguments: parsedArgs ?? {} } }
           : { jsonrpc: '2.0', id: Date.now(), method };
       const res = await apiPost<Record<string, unknown>>('/api/mcp/rpc', payload);
-      setInvokeOutput(`[POST /api/mcp/rpc · ${method}${toolName ? ` (${toolName})` : ''}]\n${JSON.stringify(res, null, 2).slice(0, 2600)}`);
+      setRpcLatencyMs(Math.round(performance.now() - t0));
+      setInvokeOutput(`[POST /api/mcp/rpc · ${method}${toolName || method === 'tools/call' ? ` (${toolName || selectedRpcTool})` : ''}]\n${JSON.stringify(res, null, 2).slice(0, 3200)}`);
     } catch (err) {
       setInvokeError((err as Error).message);
     }
@@ -876,44 +930,87 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
         </div>
       </div>
 
-      {/* Live MCP JSON-RPC 2.0 Quick Tester */}
-      <div className="space-y-2">
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="font-mono text-slate-500">JSON-RPC 2.0 (/api/mcp/rpc):</span>
-          <button
-            type="button"
-            onClick={() => handleRpcTest('initialize')}
-            className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 font-mono text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            initialize
-          </button>
-          <button
-            type="button"
-            onClick={() => handleRpcTest('tools/list')}
-            className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 font-mono text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            tools/list
-          </button>
-          <button
-            type="button"
-            onClick={() => handleRpcTest('tools/call', 'omni_distill_status')}
-            className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 font-mono text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            tools/call: omni_distill_status
-          </button>
-          <button
-            type="button"
-            onClick={() => handleRpcTest('tools/call', 'omni_ffmpeg_probe')}
-            className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 font-mono text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            tools/call: omni_ffmpeg_probe
-          </button>
+      {/* Live MCP JSON-RPC 2.0 Interactive 22-Tool Executor */}
+      <div className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">
+              JSON-RPC 2.0 (/api/mcp/rpc · {rpcTools.length || 22} инструментов):
+            </span>
+            <button
+              type="button"
+              onClick={() => handleRpcTest('initialize')}
+              className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 font-mono text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              initialize
+            </button>
+            <button
+              type="button"
+              onClick={() => handleRpcTest('tools/list')}
+              className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 font-mono text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              tools/list
+            </button>
+          </div>
+          {rpcLatencyMs !== null && (
+            <span className="font-mono text-emerald-700 dark:text-emerald-400 tabular-nums">
+              RPC ответ: {rpcLatencyMs} мс
+            </span>
+          )}
         </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-start text-xs">
+          <div className="lg:col-span-5 space-y-1">
+            <label htmlFor="rpc-tool-select" className="block text-[11px] text-slate-500">
+              Инструмент MCP (tools/call):
+            </label>
+            <select
+              id="rpc-tool-select"
+              value={selectedRpcTool}
+              onChange={(e) => {
+                const name = e.target.value;
+                setSelectedRpcTool(name);
+                const preset = DEFAULT_RPC_ARGS[name] ?? {};
+                setRpcArgsJson(JSON.stringify(preset, null, 2));
+              }}
+              className="w-full px-2.5 py-2 font-mono rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+            >
+              {(rpcTools.length > 0 ? rpcTools : Object.keys(DEFAULT_RPC_ARGS).map((n) => ({ name: n, description: '' }))).map((t) => (
+                <option key={t.name} value={t.name}>
+                  {t.name}{t.description ? ` — ${t.description.slice(0, 56)}` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="lg:col-span-5 space-y-1">
+            <label htmlFor="rpc-args-json" className="block text-[11px] text-slate-500">
+              Аргументы JSON (arguments):
+            </label>
+            <textarea
+              id="rpc-args-json"
+              rows={2}
+              value={rpcArgsJson}
+              onChange={(e) => setRpcArgsJson(e.target.value)}
+              className="w-full px-2.5 py-1.5 font-mono rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+            />
+          </div>
+          <div className="lg:col-span-2 lg:pt-5">
+            <button
+              type="button"
+              onClick={() => handleRpcTest('tools/call', selectedRpcTool)}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 whitespace-nowrap"
+            >
+              <Play className="w-3.5 h-3.5" />
+              Вызвать tools/call
+            </button>
+          </div>
+        </div>
+
         <ExplainDisclosure
           compact
           title="Что такое JSON-RPC 2.0 (/api/mcp/rpc) и вызов инструментов?"
-          what="Прямой стандартный протокол MCP (Model Context Protocol), по которому агенты инициализируют сессию (initialize), запрашивают схемы инструментов (tools/list) и выполняют команды (tools/call)."
-          why="Позволяет прямо в браузере убедиться, что 15 живых серверных инструментов и 72 каталогизированных MCP реально отвечают, а не являются макетом."
+          what="Прямой стандартный протокол MCP (Model Context Protocol), по которому агенты инициализируют сессию (initialize), запрашивают схемы инструментов (tools/list) и выполняют любой из 23 живых серверных инструментов (tools/call)."
+          why="Позволяет прямо в браузере передать произвольные JSON-аргументы любому MCP-инструменту и убедиться, что сервер реально отвечает, а не является макетом."
           how="POST /api/mcp/rpc в server.ts + локальный stdio мост scripts/omni-mcp-stdio.mjs для запуска из внешних CLI-агентов."
         />
       </div>

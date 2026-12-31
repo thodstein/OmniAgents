@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
-import { GitBranch, RotateCcw, ShieldCheck, Zap } from 'lucide-react';
-import { apiPost, type OmniAppState } from '../api/client';
+import React, { useEffect, useState } from 'react';
+import { GitBranch, RotateCcw, Save, ShieldCheck, Zap } from 'lucide-react';
+import { apiGet, apiPost, type OmniAppState } from '../api/client';
 import { ExplainDisclosure } from './ExplainDisclosure';
 import type { CoderTier, LifecyclePhase } from '../engine/catalog';
 import type { CommandEvaluation, SkillRoutingOutput, SpillArtifact } from '../engine/core_engine';
@@ -50,6 +50,35 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
   const [dcgResult, setDcgResult] = useState<CommandEvaluation | null>(null);
   const [atomicMsg, setAtomicMsg] = useState<string | null>(null);
   const [forkCoder, setForkCoder] = useState('Claude Code');
+
+  // Disk-backed CAS Sandbox files & snapshots
+  const [sandboxWorkFiles, setSandboxWorkFiles] = useState<Array<{ path: string; content: string; blake3: string; bytes: number }>>([]);
+  const [selectedSandboxPath, setSelectedSandboxPath] = useState('crates/omni-sandbox/src/lib.rs');
+  const [sandboxDraft, setSandboxDraft] = useState('');
+  const [sandboxSnapshots, setSandboxSnapshots] = useState<Array<{ snapshotId: string; path: string; blake3: string; timestamp: string }>>([]);
+  const [sandboxDiff, setSandboxDiff] = useState<string | null>(null);
+
+  const loadSandboxState = async (preferPath?: string) => {
+    try {
+      const res = await apiGet<{
+        files: Array<{ path: string; content: string; blake3: string; bytes: number }>;
+        snapshots: Array<{ snapshotId: string; path: string; blake3: string; timestamp: string }>;
+      }>('/api/sandbox/state');
+      setSandboxWorkFiles(res.files);
+      setSandboxSnapshots(res.snapshots);
+      const target = res.files.find((f) => f.path === (preferPath ?? selectedSandboxPath)) ?? res.files[0];
+      if (target) {
+        setSelectedSandboxPath(target.path);
+        setSandboxDraft(target.content);
+      }
+    } catch {
+      // keep existing state on transient error
+    }
+  };
+
+  useEffect(() => {
+    void loadSandboxState();
+  }, []);
 
   const handleRunRouter = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -108,13 +137,51 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
           'crates/omni-distill/src/lib.rs': 'pub fn broken_syntax() { let x = (1 + 2; }',
         }
       : {
-          'crates/omni-sandbox/src/lib.rs': 'pub fn verified_change() -> bool { true }',
+          [selectedSandboxPath || 'crates/omni-sandbox/src/lib.rs']: sandboxDraft || 'pub fn verified_change() -> bool { true }',
         };
-    const res = await apiPost<{ committed: boolean; rolledBack: boolean; error?: string }>('/api/sandbox/atomic-batch', { edits });
+    const res = await apiPost<{
+      committed: boolean;
+      rolledBack: boolean;
+      error?: string;
+      diffs?: Array<{ path: string; unifiedDiff: string }>;
+      files?: Array<{ path: string; content: string; blake3: string; bytes: number }>;
+      snapshots?: Array<{ snapshotId: string; path: string; blake3: string; timestamp: string }>;
+    }>('/api/sandbox/atomic-batch', { edits });
+    if (res.files) {
+      setSandboxWorkFiles(res.files);
+      const cur = res.files.find((f) => f.path === selectedSandboxPath);
+      if (cur) setSandboxDraft(cur.content);
+    }
+    if (res.snapshots) setSandboxSnapshots(res.snapshots);
+    if (res.diffs && res.diffs.length > 0) {
+      setSandboxDiff(res.diffs.map((d) => `--- ${d.path}\n${d.unifiedDiff}`).join('\n'));
+    }
     setAtomicMsg(
       res.committed
-        ? 'Атомарная транзакция зафиксирована: синтаксис всех файлов валиден, CAS BLAKE3 снапшоты сохранены.'
-        : `Атомарный откат выполнен (Rollback): ${res.error}. Все файлы пачки возвращены к прежнему BLAKE3.`,
+        ? `Атомарная транзакция записана в .omni/sandbox-work/: синтаксис всех файлов валиден, CAS BLAKE3 снапшоты сохранены.`
+        : `Атомарный откат выполнен (Rollback): ${res.error}. Все файлы .omni/sandbox-work/ возвращены к прежнему BLAKE3.`,
+    );
+    await onRefresh();
+  };
+
+  const handleRollbackToSnapshot = async (snapshotId: string) => {
+    const res = await apiPost<{
+      ok: boolean;
+      snapshotId: string;
+      files?: Array<{ path: string; content: string; blake3: string; bytes: number }>;
+      snapshots?: Array<{ snapshotId: string; path: string; blake3: string; timestamp: string }>;
+    }>('/api/sandbox/rollback', { snapshotId });
+    if (res.files) {
+      setSandboxWorkFiles(res.files);
+      const cur = res.files.find((f) => f.path === selectedSandboxPath);
+      if (cur) setSandboxDraft(cur.content);
+    }
+    if (res.snapshots) setSandboxSnapshots(res.snapshots);
+    setSandboxDiff(null);
+    setAtomicMsg(
+      res.ok
+        ? `Time-Travel Rollback: .omni/sandbox-work/ восстановлена по CAS-снапшоту ${snapshotId}.`
+        : `Снапшот ${snapshotId} не найден.`,
     );
     await onRefresh();
   };
@@ -410,11 +477,47 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
             </div>
           )}
 
-          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
-            <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-              Multi-File Atomic Transactions (CAS BLAKE3 Rollback)
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Multi-File Atomic Transactions (.omni/sandbox-work/ · CAS BLAKE3 Rollback)
+              </div>
+              {sandboxWorkFiles.length > 0 && (
+                <select
+                  aria-label="Файл в песочнице CAS"
+                  value={selectedSandboxPath}
+                  onChange={(e) => {
+                    const nextPath = e.target.value;
+                    setSelectedSandboxPath(nextPath);
+                    const found = sandboxWorkFiles.find((f) => f.path === nextPath);
+                    if (found) setSandboxDraft(found.content);
+                  }}
+                  className="px-2 py-1 text-xs font-mono rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                >
+                  {sandboxWorkFiles.map((f) => (
+                    <option key={f.path} value={f.path}>
+                      {f.path} ({f.bytes} Б · {f.blake3.slice(0, 8)})
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
+            <textarea
+              aria-label="Содержимое файла в песочнице .omni/sandbox-work"
+              rows={4}
+              value={sandboxDraft}
+              onChange={(e) => setSandboxDraft(e.target.value)}
+              className="w-full p-2.5 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+            />
             <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => handleTestAtomicRollback(false)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 whitespace-nowrap shrink-0"
+              >
+                <Save className="w-3.5 h-3.5" />
+                Зафиксировать правку на диск
+              </button>
               <button
                 type="button"
                 onClick={() => handleTestAtomicRollback(true)}
@@ -423,15 +526,36 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
                 <RotateCcw className="w-3.5 h-3.5" />
                 Тест сломанной пачки → Rollback
               </button>
-              <button
-                type="button"
-                onClick={() => handleTestAtomicRollback(false)}
-                className="px-3 py-1.5 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
-              >
-                Зафиксировать валидную пачку
-              </button>
             </div>
             {atomicMsg && <p className="text-xs text-slate-700 dark:text-slate-300">{atomicMsg}</p>}
+            {sandboxDiff && (
+              <pre className="p-2.5 rounded bg-slate-950 text-emerald-300 border border-slate-800 text-[11px] font-mono overflow-x-auto max-h-32 whitespace-pre-wrap">
+                {sandboxDiff}
+              </pre>
+            )}
+            {sandboxSnapshots.length > 0 && (
+              <div className="space-y-1.5 pt-1">
+                <div className="text-[11px] font-mono text-slate-500">
+                  CAS Snapshot History ({sandboxSnapshots.length}):
+                </div>
+                <div className="max-h-28 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F17] px-2.5">
+                  {sandboxSnapshots.slice().reverse().map((snap) => (
+                    <div key={snap.snapshotId} className="py-1.5 flex items-center justify-between gap-2 text-[11px] font-mono">
+                      <span className="truncate text-slate-700 dark:text-slate-300">
+                        [{snap.snapshotId}] {snap.path} · {snap.blake3.slice(0, 10)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleRollbackToSnapshot(snap.snapshotId)}
+                        className="text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0"
+                      >
+                        Откатить к снапшоту
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* .omnisess Replay & Fork from Step N */}

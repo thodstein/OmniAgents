@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Archive, CheckCircle2, FileCode2, Package, RefreshCw, RotateCcw, Terminal, Trash2 } from 'lucide-react';
+import { Archive, CheckCircle2, Download, FileCode2, GitBranch, Package, RefreshCw, RotateCcw, Terminal, Trash2 } from 'lucide-react';
 import { apiGet, apiPost, type OmniAppState } from '../api/client';
 import type { DonorUpdateResult } from '../engine/distill_slides_science';
 import { ExplainDisclosure } from './ExplainDisclosure';
@@ -79,14 +79,38 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
   const [frankResult, setFrankResult] = useState<{ ok: boolean; subcommand: string; exitCode: number; elapsedMs: number; output: string } | null>(null);
   const [showAllPatches, setShowAllPatches] = useState(false);
 
+  // Git Readiness & GitHub Push Bundle Exporter
+  const [gitReadiness, setGitReadiness] = useState<{
+    hasGitDir: boolean;
+    gitAvailable: boolean;
+    counts: { srcFiles: number; crateFiles: number; skills: number; patches: number; researchDossiers: number };
+    workflowsPresent: string[];
+    lockfilePresent: boolean;
+    treeBlake3: string;
+    recommendedBranch: string;
+    pushCommand: string;
+  } | null>(null);
+  const [gitBranch, setGitBranch] = useState('feat/omniagents-v8-frankenstein');
+  const [gitRemote, setGitRemote] = useState('https://github.com/OWNER/omniagents-os.git');
+
   const loadInstalledData = () => {
     apiGet<NonNullable<typeof installedData>>('/api/donors/installed')
       .then((d) => setInstalledData(d))
       .catch(() => {});
   };
 
+  const loadGitReadiness = () => {
+    apiGet<NonNullable<typeof gitReadiness>>('/api/git/readiness')
+      .then((g) => {
+        setGitReadiness(g);
+        if (g.recommendedBranch) setGitBranch(g.recommendedBranch);
+      })
+      .catch(() => {});
+  };
+
   useEffect(() => {
     loadInstalledData();
+    loadGitReadiness();
   }, []);
 
   const handleProbeDonor = async (id: string) => {
@@ -379,7 +403,7 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
                     onClick={() => handleRunFrankenstein('self-test')}
                     className="px-2.5 py-1.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium"
                   >
-                    Запустить self-test (23/23)
+                    Запустить self-test (24/24)
                   </button>
                   <button
                     type="button"
@@ -522,6 +546,71 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
                 <p className="text-slate-500 dark:text-slate-400">{rel.changelog}</p>
               </div>
             ))}
+          </div>
+
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                <GitBranch className="w-3.5 h-3.5 text-emerald-500" />
+                GitHub Branch & Push Bundle (.zip)
+              </div>
+              {gitReadiness && (
+                <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                  src: {gitReadiness.counts.srcFiles} · crates: {gitReadiness.counts.crateFiles} · patches: {gitReadiness.counts.patches} · BLAKE3 {gitReadiness.treeBlake3.slice(0, 10)}…
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input
+                aria-label="Целевая ветка GitHub"
+                type="text"
+                value={gitBranch}
+                onChange={(e) => setGitBranch(e.target.value)}
+                placeholder="feat/omniagents-v8-frankenstein"
+                className="px-2.5 py-1.5 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+              />
+              <input
+                aria-label="URL репозитория GitHub"
+                type="text"
+                value={gitRemote}
+                onChange={(e) => setGitRemote(e.target.value)}
+                placeholder="https://github.com/OWNER/omniagents-os.git"
+                className="px-2.5 py-1.5 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href={`/api/git/push-bundle?branch=${encodeURIComponent(gitBranch)}&remote=${encodeURIComponent(gitRemote)}`}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-emerald-600 text-white hover:bg-emerald-700"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Скачать Git Push Bundle (.zip)
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(`git checkout -B ${gitBranch} && git add -A && git commit -m "OmniAgents OS v8.1" && git push -u origin ${gitBranch}`);
+                  setNotice(`Команда git push в ветку ${gitBranch} скопирована в буфер обмена.`);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                <Terminal className="w-3.5 h-3.5" />
+                Копировать git push
+              </button>
+              <button
+                type="button"
+                onClick={loadGitReadiness}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs rounded-md border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                <RefreshCw className="w-3 h-3" />
+                Проверить дерево
+              </button>
+            </div>
+            {gitReadiness && !gitReadiness.hasGitDir && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                В облачном контейнере AI Studio нет локального <span className="font-mono">.git</span> и токена GitHub — скачайте <span className="font-mono">.zip</span> с <span className="font-mono">workflows</span>, <span className="font-mono">tools.lock.toml</span> и <span className="font-mono">push-to-github.sh</span> для мгновенного пуша в ветку <span className="font-mono">{gitBranch}</span>.
+              </p>
+            )}
           </div>
         </div>
 

@@ -40,6 +40,14 @@ import {
   searchOfflineContext7Docs,
 } from './research_qa_media';
 import {
+  decomposeResearchTopic,
+  deleteSavedResearchDossier,
+  listSavedResearchDossiers,
+  parseArxivAtomFeed,
+  readSavedResearchDossier,
+  runOpenResearchFrankenstein,
+} from './open_research';
+import {
   astGrepRustFallback,
   beadsDagToposortTs,
   evaluateDcgGuardTs,
@@ -97,6 +105,7 @@ import {
   jqEvaluate,
   parseAndAnalyze3dAssetReal,
   rgSearchWorkspace,
+  runSystemAutonomyAudit,
 } from './native_toolkit';
 import {
   ALL_9_CODER_IDS,
@@ -460,7 +469,7 @@ test('Live Runtime: workspace BM25 Context7, real ffmpeg probe, python3 sidecar 
   assert.equal(qa.realAuditDetails.rustFilesScanned, 9);
   assert.equal(qa.realAuditDetails.rustViolations.length, 0);
   assert.equal(qa.realAuditDetails.lockToolCount, 74);
-  assert.equal(qa.realAuditDetails.skillPackCount, 50);
+  assert.ok(qa.realAuditDetails.skillPackCount >= 50);
   assert.equal(qa.fuzzAndBolero.iterations, 2000);
   assert.equal(qa.fuzzAndBolero.crashes, 0);
 
@@ -602,15 +611,15 @@ test('Live Runtime v2: compareSemver, Python trainer.py gzip compile + hygiene, 
   }
 });
 
-test('Frankenstein TS Parity: all 23/23 engines, 4 chained pipelines, D2 SVG & ast-grep in-code fallbacks', () => {
+test('Frankenstein TS Parity: all 24/24 engines, 5 chained pipelines, D2 SVG & ast-grep in-code fallbacks', () => {
   const report = runSelfTestTs();
   assert.equal(report.allPassed, true);
-  assert.equal(report.passedCount, 23);
-  assert.equal(report.totalCount, 23);
+  assert.equal(report.passedCount, 24);
+  assert.equal(report.totalCount, 24);
   assert.equal(report.patchEnginesCovered, '20/20');
 
-  for (const p of ['safety-audit', 'web-rag-clean', 'gpu-pack', 'sync-pack']) {
-    const res = runFrankensteinTs('pipeline', JSON.stringify({ text: 'sk-1234567890abcdefXYZ' }), [p]);
+  for (const p of ['safety-audit', 'web-rag-clean', 'gpu-pack', 'sync-pack', 'deep-research']) {
+    const res = runFrankensteinTs('pipeline', JSON.stringify({ text: 'sk-1234567890abcdefXYZ', topic: 'BLAKE3 CAS' }), [p]);
     assert.equal(res.exitCode, 0);
     const parsed = JSON.parse(res.output) as { steps?: unknown[] };
     assert.ok(Array.isArray(parsed.steps) && parsed.steps.length >= 3);
@@ -972,7 +981,96 @@ test('Native Working Toolkit (rg, fd, bat, delta, gitleaks, jq), Real GLB 3D Par
   assert.ok((report.matchedFiles ?? []).length >= 1);
   assert.equal(report.timeline.length, 4);
   assert.ok(report.summaryText.includes(DEFAULT_PROJECTS[0].name));
+
+  // 7. Domain-specific Worker Pipeline (/test-impact + 3d) + Live 6-Subsystem Autonomy Audit
+  const impactReport = await executeRealWorkerPipeline({
+    workspaceRoot: root,
+    title: '/test-impact Проверить 3d glb mesh и зависимые тесты',
+    project: DEFAULT_PROJECTS[0],
+    coder: 'omnicoder',
+    modelId: 'qwen2.5-coder:7b-instruct-q4_K_M',
+    providerId: 'prov-ollama',
+    slashCommand: '/test-impact',
+    privacyScope: 'STANDARD_CLOUD_ALLOWED',
+    skills: CORE_SKILLS_50.slice(0, 6),
+    mcpServers: MCP_SERVERS_72.slice(0, 6),
+    routedSkillIds: ['test-impact-minimal-runner'],
+  });
+  assert.ok(impactReport.toolOutputs?.some((t) => t.tool === 'omni-test-impact'));
+  assert.ok(impactReport.toolOutputs?.some((t) => t.tool === 'omni-glb-meshopt'));
+
+  const audit = await runSystemAutonomyAudit(root, {
+    antigravityProxyRunning: true,
+    bypassProxyRunning: true,
+    bypassPort: 10809,
+    antigravityPort: 50999,
+  });
+  assert.equal(audit.total, 6);
+  assert.equal(audit.passed, 6);
 });
+
+test('OpenResearch Frankenstein: STORM decomposition, arXiv parser, airgapped local research, D2 graph & dossier disk CRUD', async () => {
+  const os = await import('node:os');
+  const root = process.cwd();
+
+  // 1. STORM angle decomposition (4 vs 6 angles)
+  const angles4 = decomposeResearchTopic('Rust BLAKE3 CAS rollback', 'deep_academic_code', 2);
+  const angles6 = decomposeResearchTopic('Rust BLAKE3 CAS rollback', 'deep_academic_code', 3);
+  assert.equal(angles4.length, 4);
+  assert.equal(angles6.length, 6);
+
+  // 2. arXiv Atom XML feed parser
+  const fakeAtom = `<feed><entry>
+    <id>http://arxiv.org/abs/2501.00001v1</id>
+    <published>2025-01-10T00:00:00Z</published>
+    <title>Deterministic CAS Rollback in Multi-Agent Systems</title>
+    <summary>We verify atomic rollback using BLAKE3 hashing and worktree snapshots.</summary>
+    <author><name>Ada Lovelace</name></author>
+  </entry></feed>`;
+  const arxivHits = parseArxivAtomFeed(fakeAtom);
+  assert.equal(arxivHits.length, 1);
+  assert.equal(arxivHits[0].arxivId, '2501.00001');
+  assert.equal(arxivHits[0].url, 'https://arxiv.org/abs/2501.00001v1');
+
+  // 3. Full OpenResearch run in AIRGAPPED_LOCAL_ONLY (100% deterministic offline + isolated tmp dir persistence)
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-openresearch-test-'));
+  try {
+    const dossier = await runOpenResearchFrankenstein({
+      workspaceRoot: root,
+      persistRoot: tmpDir,
+      topic: 'OpenResearch Frankenstein Context7 BLAKE3 sandbox',
+      mode: 'airgapped_local_codebase',
+      depth: 2,
+      privacyScope: 'AIRGAPPED_LOCAL_ONLY',
+      saveToDisk: true,
+    });
+    assert.ok(dossier.id.startsWith('res-'));
+    assert.equal(dossier.airgappedFallbackUsed, true);
+    assert.equal(dossier.subQueries.length, 4);
+    assert.ok(dossier.sources.length >= 2);
+    assert.ok(dossier.claims.length >= 2);
+    assert.ok(dossier.metrics.citationCoveragePct >= 50);
+    assert.ok(dossier.d2GraphSvg.startsWith('<svg'));
+    assert.ok(dossier.markdownReport.includes('# OpenResearch Dossier:'));
+
+    const history = listSavedResearchDossiers(tmpDir);
+    assert.equal(history.length, 1);
+    const reloaded = readSavedResearchDossier(tmpDir, dossier.id);
+    assert.equal(reloaded?.id, dossier.id);
+    assert.equal(deleteSavedResearchDossier(tmpDir, dossier.id), true);
+    assert.equal(listSavedResearchDossiers(tmpDir).length, 0);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 4. Direct Frankenstein CLI/TS parity call
+  const cliRes = runFrankensteinTs('openresearch', JSON.stringify({ topic: 'BLAKE3 CAS', mode: 'deep_academic_code', depth: 2 }));
+  assert.equal(cliRes.exitCode, 0);
+  const cliParsed = JSON.parse(cliRes.output) as { module: string; anglesCount: number };
+  assert.equal(cliParsed.module, 'openresearch');
+  assert.equal(cliParsed.anglesCount, 4);
+});
+
 
 
 

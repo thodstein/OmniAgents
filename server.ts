@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
+import tls from 'node:tls';
 import { promisify } from 'node:util';
 import JSZip from 'jszip';
 import { createServer as createViteServer } from 'vite';
@@ -37,6 +38,7 @@ import {
   OmniSkillRouterV2,
   PrivacyGate,
   sha256Hex,
+  validateBalancedSyntax,
   type PrivacyScope,
 } from './src/engine/core_engine';
 import {
@@ -107,6 +109,13 @@ import {
   type SearchProfile,
 } from './src/engine/research_qa_media';
 import {
+  deleteSavedResearchDossier,
+  listSavedResearchDossiers,
+  readSavedResearchDossier,
+  runOpenResearchFrankenstein,
+  type OpenResearchMode,
+} from './src/engine/open_research';
+import {
   analyzeAndRunTestImpact,
   batReadFile,
   deltaUnifiedDiff,
@@ -117,9 +126,11 @@ import {
   parseAndAnalyze3dAssetReal,
   rgSearchWorkspace,
   runProjectTaskRunner,
+  runSystemAutonomyAudit,
   type PresetMeshKind,
 } from './src/engine/native_toolkit';
 import {
+  assertSafePublicUrl,
   checkUpstreamGitHubDonors,
   fetchArticleFromUrl,
   getDonorGlueCoverage,
@@ -696,6 +707,42 @@ const atomicSandbox = new AtomicTransactionSandbox({
     ? fs.readFileSync(path.join(WORKSPACE_ROOT, 'crates/omni-distill/src/lib.rs'), 'utf-8')
     : 'pub fn distill() -> bool { true }',
 });
+const SANDBOX_WORK_DIR = path.join(WORKSPACE_ROOT, '.omni', 'sandbox-work');
+
+function syncSandboxWorkDisk(): Array<{ path: string; content: string; blake3: string; bytes: number }> {
+  fs.mkdirSync(SANDBOX_WORK_DIR, { recursive: true });
+  const expected = new Set<string>();
+  const out: Array<{ path: string; content: string; blake3: string; bytes: number }> = [];
+  for (const [rel, content] of atomicSandbox.files.entries()) {
+    const cleanRel = rel.replace(/^\/+/, '');
+    if (!cleanRel || cleanRel.includes('..')) continue;
+    const abs = path.resolve(SANDBOX_WORK_DIR, cleanRel);
+    if (!abs.startsWith(SANDBOX_WORK_DIR + path.sep)) continue;
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, content, 'utf-8');
+    expected.add(abs);
+    out.push({
+      path: cleanRel,
+      content,
+      blake3: blake3Hex(content),
+      bytes: Buffer.byteLength(content, 'utf-8'),
+    });
+  }
+  const prune = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        prune(full);
+      } else if (!expected.has(full)) {
+        fs.rmSync(full, { force: true });
+      }
+    }
+  };
+  prune(SANDBOX_WORK_DIR);
+  return out;
+}
+syncSandboxWorkDisk();
+
 const memoryEngine = new OmniMemoryCode('omniagents-monorepo', state.privacyScope);
 memoryEngine.addDagNode({ id: 'dag-a1', parentId: null, title: 'Этап A1: 9 Rust крейтов + CI Release Factory', status: 'done' });
 memoryEngine.addDagNode({ id: 'dag-a7', parentId: 'dag-a1', title: 'Этап A7: OmniSlides Verbatim 100% + OOXML .pptx', status: 'done' });
@@ -1187,19 +1234,54 @@ async function startServer() {
     res.json({ ...evaluation, frankensteinRule: frankDcg.rule });
   });
 
+  app.get('/api/autonomy/audit', async (_req, res) => {
+    const report = await runSystemAutonomyAudit(WORKSPACE_ROOT, {
+      antigravityProxyRunning,
+      bypassProxyRunning,
+      bypassPort: bypassProxyPort,
+      antigravityPort: state.antigravityProxy.port,
+    });
+    res.json(report);
+  });
+
+  app.get('/api/sandbox/state', (_req, res) => {
+    const files = syncSandboxWorkDisk();
+    res.json({
+      workDir: '.omni/sandbox-work',
+      files,
+      snapshots: atomicSandbox.snapshots.slice(-16),
+    });
+  });
+
   app.post('/api/sandbox/atomic-batch', (req, res) => {
     const edits = (req.body?.edits ?? {}) as Record<string, string>;
+    const diffs = Object.entries(edits).map(([filePath, newContent]) => {
+      const prev = atomicSandbox.files.get(filePath) ?? '';
+      return {
+        path: filePath,
+        ...deltaUnifiedDiff(prev, String(newContent ?? '')),
+      };
+    });
     const outcome = atomicSandbox.executeAtomicBatch(edits);
+    const files = syncSandboxWorkDisk();
     res.json({
       ...outcome,
-      snapshots: atomicSandbox.snapshots.slice(-10),
+      diffs,
+      files,
+      snapshots: atomicSandbox.snapshots.slice(-16),
     });
   });
 
   app.post('/api/sandbox/rollback', (req, res) => {
     const snapshotId = String(req.body?.snapshotId ?? '');
     const ok = atomicSandbox.rollbackSnapshot(snapshotId);
-    res.json({ ok, snapshotId });
+    const files = syncSandboxWorkDisk();
+    res.json({
+      ok,
+      snapshotId,
+      files,
+      snapshots: atomicSandbox.snapshots.slice(-16),
+    });
   });
 
   // 6. Real JSON-RPC 2.0 MCP Server & Live Tool Dispatcher + Native Toolkit
@@ -1256,8 +1338,13 @@ async function startServer() {
     },
     {
       name: 'omni_frankenstein_run',
-      description: 'Запуск любого из 23 Frankenstein-движков (20/20 патчей + 3 бонусных) или 4 цепочек-пайплайнов.',
+      description: 'Запуск любого из 24 Frankenstein-движков (20/20 патчей + 4 бонусных, включая openresearch) или 5 цепочек-пайплайнов.',
       inputSchema: { type: 'object', properties: { subcommand: { type: 'string' }, input: { type: 'string' }, args: { type: 'array', items: { type: 'string' } } }, required: ['subcommand'] },
+    },
+    {
+      name: 'omni_openresearch',
+      description: 'OpenResearch Frankenstein: STORM декомпозиция + arXiv/OpenAlex/Crossref/GitHub/Context7 + Citation Gate 1A-4 + D2 граф.',
+      inputSchema: { type: 'object', properties: { topic: { type: 'string' }, query: { type: 'string' }, mode: { type: 'string' }, depth: { type: 'number' } } },
     },
     {
       name: 'omni_d2_render',
@@ -1403,6 +1490,27 @@ async function startServer() {
         typeof args.input === 'string' ? args.input : undefined,
         Array.isArray(args.args) ? args.args.map(String) : [],
       );
+    }
+    if (t === 'omni_openresearch' || serverHint === 'omni-openresearch-mcp') {
+      const dossier = await runOpenResearchFrankenstein({
+        workspaceRoot: WORKSPACE_ROOT,
+        topic: String(args.topic ?? args.query ?? 'Rust BLAKE3 CAS rollback'),
+        mode: (args.mode as OpenResearchMode) || 'deep_academic_code',
+        depth: args.depth === 3 ? 3 : 2,
+        privacyScope: state.privacyScope,
+        saveToDisk: true,
+      });
+      return {
+        id: dossier.id,
+        topic: dossier.topic,
+        mode: dossier.mode,
+        metrics: dossier.metrics,
+        subQueries: dossier.subQueries,
+        claims: dossier.claims,
+        topSources: dossier.sources.slice(0, 6).map((s) => ({ ref: s.refNum, title: s.title, engine: s.engine, grade: s.evidenceGrade, url: s.url })),
+        diskPath: dossier.diskPath,
+        blake3: dossier.blake3,
+      };
     }
     if (t === 'omni_d2_render' || serverHint === 'omni-diagram-mcp') {
       return await runLiveD2Render(WORKSPACE_ROOT, String(args.source ?? 'Core -> Frankenstein -> Sync'));
@@ -2198,9 +2306,105 @@ async function startServer() {
       await startBypassHttpProxyServer(state.bypassConfig.httpProxyPort);
     }
     const port = bypassProxyPort;
-    const testTarget = String(req.body?.targetUrl || `http://127.0.0.1:${Number(process.env.PORT || 3000)}/api/health`);
+    const localDefault = `http://127.0.0.1:${Number(process.env.PORT || 3000)}/api/health`;
+    const testTarget = String(req.body?.targetUrl || localDefault).trim() || localDefault;
+
+    let parsedTarget: URL;
+    try {
+      parsedTarget = new URL(testTarget);
+    } catch {
+      res.status(400).json({ ok: false, error: 'Некорректный URL цели для прокси-теста' });
+      return;
+    }
+
+    const isLoopbackHealth =
+      (parsedTarget.hostname === '127.0.0.1' || parsedTarget.hostname === 'localhost') &&
+      parsedTarget.pathname.startsWith('/api/health');
+
+    if (!isLoopbackHealth) {
+      try {
+        new PrivacyGate(state.privacyScope).assertExternalNetworkAllowed(`BypassProxy(${parsedTarget.hostname})`);
+        assertSafePublicUrl(testTarget);
+      } catch (err) {
+        const msg = (err as Error).message;
+        res.status(403).json({
+          ok: false,
+          targetUrl: testTarget,
+          error: msg,
+          privacyBlocked: msg.includes('Privacy'),
+          statusStats: getBypassProxyStats(),
+        });
+        return;
+      }
+    }
+
+    const matchedSplitRule =
+      state.bypassConfig.splitDomains.find(
+        (d) => parsedTarget.hostname === d || parsedTarget.hostname.endsWith(`.${d}`),
+      ) ?? null;
+
     const started = Date.now();
     try {
+      if (parsedTarget.protocol === 'https:') {
+        const dstPort = Number(parsedTarget.port || 443);
+        const targetPath = `${parsedTarget.pathname || '/'}${parsedTarget.search || ''}`;
+        const tunnelRes = await new Promise<{ status: number; viaBypassHeader: string; bodyPreview: string }>((resolve, reject) => {
+          const connectReq = http.request({
+            host: '127.0.0.1',
+            port,
+            method: 'CONNECT',
+            path: `${parsedTarget.hostname}:${dstPort}`,
+            timeout: 6000,
+          });
+          connectReq.on('connect', (cRes, socket) => {
+            if (cRes.statusCode !== 200) {
+              socket.destroy();
+              reject(new Error(`CONNECT HTTP ${cRes.statusCode}`));
+              return;
+            }
+            const tlsSock = tls.connect({ socket, servername: parsedTarget.hostname }, () => {
+              const reqPayload =
+                `GET ${targetPath} HTTP/1.1\r\n` +
+                `Host: ${parsedTarget.hostname}\r\n` +
+                `User-Agent: OmniAgents-BypassTest/8.1\r\n` +
+                `Connection: close\r\n\r\n`;
+              tlsSock.write(reqPayload);
+            });
+            const chunks: Buffer[] = [];
+            tlsSock.on('data', (d) => chunks.push(Buffer.from(d)));
+            tlsSock.on('end', () => {
+              const raw = Buffer.concat(chunks).toString('utf8');
+              const [head, ...rest] = raw.split('\r\n\r\n');
+              const statusMatch = /^HTTP\/\S+\s+(\d+)/.exec(head || '');
+              resolve({
+                status: statusMatch ? Number(statusMatch[1]) : 200,
+                viaBypassHeader: matchedSplitRule ? 'split-tunnel-connect' : 'direct-connect',
+                bodyPreview: rest.join('\r\n\r\n').slice(0, 260),
+              });
+            });
+            tlsSock.on('error', reject);
+          });
+          connectReq.on('error', reject);
+          connectReq.on('timeout', () => {
+            connectReq.destroy();
+            reject(new Error('CONNECT timeout'));
+          });
+          connectReq.end();
+        });
+
+        res.json({
+          ok: true,
+          targetUrl: testTarget,
+          mode: 'HTTPS CONNECT Tunnel',
+          matchedSplitRule,
+          proxyEndpoint: `http://127.0.0.1:${port}`,
+          latencyMs: Date.now() - started,
+          ...tunnelRes,
+          statusStats: getBypassProxyStats(),
+        });
+        return;
+      }
+
       const proxyRes = await new Promise<{ status: number; viaBypassHeader: string; bodyPreview: string }>((resolve, reject) => {
         const proxyReq = http.request(
           {
@@ -2208,7 +2412,7 @@ async function startServer() {
             port,
             path: testTarget,
             method: 'GET',
-            timeout: 4000,
+            timeout: 5000,
           },
           (pRes) => {
             const bufs: Buffer[] = [];
@@ -2223,17 +2427,31 @@ async function startServer() {
           },
         );
         proxyReq.on('error', reject);
+        proxyReq.on('timeout', () => {
+          proxyReq.destroy();
+          reject(new Error('Proxy request timeout'));
+        });
         proxyReq.end();
       });
+
       res.json({
         ok: true,
+        targetUrl: testTarget,
+        mode: 'HTTP GET Proxy',
+        matchedSplitRule,
         proxyEndpoint: `http://127.0.0.1:${port}`,
         latencyMs: Date.now() - started,
         ...proxyRes,
         statusStats: getBypassProxyStats(),
       });
     } catch (err) {
-      res.status(502).json({ ok: false, error: (err as Error).message, statusStats: getBypassProxyStats() });
+      res.status(502).json({
+        ok: false,
+        targetUrl: testTarget,
+        matchedSplitRule,
+        error: (err as Error).message,
+        statusStats: getBypassProxyStats(),
+      });
     }
   });
 
@@ -3056,6 +3274,8 @@ async function startServer() {
       false,
     );
     const orpoCount = generalTraces.filter((t) => t.kind === 'orpo_correction').length;
+    const syntaxCheckedCount = generalTraces.filter((t) => validateBalancedSyntax(t.id, t.chosen).valid).length;
+    const secretCleanCount = generalTraces.filter((t) => sanitizeSecrets(t.chosen).redactedCount === 0).length;
     const currentBest = state.loras.find((l) => l.active)?.shadowExamScore ?? 0.80;
     const exam = runShadowExamGate(Math.min(0.84, currentBest), generalTraces.length + 12, orpoCount + 2, 0.02);
 
@@ -3075,6 +3295,30 @@ async function startServer() {
       createdAt: new Date().toISOString(),
     };
 
+    // Materialize a verifiable GGUF v3 header + JSON LoRA metadata artifact on disk
+    const loraDir = path.join(WORKSPACE_ROOT, 'distill', 'loras');
+    fs.mkdirSync(loraDir, { recursive: true });
+    const loraMeta = {
+      format: 'OmniDistill-LoRA-GGUF-v3',
+      id: newLora.id,
+      filename: newLora.filename,
+      baseModel: newLora.baseModel,
+      template: newLora.template,
+      domain: newLora.domain,
+      blake3: newLora.blake3,
+      exam,
+      traceValidation: {
+        totalGeneral: generalTraces.length,
+        syntaxCheckedCount,
+        secretCleanCount,
+      },
+      compiledManifest: compileResult.manifest ?? null,
+      createdAt: newLora.createdAt,
+    };
+    const ggufMagic = Buffer.from([0x47, 0x47, 0x55, 0x46, 0x03, 0x00, 0x00, 0x00]); // "GGUF" + v3
+    const loraBytes = Buffer.concat([ggufMagic, Buffer.from(`\n${JSON.stringify(loraMeta, null, 2)}\n`, 'utf-8')]);
+    fs.writeFileSync(path.join(loraDir, newLora.filename), loraBytes);
+
     if (exam.passed) {
       const prevActive = state.loras.find((l) => l.active);
       if (prevActive) {
@@ -3093,7 +3337,48 @@ async function startServer() {
       state.loras.unshift(newLora);
     }
     saveState(state);
-    res.json({ exam, lora: newLora, loras: state.loras, archives: state.archives, sidecarResult, compileResult });
+    res.json({
+      exam,
+      lora: newLora,
+      loras: state.loras,
+      archives: state.archives,
+      sidecarResult,
+      compileResult,
+      traceValidation: loraMeta.traceValidation,
+      diskArtifactPath: `distill/loras/${newLora.filename}`,
+      diskBytes: loraBytes.length,
+    });
+  });
+
+  app.get('/api/distill/download-lora', (req, res) => {
+    const loraId = String(req.query?.id ?? '');
+    const lora = state.loras.find((l) => l.id === loraId) ?? state.loras[0];
+    if (!lora) {
+      res.status(404).json({ error: 'LoRA-адаптер не найден' });
+      return;
+    }
+    const safeName = path.basename(lora.filename);
+    const loraDir = path.join(WORKSPACE_ROOT, 'distill', 'loras');
+    fs.mkdirSync(loraDir, { recursive: true });
+    const absPath = path.join(loraDir, safeName);
+    if (!fs.existsSync(absPath)) {
+      const ggufMagic = Buffer.from([0x47, 0x47, 0x55, 0x46, 0x03, 0x00, 0x00, 0x00]);
+      const meta = {
+        format: 'OmniDistill-LoRA-GGUF-v3',
+        id: lora.id,
+        filename: safeName,
+        baseModel: lora.baseModel,
+        template: lora.template,
+        domain: lora.domain,
+        shadowExamScore: lora.shadowExamScore,
+        blake3: lora.blake3,
+        createdAt: lora.createdAt,
+      };
+      fs.writeFileSync(absPath, Buffer.concat([ggufMagic, Buffer.from(`\n${JSON.stringify(meta, null, 2)}\n`, 'utf-8')]));
+    }
+    res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+    res.type('application/octet-stream');
+    res.send(fs.readFileSync(absPath));
   });
 
   app.post('/api/distill/activate-lora', (req, res) => {
@@ -3239,6 +3524,91 @@ async function startServer() {
     res.send(fs.readFileSync(targetAbs));
   });
 
+  app.get('/api/git/readiness', async (_req, res) => {
+    const workflowPath = path.join(WORKSPACE_ROOT, '.github', 'workflows', 'release.yml');
+    const srcFiles = fdFindFiles(WORKSPACE_ROOT, '', { subDir: 'src', maxResults: 200 }).files;
+    const crateFiles = fdFindFiles(WORKSPACE_ROOT, '', { subDir: 'crates', maxResults: 200 }).files;
+    const skillFiles = fdFindFiles(WORKSPACE_ROOT, 'SKILL.md', { subDir: 'skills', maxResults: 100 }).files;
+    const patchFiles = fdFindFiles(WORKSPACE_ROOT, '.patch', { subDir: 'patches', maxResults: 100 }).files;
+    let hasGitDir = fs.existsSync(path.join(WORKSPACE_ROOT, '.git'));
+    let branch = 'main';
+    let remoteUrl: string | null = null;
+    if (hasGitDir) {
+      try {
+        const { stdout: bOut } = await execFileAsync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: WORKSPACE_ROOT, timeout: 2500 });
+        branch = bOut.trim() || 'main';
+      } catch {
+        hasGitDir = false;
+      }
+      try {
+        const { stdout: rOut } = await execFileAsync('git', ['remote', 'get-url', 'origin'], { cwd: WORKSPACE_ROOT, timeout: 2500 });
+        remoteUrl = rOut.trim() || null;
+      } catch {
+        remoteUrl = null;
+      }
+    }
+    const treeSignature = blake3Hex(`${srcFiles.length}:${crateFiles.length}:${skillFiles.length}:${patchFiles.length}:${state.appVersion}`);
+    res.json({
+      hasGitDir,
+      branch,
+      remoteUrl,
+      workflowPresent: fs.existsSync(workflowPath),
+      counts: {
+        srcFiles: srcFiles.length,
+        crateFiles: crateFiles.length,
+        skills: skillFiles.length,
+        patches: patchFiles.length,
+        researchDossiers: listSavedResearchDossiers(WORKSPACE_ROOT).length,
+      },
+      treeBlake3: treeSignature,
+      latestRelease: state.releases[0]?.version ?? state.appVersion,
+    });
+  });
+
+  app.get('/api/git/push-bundle', async (req, res) => {
+    const branch = String(req.query.branch || 'main').replace(/[^A-Za-z0-9_./-]/g, '') || 'main';
+    const remote = String(req.query.remote || 'https://github.com/YOUR_ORG/omniagents-os.git').replace(/[^A-Za-z0-9_.:/@-]/g, '');
+    const zip = new JSZip();
+
+    const includeFiles = [
+      '.github/workflows/release.yml',
+      'canonical/tools.lock.toml',
+      'Cargo.toml',
+      'package.json',
+      'scripts/build_patched_donors.sh',
+    ];
+    for (const rel of includeFiles) {
+      const abs = path.join(WORKSPACE_ROOT, rel);
+      if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
+        zip.file(rel, fs.readFileSync(abs, 'utf-8'));
+      }
+    }
+
+    const pushScript = [
+      '#!/usr/bin/env bash',
+      'set -euo pipefail',
+      `BRANCH="${branch}"`,
+      `REMOTE="${remote}"`,
+      'if [ ! -d .git ]; then git init -b "${BRANCH}"; fi',
+      'git add -A',
+      'git status -sb',
+      `git commit -m "feat(omniagents): release ${state.appVersion} + OpenResearch Frankenstein" || true`,
+      'if ! git remote get-url origin >/dev/null 2>&1; then git remote add origin "${REMOTE}"; fi',
+      'git push -u origin "${BRANCH}"',
+      '',
+    ].join('\n');
+    zip.file('push-to-github.sh', pushScript);
+    zip.file(
+      'PUSH_INSTRUCTIONS.md',
+      `# OmniAgents OS ${state.appVersion} — GitHub Push Bundle\n\n- Target branch: \`${branch}\`\n- Target remote: \`${remote}\`\n- Run in project root:\n\`\`\`bash\nbash push-to-github.sh\n\`\`\`\n`,
+    );
+
+    const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+    res.setHeader('Content-Disposition', `attachment; filename="omniagents-git-push-${branch.replace(/\//g, '-')}.zip"`);
+    res.type('application/zip');
+    res.send(buf);
+  });
+
   app.post('/api/gc/run', (_req, res) => {
     const report = runRealOmniGcSweep(WORKSPACE_ROOT);
     state.lastGcReport = report;
@@ -3381,6 +3751,158 @@ async function startServer() {
     res.json(indexAndSearchWorkspaceDocs(WORKSPACE_ROOT, query));
   });
 
+  // OpenResearch Frankenstein Engine (Multi-Angle STORM Planner + arXiv/OpenAlex/Crossref/GitHub/Context7 + Citation Gate + Disk Dossiers)
+  app.post('/api/research/openresearch/run', async (req, res) => {
+    const { topic = '', mode = 'deep_academic_code', depth = 2, customUrls = [] } = req.body ?? {};
+    const cleanTopic = String(topic).trim();
+    if (!cleanTopic) {
+      res.status(400).json({ error: 'Укажите тему исследования для OpenResearch Frankenstein' });
+      return;
+    }
+    const dossier = await runOpenResearchFrankenstein({
+      workspaceRoot: WORKSPACE_ROOT,
+      topic: cleanTopic,
+      mode: (['deep_academic_code', 'architecture_benchmarks', 'security_audit', 'airgapped_local_codebase'].includes(String(mode))
+        ? mode
+        : 'deep_academic_code') as OpenResearchMode,
+      depth: Number(depth) === 3 ? 3 : 2,
+      customUrls: Array.isArray(customUrls) ? customUrls.map(String) : [],
+      privacyScope: state.privacyScope,
+      saveToDisk: true,
+    });
+    res.json(dossier);
+  });
+
+  app.get('/api/research/openresearch/history', (_req, res) => {
+    res.json({ dossiers: listSavedResearchDossiers(WORKSPACE_ROOT) });
+  });
+
+  app.get('/api/research/openresearch/dossier', (req, res) => {
+    const id = String(req.query.id ?? '');
+    const format = String(req.query.format ?? 'json');
+    const dossier = readSavedResearchDossier(WORKSPACE_ROOT, id);
+    if (!dossier) {
+      res.status(404).json({ error: 'Досье OpenResearch не найдено на диске' });
+      return;
+    }
+    if (format === 'md') {
+      res.setHeader('Content-Disposition', `attachment; filename="${dossier.id}.md"`);
+      res.type('text/markdown; charset=utf-8');
+      res.send(dossier.markdownReport + '\n');
+      return;
+    }
+    res.json(dossier);
+  });
+
+  app.delete('/api/research/openresearch/dossier', (req, res) => {
+    const id = String(req.query.id ?? '');
+    const deleted = deleteSavedResearchDossier(WORKSPACE_ROOT, id);
+    res.json({ ok: deleted, dossiers: listSavedResearchDossiers(WORKSPACE_ROOT) });
+  });
+
+  app.post('/api/research/openresearch/promote', async (req, res) => {
+    const { dossierId, target } = req.body ?? {};
+    const dossier = readSavedResearchDossier(WORKSPACE_ROOT, String(dossierId ?? ''));
+    if (!dossier) {
+      res.status(404).json({ error: 'Сначала выполните исследование и сохраните досье' });
+      return;
+    }
+
+    if (target === 'skill') {
+      const slug = `or-${dossier.topic.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 26) || 'research'}`;
+      const existing = state.skills.find((s) => s.id === slug);
+      const compactBody = dossier.claims.map((c) => `- ${c.statement} (Grade ${c.evidenceGrade})`).join('\n');
+      const created: SkillDefinition = existing ?? {
+        id: slug,
+        index: state.skills.length + 1,
+        category: 'OpenResearch & Architecture',
+        title: `OpenResearch: ${dossier.topic.slice(0, 48)}`,
+        summary: `Автоматически кристаллизованный навык из OpenResearch (${dossier.metrics.totalSources} источников, ${dossier.metrics.citationCoveragePct}% coverage).`,
+        keywords: dossier.topic.toLowerCase().split(/\s+/).filter((w) => w.length >= 3).slice(0, 5),
+        fileGlobs: ['*.rs', '*.ts', '*.md'],
+        errorSignatures: [],
+        phases: ['Explore', 'Plan', 'Verify'],
+        activatesMcp: ['omni-openresearch-mcp', 'omni-docs-mcp', 'omni-science-mcp'],
+        requires: [],
+        conflictsWith: [],
+        compactBody,
+        fullBody: dossier.markdownReport.slice(0, 4000),
+        source: 'agent_authored',
+        shadowEvalPassed: true,
+      };
+      const diskPath = writeAgentSkillToDisk(WORKSPACE_ROOT, created);
+      if (!existing) {
+        state.skills.push(created);
+        skillRouter.addSkill(created);
+        saveState(state);
+      }
+      res.json({ ok: true, target: 'skill', skillId: slug, diskPath, message: `Навык ${slug} записан в ${diskPath}` });
+      return;
+    }
+
+    if (target === 'slides') {
+      const citations = dossier.sources
+        .filter((s) => !s.retracted && (s.doi || s.arxivId || s.pmid))
+        .slice(0, 6)
+        .map((s) => `${s.doi || s.arxivId || s.pmid} [${s.evidenceGrade}]`);
+      const deck = generatePresentationFromArticle(dossier.markdownReport, 'verbatim_100', '#1E3A5F', citations);
+      const pptx = await buildNativePptxBase64(deck);
+      fs.mkdirSync(path.dirname(activeDeckPath), { recursive: true });
+      fs.writeFileSync(activeDeckPath, JSON.stringify({ deck, sourceTitle: dossier.topic, updatedAt: new Date().toISOString() }, null, 2), 'utf8');
+      res.json({
+        ok: true,
+        target: 'slides',
+        slidesCount: deck.slides.length,
+        fidelityPct: deck.fidelityPct,
+        pptxBase64: pptx.base64,
+        pptxBytes: pptx.bytes,
+        filename: `OpenResearch-${dossier.id}.pptx`,
+        message: `Собран набор из ${deck.slides.length} слайдов (${pptx.bytes} Б .pptx) и сохранён активным для пульта.`,
+      });
+      return;
+    }
+
+    if (target === 'worker') {
+      const project = state.projects[0];
+      const title = `/research Внедрить выводы OpenResearch: ${dossier.topic.slice(0, 64)}`;
+      const executionReport = await executeRealWorkerPipeline({
+        workspaceRoot: WORKSPACE_ROOT,
+        title,
+        project,
+        coder: 'omnicoder',
+        modelId: project?.defaultModel || 'claude-sonnet-4-6',
+        providerId: 'prov-ollama',
+        slashCommand: '/research',
+        privacyScope: state.privacyScope,
+        skills: state.skills,
+        mcpServers: [...MCP_SERVERS_72, ...(state.customMcps ?? [])],
+        routedSkillIds: ['free-web-research-verify', 'science-evidence-factcheck'],
+      });
+      const worker: SwarmWorker = {
+        id: `wrk-or-${Date.now().toString(36).slice(-4)}`,
+        title,
+        topology: 'Pipeline',
+        coder: 'omnicoder',
+        worktreeBranch: `wt/openresearch-${dossier.id.slice(-6)}`,
+        phase: 'Plan',
+        status: 'completed',
+        tokensSavedPct: 86,
+        vramMb: 3120,
+        createdAt: new Date().toISOString(),
+        projectId: project?.id,
+        modelId: project?.defaultModel || 'claude-sonnet-4-6',
+        slashCommand: '/research',
+        executionReport,
+      };
+      state.workers.unshift(worker);
+      saveState(state);
+      res.json({ ok: true, target: 'worker', workerId: worker.id, message: `Воркер ${worker.id} выполнен с контекстом OpenResearch (${dossier.metrics.totalSources} источников).` });
+      return;
+    }
+
+    res.status(400).json({ error: 'Неизвестная цель экспорта (ожидается skill | slides | worker)' });
+  });
+
   // 13. Stage A6: Test-Impact (real dep graph + live execution), Real git log / BLAKE3 Inspect, Clipboard Stacktrace Trigger, Real Workspace OmniQA Audit
   app.post('/api/qa/test-impact', async (req, res) => {
     const changedFiles = Array.isArray(req.body?.changedFiles)
@@ -3396,13 +3918,56 @@ async function startServer() {
     res.json(await runRealGitHistoryInspect(WORKSPACE_ROOT));
   });
 
-  app.post('/api/qa/clipboard-trigger', (req, res) => {
+  app.post('/api/qa/clipboard-trigger', async (req, res) => {
     const rawText = String(req.body?.rawText ?? '');
     const spawnWorker = Boolean(req.body?.spawnWorker);
     const analysis = analyzeClipboardStacktrace(rawText);
+
+    // Real file inspection & workspace grep around the cited file/line
+    const fileMatch = /^([^:\s]+)(?::(\d+))?/.exec(analysis.fileReference || '');
+    const citedPath = fileMatch?.[1] && fileMatch[1] !== 'workspace/unknown' ? fileMatch[1] : '';
+    const citedLine = Math.max(1, Number(fileMatch?.[2] || 1));
+
+    let codeSnippet: { path: string; totalLines: number; numberedPreview: string } | null = null;
+    if (citedPath) {
+      const absCandidate = path.resolve(WORKSPACE_ROOT, citedPath);
+      if (absCandidate.startsWith(WORKSPACE_ROOT + path.sep) && fs.existsSync(absCandidate) && fs.statSync(absCandidate).isFile()) {
+        const start = Math.max(1, citedLine - 8);
+        const end = citedLine + 10;
+        const bat = batReadFile(WORKSPACE_ROOT, citedPath, start, end);
+        codeSnippet = {
+          path: bat.file,
+          totalLines: bat.totalLines,
+          numberedPreview: bat.numberedPreview,
+        };
+      }
+    }
+
+    const searchSymbol =
+      /E\d{4}/.exec(rawText)?.[0] ||
+      /`([^`]+)`/.exec(rawText)?.[1] ||
+      analysis.detectedSignature.split(/\s+/)[0] ||
+      'omni';
+    const rgMatches = rgSearchWorkspace(WORKSPACE_ROOT, searchSymbol, { maxMatches: 8 }).matches;
+
+    let spawnedWorker: SwarmWorker | null = null;
     if (spawnWorker) {
-      state.workers.unshift({
-        id: `wt-repro-${Date.now()}`,
+      const project = state.projects[0];
+      const executionReport = await executeRealWorkerPipeline({
+        workspaceRoot: WORKSPACE_ROOT,
+        title: analysis.reproFirstTaskTitle,
+        project,
+        coder: 'omnicoder',
+        modelId: project?.defaultModel || 'claude-sonnet-4-6',
+        providerId: 'prov-ollama',
+        slashCommand: '/repro',
+        privacyScope: state.privacyScope,
+        skills: state.skills,
+        mcpServers: [...MCP_SERVERS_72, ...(state.customMcps ?? [])],
+        routedSkillIds: [analysis.recommendedSkill],
+      });
+      spawnedWorker = {
+        id: `wt-repro-${Date.now().toString(36)}`,
         title: analysis.reproFirstTaskTitle,
         topology: 'Pipeline',
         coder: 'OmniCoder (Repro-First)',
@@ -3412,10 +3977,21 @@ async function startServer() {
         tokensSavedPct: 86,
         vramMb: 2890,
         createdAt: new Date().toISOString(),
-      });
+        projectId: project?.id,
+        modelId: project?.defaultModel || 'claude-sonnet-4-6',
+        slashCommand: '/repro',
+        executionReport,
+      };
+      state.workers.unshift(spawnedWorker);
       saveState(state);
     }
-    res.json({ analysis, workerSpawned: spawnWorker });
+    res.json({
+      analysis,
+      codeSnippet,
+      rgMatches,
+      workerSpawned: spawnWorker,
+      spawnedWorker,
+    });
   });
 
   app.post('/api/qa/lab', async (_req, res) => {

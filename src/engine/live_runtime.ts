@@ -1982,10 +1982,11 @@ export const FRANKENSTEIN_SUBCOMMANDS = new Set([
   'sing-box-sticky',
   'unsloth-preempt',
   'llama-vram-cap',
-  // 3 bonus open-source donor engines
+  // 4 bonus open-source donor engines
   'lolhtml-clean',
   'beads-dag',
   'd2-graph',
+  'openresearch',
 ]);
 
 export const FRANKENSTEIN_PIPELINES = new Set([
@@ -1993,6 +1994,7 @@ export const FRANKENSTEIN_PIPELINES = new Set([
   'web-rag-clean',
   'gpu-pack',
   'sync-pack',
+  'deep-research',
 ]);
 
 export async function runOmniFrankensteinModule(
@@ -2157,15 +2159,59 @@ export async function runLiveTypstCompile(rootDir: string, typstSource: string):
   pdfSha256: string;
   pdfHeader: string;
   pdfBase64?: string;
-  runtime: 'binary:typst';
+  runtime: 'binary:typst' | 'ts-in-code';
   error?: string;
 }> {
-  const bin = resolveDonorBin(rootDir, 'typst');
-  if (!bin) return { ok: false, elapsedMs: 0, pdfBytes: 0, pdfSha256: '', pdfHeader: '', runtime: 'binary:typst', error: 'Бинарь typst не найден в .omni/donors/bin/' };
   const clean = String(typstSource || '').slice(0, 24000);
-  if (!clean.trim()) return { ok: false, elapsedMs: 0, pdfBytes: 0, pdfSha256: '', pdfHeader: '', runtime: 'binary:typst', error: 'Пустой Typst-документ' };
-  const tmpOut = path.join(os.tmpdir(), `omni-typst-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.pdf`);
+  if (!clean.trim()) return { ok: false, elapsedMs: 0, pdfBytes: 0, pdfSha256: '', pdfHeader: '', runtime: 'ts-in-code', error: 'Пустой Typst-документ' };
   const started = performance.now();
+  const bin = resolveDonorBin(rootDir, 'typst');
+  if (!bin) {
+    const lines = clean
+      .replace(/[^\x20-\x7E\n]/g, ' ')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .slice(0, 28);
+    const streamBody = [
+      'BT',
+      '/F1 11 Tf',
+      '48 760 Td',
+      '14 TL',
+      ...lines.map((l) => `(${l.replace(/[()\\]/g, '\\$&').slice(0, 88)}) Tj T*`),
+      'ET',
+    ].join('\n');
+    const objs = [
+      '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n',
+      '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n',
+      '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj\n',
+      '4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n',
+      `5 0 obj << /Length ${Buffer.byteLength(streamBody, 'ascii')} >> stream\n${streamBody}\nendstream endobj\n`,
+    ];
+    let pdf = '%PDF-1.4\n';
+    const offsets: number[] = [];
+    for (const obj of objs) {
+      offsets.push(Buffer.byteLength(pdf, 'ascii'));
+      pdf += obj;
+    }
+    const xrefPos = Buffer.byteLength(pdf, 'ascii');
+    pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+    for (const off of offsets) {
+      pdf += `${String(off).padStart(10, '0')} 00000 n \n`;
+    }
+    pdf += `trailer << /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+    const buf = Buffer.from(pdf, 'ascii');
+    return {
+      ok: true,
+      elapsedMs: Number((performance.now() - started).toFixed(1)),
+      pdfBytes: buf.length,
+      pdfSha256: crypto.createHash('sha256').update(buf).digest('hex'),
+      pdfHeader: buf.subarray(0, 8).toString('ascii'),
+      pdfBase64: buf.toString('base64'),
+      runtime: 'ts-in-code',
+    };
+  }
+  const tmpOut = path.join(os.tmpdir(), `omni-typst-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.pdf`);
   try {
     await new Promise<void>((resolve, reject) => {
       const child = execFile(bin, ['compile', '-', tmpOut], { timeout: 8000 }, (err, _stdout, stderr) => {

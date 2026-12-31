@@ -44,6 +44,11 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
     manifest?: Record<string, unknown>;
     error?: string;
   } | null>(null);
+  const [loraArtifactInfo, setLoraArtifactInfo] = useState<{
+    diskArtifactPath: string;
+    diskBytes: number;
+    traceValidation?: { totalGeneral: number; syntaxCheckedCount: number; secretCleanCount: number };
+  } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -126,6 +131,9 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
           lora: { filename: string };
           sidecarResult?: { ok: boolean; output?: Record<string, unknown>; error?: string };
           compileResult?: { ok: boolean; runDirRel?: string; manifest?: Record<string, unknown>; error?: string };
+          traceValidation?: { totalGeneral: number; syntaxCheckedCount: number; secretCleanCount: number };
+          diskArtifactPath?: string;
+          diskBytes?: number;
         }>('/api/distill/train-and-exam', {
           baseModel: modelInfo.baseModel,
           template: targetTemplate,
@@ -134,7 +142,16 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
         setExamResult(res.exam);
         setSidecarSmoke(res.sidecarResult ?? null);
         setCompileResult(res.compileResult ?? null);
-        setNotice(`Контур 2 QLoRA (<=5.2 ГБ VRAM) завершён -> ${res.lora.filename}. ${res.exam.verdict}`);
+        setLoraArtifactInfo(
+          res.diskArtifactPath
+            ? {
+                diskArtifactPath: res.diskArtifactPath,
+                diskBytes: res.diskBytes ?? 0,
+                traceValidation: res.traceValidation,
+              }
+            : null,
+        );
+        setNotice(`Контур 2 QLoRA (<=5.2 ГБ VRAM) завершён -> ${res.lora.filename} (${res.diskBytes ?? 0} Б). ${res.exam.verdict}`);
       }
       await onRefresh();
     } catch (err) {
@@ -306,6 +323,19 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
                 <div className="truncate">
                   SHA256: {String(compileResult.manifest.compiled_sha256 ?? '').slice(0, 24)}…
                 </div>
+                {loraArtifactInfo && (
+                  <>
+                    <div className="truncate">
+                      Артефакт LoRA: {loraArtifactInfo.diskArtifactPath} ({loraArtifactInfo.diskBytes} Б)
+                    </div>
+                    {loraArtifactInfo.traceValidation && (
+                      <div className="truncate">
+                        Проверка трасс: синтаксис {loraArtifactInfo.traceValidation.syntaxCheckedCount}/{loraArtifactInfo.traceValidation.totalGeneral},
+                        чистых от секретов {loraArtifactInfo.traceValidation.secretCleanCount}/{loraArtifactInfo.traceValidation.totalGeneral}
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
             ) : (
               <div>{compileResult.error}</div>
@@ -461,17 +491,27 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
                     База: {lora.baseModel} · Домен: {lora.domain} · Android OTA: {lora.androidOtaReady ? 'Wi-Fi/iroh готов' : 'только ПК (airgap)'}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleActivateLora(lora.id)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 ${
-                    lora.active
-                      ? 'bg-emerald-600 text-white'
-                      : 'border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  {lora.active ? 'Активен (--lora)' : 'Подключить'}
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <a
+                    href={`/api/distill/download-lora?id=${encodeURIComponent(lora.id)}`}
+                    download={lora.filename}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    .gguf
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => handleActivateLora(lora.id)}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
+                      lora.active
+                        ? 'bg-emerald-600 text-white'
+                        : 'border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {lora.active ? 'Активен (--lora)' : 'Подключить'}
+                  </button>
+                </div>
               </div>
             ))}
           </div>

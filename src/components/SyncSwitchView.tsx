@@ -150,7 +150,19 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
   const [bypassProbe, setBypassProbe] = useState<BypassProbeResult | null>(null);
   const [bypassProbeLoading, setBypassProbeLoading] = useState(false);
   const [bypassProxyBusy, setBypassProxyBusy] = useState(false);
-  const [bypassSelfTestRes, setBypassSelfTestRes] = useState<{ ok: boolean; proxyEndpoint?: string; latencyMs?: number; status?: number; viaBypassHeader?: string; bodyPreview?: string; error?: string } | null>(null);
+  const [bypassTestUrl, setBypassTestUrl] = useState('http://127.0.0.1:3000/api/health');
+  const [bypassSelfTestRes, setBypassSelfTestRes] = useState<{
+    ok: boolean;
+    targetUrl?: string;
+    mode?: string;
+    matchedSplitRule?: string | null;
+    proxyEndpoint?: string;
+    latencyMs?: number;
+    status?: number;
+    viaBypassHeader?: string;
+    bodyPreview?: string;
+    error?: string;
+  } | null>(null);
 
   // 5. Gemini Tier 1 state
   const [geminiPrompt, setGeminiPrompt] = useState('Составь краткий чек-лист проверки PrivacyGate и zeroize перед релизом OmniAgents v8.1.');
@@ -594,13 +606,14 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
     }
   };
 
-  const handleSelfTestBypassProxy = async () => {
+  const handleSelfTestBypassProxy = async (overrideUrl?: string) => {
     setBypassProxyBusy(true);
     setSwitchErr(null);
+    const chosenUrl = (overrideUrl ?? bypassTestUrl).trim();
     try {
-      const res = await apiPost<{ ok: boolean; proxyEndpoint?: string; latencyMs?: number; status?: number; viaBypassHeader?: string; bodyPreview?: string; error?: string }>(
+      const res = await apiPost<NonNullable<typeof bypassSelfTestRes>>(
         '/api/switch/bypass-proxy/self-test',
-        {},
+        { targetUrl: chosenUrl },
       );
       setBypassSelfTestRes(res);
       await onRefresh();
@@ -1527,7 +1540,7 @@ ${agyChatResult.responsePreview || agyChatResult.error || ''}`}
             </button>
             <button
               type="button"
-              onClick={handleSelfTestBypassProxy}
+              onClick={() => handleSelfTestBypassProxy()}
               disabled={bypassProxyBusy}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-blue-400 dark:border-blue-800 text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950 whitespace-nowrap shrink-0"
             >
@@ -1669,7 +1682,86 @@ ${agyChatResult.responsePreview || agyChatResult.error || ''}`}
             <label className="block text-[11px] text-slate-500 mb-1">Split-Tunnel домены для ИИ и репозиториев (через запятую)</label>
             <input type="text" value={splitDomainsText} onChange={(e) => setSplitDomainsText(e.target.value)} className="w-full px-2.5 py-1.5 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700" />
           </div>
+
+          <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+            <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+              <label htmlFor="bypass-target-url" className="text-[11px] text-slate-500 whitespace-nowrap shrink-0">
+                Тест маршрута через :{state.bypassProxyStatus?.port ?? bypassCfg.httpProxyPort}:
+              </label>
+              <input
+                id="bypass-target-url"
+                type="text"
+                value={bypassTestUrl}
+                onChange={(e) => setBypassTestUrl(e.target.value)}
+                placeholder="https://api.github.com/zen или http://127.0.0.1:3000/api/health"
+                className="flex-1 px-2.5 py-1.5 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700"
+              />
+              <button
+                type="button"
+                disabled={bypassProxyBusy}
+                onClick={() => handleSelfTestBypassProxy()}
+                className="px-3 py-1.5 rounded bg-blue-600 text-white hover:bg-blue-700 font-medium whitespace-nowrap shrink-0"
+              >
+                Проверить URL через прокси
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1.5 text-[11px]">
+              {[
+                { label: 'Local /api/health', url: 'http://127.0.0.1:3000/api/health' },
+                { label: 'CONNECT api.github.com/zen', url: 'https://api.github.com/zen' },
+                { label: 'CONNECT docs.rs/blake3', url: 'https://docs.rs/blake3/latest/blake3/' },
+              ].map((chip) => (
+                <button
+                  key={chip.url}
+                  type="button"
+                  onClick={() => {
+                    setBypassTestUrl(chip.url);
+                    void handleSelfTestBypassProxy(chip.url);
+                  }}
+                  className="px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 font-mono text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800"
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
+
+        {(bypassSelfTestRes || (state.bypassProxyStatus && state.bypassProxyStatus.recentLogs.length > 0)) && (
+          <div className="p-3.5 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 font-mono">
+              <span className="font-semibold text-slate-800 dark:text-slate-200">
+                Живой локальный Split-Tunnel HTTP/CONNECT прокси · Запросов: {state.bypassProxyStatus?.requestsCount ?? 0} · Блок: {state.bypassProxyStatus?.blockedCount ?? 0}
+              </span>
+              {bypassSelfTestRes && (
+                <span className={bypassSelfTestRes.ok ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-red-500'}>
+                  {bypassSelfTestRes.ok
+                    ? `${bypassSelfTestRes.mode ?? 'HTTP'} → HTTP ${bypassSelfTestRes.status} (${bypassSelfTestRes.latencyMs} мс · rule=${bypassSelfTestRes.matchedSplitRule || 'direct'} · ${bypassSelfTestRes.viaBypassHeader})`
+                    : bypassSelfTestRes.error}
+                </span>
+              )}
+            </div>
+            {bypassSelfTestRes?.bodyPreview && (
+              <pre className="p-2 rounded bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 text-[11px] font-mono text-slate-700 dark:text-slate-300 overflow-x-auto max-h-24 whitespace-pre-wrap">
+                {bypassSelfTestRes.bodyPreview}
+              </pre>
+            )}
+            {state.bypassProxyStatus && state.bypassProxyStatus.recentLogs.length > 0 && (
+              <div className="max-h-32 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800 font-mono text-[11px]">
+                {state.bypassProxyStatus.recentLogs.slice(0, 8).map((lg, i) => (
+                  <div key={`${lg.at}-${i}`} className="py-1 flex items-center justify-between gap-2">
+                    <span className="truncate text-slate-700 dark:text-slate-300">
+                      {lg.method} {lg.host}
+                    </span>
+                    <span className="text-emerald-600 dark:text-emerald-400 shrink-0">
+                      {lg.action} · {lg.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {bypassProbe && (
           <div className="p-3.5 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
@@ -1740,37 +1832,6 @@ ${agyChatResult.responsePreview || agyChatResult.error || ''}`}
                 <pre className="p-3 rounded bg-slate-950 text-emerald-300 text-xs font-mono overflow-x-auto max-h-52 whitespace-pre-wrap border border-slate-800">
                   {activeBypassFileObj.content}
                 </pre>
-              </div>
-            )}
-
-            {(bypassSelfTestRes || (state.bypassProxyStatus && state.bypassProxyStatus.recentLogs.length > 0)) && (
-              <div className="p-3.5 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2 font-mono">
-                  <span className="font-semibold text-slate-800 dark:text-slate-200">
-                    Живой локальный Split-Tunnel HTTP/CONNECT прокси · Запросов: {state.bypassProxyStatus?.requestsCount ?? 0} · Блок: {state.bypassProxyStatus?.blockedCount ?? 0}
-                  </span>
-                  {bypassSelfTestRes && (
-                    <span className={bypassSelfTestRes.ok ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-red-500'}>
-                      {bypassSelfTestRes.ok
-                        ? `Self-test HTTP ${bypassSelfTestRes.status} (${bypassSelfTestRes.latencyMs} мс · x-omni-bypass-action=${bypassSelfTestRes.viaBypassHeader})`
-                        : bypassSelfTestRes.error}
-                    </span>
-                  )}
-                </div>
-                {state.bypassProxyStatus && state.bypassProxyStatus.recentLogs.length > 0 && (
-                  <div className="max-h-32 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800 font-mono text-[11px]">
-                    {state.bypassProxyStatus.recentLogs.slice(0, 8).map((lg, i) => (
-                      <div key={`${lg.at}-${i}`} className="py-1 flex items-center justify-between gap-2">
-                        <span className="truncate text-slate-700 dark:text-slate-300">
-                          {lg.method} {lg.host}
-                        </span>
-                        <span className="text-emerald-600 dark:text-emerald-400 shrink-0">
-                          {lg.action} · {lg.status}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
               </div>
             )}
           </div>

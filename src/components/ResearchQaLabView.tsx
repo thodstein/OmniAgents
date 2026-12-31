@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { BookOpen, Bug, ClipboardList, Globe, Search, ShieldCheck, Zap } from 'lucide-react';
 import { apiPost, type OmniAppState } from '../api/client';
 import { ExplainDisclosure } from './ExplainDisclosure';
+import { OpenResearchPanel } from './OpenResearchPanel';
 import type {
   CdpInspectResult,
   ClipboardTriggerAnalysis,
@@ -49,11 +50,28 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh }) => {
   const [bisectRes, setBisectRes] = useState<(GitBisectResult & { source?: string }) | null>(null);
 
   const [clipboardText, setClipboardText] = useState(
-    'error[E0597]: `secret_buf` does not live long enough\n  --> crates/omni-sandbox/src/lib.rs:84:12',
+    'error[E0597]: `secret_buf` does not live long enough\n  --> crates/omni-sandbox/src/lib.rs:12:5',
   );
-  const [clipRes, setClipRes] = useState<{ analysis: ClipboardTriggerAnalysis; workerSpawned: boolean } | null>(null);
+  const [clipRes, setClipRes] = useState<{
+    analysis: ClipboardTriggerAnalysis;
+    codeSnippet?: { path: string; totalLines: number; numberedPreview: string } | null;
+    rgMatches?: Array<{ file: string; line: number; text: string }>;
+    workerSpawned: boolean;
+    spawnedWorker?: { id: string; executionReport?: { summaryText: string } } | null;
+  } | null>(null);
 
   const [ssimSlider, setSsimSlider] = useState(50);
+  const [ssimScenario, setSsimScenario] = useState<'minor_contrast' | 'spacing_drift' | 'layout_break'>('minor_contrast');
+  const [showDiffHeatmap, setShowDiffHeatmap] = useState(false);
+  const [ssimMetrics, setSsimMetrics] = useState<{ dssim: number; psnrDb: number; changedPct: number; totalPixels: number }>({
+    dssim: 0.0042,
+    psnrDb: 36.2,
+    changedPct: 2.1,
+    totalPixels: 320 * 128,
+  });
+  const beforeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const afterCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const diffCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [qaRes, setQaRes] = useState<(OmniQaSuiteReport & {
     realAuditDetails?: {
       rustFilesScanned: number;
@@ -136,7 +154,7 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh }) => {
   };
 
   const handleClipboard = async (spawnWorker: boolean) => {
-    const res = await apiPost<{ analysis: ClipboardTriggerAnalysis; workerSpawned: boolean }>('/api/qa/clipboard-trigger', {
+    const res = await apiPost<NonNullable<typeof clipRes>>('/api/qa/clipboard-trigger', {
       rawText: clipboardText,
       spawnWorker,
     });
@@ -145,12 +163,150 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh }) => {
   };
 
   const handleRunQaLab = async () => {
-    const res = await apiPost<OmniQaSuiteReport>('/api/qa/lab', { ssimDelta: 0.0042 });
+    const res = await apiPost<OmniQaSuiteReport>('/api/qa/lab', { ssimDelta: ssimMetrics.dssim });
     setQaRes(res);
   };
 
+  // Real HTML5 Canvas Pixel MSE / PSNR / Windowed SSIM Calculator
+  useEffect(() => {
+    const W = 320;
+    const H = 128;
+    const beforeCanvas = beforeCanvasRef.current;
+    const afterCanvas = afterCanvasRef.current;
+    const diffCanvas = diffCanvasRef.current;
+    if (!beforeCanvas || !afterCanvas || !diffCanvas) return;
+
+    const drawUiScene = (ctx: CanvasRenderingContext2D, variant: 'before' | 'minor_contrast' | 'spacing_drift' | 'layout_break') => {
+      ctx.fillStyle = '#0B0F17';
+      ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = '#111827';
+      ctx.fillRect(10, 10, W - 20, H - 20);
+      ctx.strokeStyle = '#334155';
+      ctx.strokeRect(10, 10, W - 20, H - 20);
+
+      // Header bar
+      ctx.fillStyle = variant === 'before' ? '#64748B' : '#38BDF8';
+      ctx.font = 'bold 10px monospace';
+      ctx.fillText('OMNI-UI GOLDEN SURFACE v8.1', 18, 26);
+
+      // 3 KPI cards
+      const shiftX = variant === 'spacing_drift' ? 5 : variant === 'layout_break' ? 22 : 0;
+      const shiftY = variant === 'layout_break' ? 14 : 0;
+      const cardColors =
+        variant === 'before'
+          ? ['#1E293B', '#1E293B', '#1E293B']
+          : variant === 'minor_contrast'
+            ? ['#1D4ED8', '#047857', '#1E293B']
+            : ['#DC2626', '#D97706', '#7C3AED'];
+
+      for (let i = 0; i < 3; i++) {
+        const cx = 18 + i * 96 + (i === 1 ? shiftX : 0);
+        const cy = 40 + (i === 2 ? shiftY : 0);
+        ctx.fillStyle = cardColors[i];
+        ctx.fillRect(cx, cy, 86, 44);
+        ctx.fillStyle = '#E2E8F0';
+        ctx.fillRect(cx + 8, cy + 12, 48, 6);
+        ctx.fillStyle = '#94A3B8';
+        ctx.fillRect(cx + 8, cy + 25, 64, 5);
+      }
+
+      // Status strip
+      ctx.fillStyle = variant === 'layout_break' ? '#EF4444' : '#10B981';
+      ctx.fillRect(18, 96, variant === 'layout_break' ? 120 : 284, 14);
+    };
+
+    const bCtx = beforeCanvas.getContext('2d', { willReadFrequently: true });
+    const aCtx = afterCanvas.getContext('2d', { willReadFrequently: true });
+    const dCtx = diffCanvas.getContext('2d', { willReadFrequently: true });
+    if (!bCtx || !aCtx || !dCtx) return;
+
+    drawUiScene(bCtx, 'before');
+    drawUiScene(aCtx, ssimScenario);
+
+    const bData = bCtx.getImageData(0, 0, W, H).data;
+    const aData = aCtx.getImageData(0, 0, W, H).data;
+    const dImg = dCtx.createImageData(W, H);
+
+    let mseSum = 0;
+    let changedPixels = 0;
+    const totalPixels = W * H;
+
+    for (let i = 0; i < bData.length; i += 4) {
+      const dr = Math.abs(bData[i] - aData[i]);
+      const dg = Math.abs(bData[i + 1] - aData[i + 1]);
+      const db = Math.abs(bData[i + 2] - aData[i + 2]);
+      const delta = (dr + dg + db) / 3;
+      mseSum += (dr * dr + dg * dg + db * db) / 3;
+      if (delta > 6) {
+        changedPixels += 1;
+        dImg.data[i] = 244;
+        dImg.data[i + 1] = 63;
+        dImg.data[i + 2] = 94;
+        dImg.data[i + 3] = 230;
+      } else {
+        dImg.data[i] = Math.round(bData[i] * 0.35);
+        dImg.data[i + 1] = Math.round(bData[i + 1] * 0.35);
+        dImg.data[i + 2] = Math.round(bData[i + 2] * 0.35);
+        dImg.data[i + 3] = 255;
+      }
+    }
+    dCtx.putImageData(dImg, 0, 0);
+
+    // Windowed luminance SSIM (16x16 blocks)
+    const lum = (data: Uint8ClampedArray, idx: number) =>
+      0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+    const C1 = (0.01 * 255) ** 2;
+    const C2 = (0.03 * 255) ** 2;
+    let ssimAcc = 0;
+    let blocks = 0;
+    for (let by = 0; by < H; by += 16) {
+      for (let bx = 0; bx < W; bx += 16) {
+        let muX = 0;
+        let muY = 0;
+        const n = 256;
+        for (let y = 0; y < 16; y++) {
+          for (let x = 0; x < 16; x++) {
+            const p = ((by + y) * W + (bx + x)) * 4;
+            muX += lum(bData, p);
+            muY += lum(aData, p);
+          }
+        }
+        muX /= n;
+        muY /= n;
+        let varX = 0;
+        let varY = 0;
+        let covXY = 0;
+        for (let y = 0; y < 16; y++) {
+          for (let x = 0; x < 16; x++) {
+            const p = ((by + y) * W + (bx + x)) * 4;
+            const dx = lum(bData, p) - muX;
+            const dy = lum(aData, p) - muY;
+            varX += dx * dx;
+            varY += dy * dy;
+            covXY += dx * dy;
+          }
+        }
+        varX /= n;
+        varY /= n;
+        covXY /= n;
+        const ssim = ((2 * muX * muY + C1) * (2 * covXY + C2)) / ((muX * muX + muY * muY + C1) * (varX + varY + C2));
+        ssimAcc += ssim;
+        blocks += 1;
+      }
+    }
+    const meanSsim = blocks > 0 ? ssimAcc / blocks : 1;
+    const dssim = Math.max(0, Number(((1 - meanSsim) / 2).toFixed(4)));
+    const mse = mseSum / totalPixels;
+    const psnrDb = mse > 0 ? Number((10 * Math.log10((255 * 255) / mse)).toFixed(1)) : 99.9;
+    const changedPct = Number(((changedPixels / totalPixels) * 100).toFixed(1));
+    setSsimMetrics({ dssim, psnrDb, changedPct, totalPixels });
+  }, [ssimScenario]);
+
   return (
     <div className="space-y-8">
+      {/* 0. OpenResearch Frankenstein Studio */}
+      <OpenResearchPanel privacyScope={state.privacyScope} onRefresh={onRefresh} />
+
       {/* 1. Stage A2: Free Web Meta-Search (0 RUB) + Prompt-Injection Sanitizer */}
       <section className="p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -524,16 +680,31 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh }) => {
           </div>
 
           {clipRes && (
-            <div className="p-3 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 text-xs space-y-1">
+            <div className="p-3 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 text-xs space-y-2">
               <div className="font-semibold text-slate-900 dark:text-slate-100">
                 Сигнатура: {clipRes.analysis.detectedSignature} · Файл: <span className="font-mono">{clipRes.analysis.fileReference}</span>
               </div>
               <div className="font-mono text-blue-600 dark:text-blue-400">
                 Навык: {clipRes.analysis.recommendedSkill} · MCP: {clipRes.analysis.recommendedMcp.join(', ')}
               </div>
+              {clipRes.codeSnippet && (
+                <div className="space-y-1">
+                  <div className="text-[11px] font-mono text-slate-500">
+                    Контекст файла {clipRes.codeSnippet.path} ({clipRes.codeSnippet.totalLines} строк):
+                  </div>
+                  <pre className="p-2 rounded bg-slate-950 text-slate-200 border border-slate-800 text-[11px] font-mono overflow-x-auto max-h-32 whitespace-pre">
+                    {clipRes.codeSnippet.numberedPreview}
+                  </pre>
+                </div>
+              )}
+              {clipRes.rgMatches && clipRes.rgMatches.length > 0 && (
+                <div className="text-[11px] font-mono text-slate-600 dark:text-slate-400">
+                  omni-rg ({clipRes.rgMatches.length} вхождений): {clipRes.rgMatches.slice(0, 3).map((m) => `${m.file}:${m.line}`).join(' · ')}
+                </div>
+              )}
               {clipRes.workerSpawned && (
                 <div className="text-emerald-700 dark:text-emerald-400 font-medium">
-                  Воркер «{clipRes.analysis.reproFirstTaskTitle}» запущен во Флоте.
+                  Воркер «{clipRes.analysis.reproFirstTaskTitle}» запущен во Флоте{clipRes.spawnedWorker?.executionReport ? ` · ${clipRes.spawnedWorker.executionReport.summaryText}` : '.'}
                 </div>
               )}
             </div>
@@ -541,17 +712,17 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh }) => {
         </div>
       </section>
 
-      {/* 4. Stage A6: Full-Spectrum Autonomous QA (OmniQA & TestLab) + Before/After Visual SSIM Slider */}
+      {/* 4. Stage A6: Full-Spectrum Autonomous QA (OmniQA & TestLab) + Real Canvas Pixel/SSIM Diff */}
       <section className="p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-emerald-600" />
             <div>
               <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                OmniQA &amp; TestLab: Windows UIA · Android Chaos · dssim-core Golden Master · Fuzzing · Tokio Console
+                OmniQA &amp; TestLab: Rust Audit · Live Fuzzing · Canvas Pixel/DSSIM · Worker Subprocesses
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Полный спектр автономного QA и интерактивный Before/After Visual SSIM Slider
+                Реальный расчёт RGBA PSNR/DSSIM на HTML5 Canvas и живые проверки кода в монорепозитории
               </p>
             </div>
           </div>
@@ -568,42 +739,85 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh }) => {
         <ExplainDisclosure
           compact
           title="Что реально проверяет OmniQA & TestLab?"
-          what="Запускает реальный аудит Rust-крейтов в crates/ (0 unwrap/expect), проверку sidecar Python, 2000-итерационный fuzzing HTML/DCG/secrets и сравнение Golden Master (dssim)."
-          why="Подтверждает работоспособность кода реальными проверками перед релизом, а не визуальным осмотром."
+          what="Запускает реальный аудит Rust-крейтов в crates/ (0 unwrap/expect), проверку sidecar Python, 2000-итерационный fuzzing HTML/DCG/secrets и попиксельный расчёт RMSE/PSNR/DSSIM между Canvas-кадрами."
+          why="Подтверждает работоспособность кода реальными замерами и математикой изображения, а не макетными цифрами."
         />
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
-          {/* Before / After Visual SSIM Slider */}
+          {/* Real HTML5 Canvas Pixel/DSSIM Evaluator */}
           <div className="lg:col-span-5 space-y-2.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-slate-700 dark:text-slate-300">Before / After Golden Master (dssim-core)</span>
-              <span className="font-mono text-emerald-700 dark:text-emerald-400">DSSIM 0.0042 ≤ 0.015</span>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-slate-700 dark:text-slate-300">Canvas Golden Master Diff</span>
+              <span className={`font-mono font-semibold tabular-nums ${ssimMetrics.dssim <= 0.015 ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
+                DSSIM {ssimMetrics.dssim.toFixed(4)} {ssimMetrics.dssim <= 0.015 ? '≤ 0.015 PASS' : '> 0.015 FAIL'}
+              </span>
             </div>
-            <div className="relative h-32 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-800 bg-[#0B0F17]">
-              {/* Candidate (After) full layer */}
-              <div className="absolute inset-0 p-3 flex flex-col justify-between bg-slate-900 text-slate-100">
-                <div className="text-[11px] font-mono text-emerald-400">AFTER · Candidate Build (WCAG AAA)</div>
-                <div className="grid grid-cols-3 gap-2">
-                  <div className="h-10 rounded bg-blue-600/30 border border-blue-500/40" />
-                  <div className="h-10 rounded bg-emerald-600/30 border border-emerald-500/40" />
-                  <div className="h-10 rounded bg-slate-700/60 border border-slate-600" />
-                </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+              <div className="flex flex-wrap gap-1">
+                {[
+                  { id: 'minor_contrast', label: 'Контраст WCAG' },
+                  { id: 'spacing_drift', label: 'Сдвиг 5px' },
+                  { id: 'layout_break', label: 'Регрессия 22px' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setSsimScenario(opt.id as typeof ssimScenario)}
+                    className={`px-2 py-0.5 rounded border font-mono ${
+                      ssimScenario === opt.id
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
               </div>
-              {/* Baseline (Before) clipped by slider */}
-              <div
-                className="absolute inset-y-0 left-0 overflow-hidden bg-[#111827] border-r-2 border-blue-500"
-                style={{ width: `${ssimSlider}%` }}
+              <button
+                type="button"
+                onClick={() => setShowDiffHeatmap((v) => !v)}
+                className={`px-2 py-0.5 rounded border font-mono ${
+                  showDiffHeatmap
+                    ? 'bg-rose-600 text-white border-rose-600'
+                    : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
               >
-                <div className="w-[340px] h-full p-3 flex flex-col justify-between text-slate-100">
-                  <div className="text-[11px] font-mono text-slate-400">BEFORE · Golden Master v8.0</div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <div className="h-10 rounded bg-slate-800 border border-slate-700" />
-                    <div className="h-10 rounded bg-slate-800 border border-slate-700" />
-                    <div className="h-10 rounded bg-slate-800 border border-slate-700" />
-                  </div>
-                </div>
-              </div>
+                {showDiffHeatmap ? 'Скрыть Heatmap' : 'Pixel Heatmap'}
+              </button>
             </div>
+
+            <div className="relative h-32 w-[320px] max-w-full rounded-lg overflow-hidden border border-slate-200 dark:border-slate-800 bg-[#0B0F17]">
+              <canvas
+                ref={afterCanvasRef}
+                width={320}
+                height={128}
+                className="block w-[320px] h-32"
+              />
+              <div
+                className="absolute inset-y-0 left-0 overflow-hidden border-r-2 border-blue-500"
+                style={{ width: `${ssimSlider}%`, display: showDiffHeatmap ? 'none' : 'block' }}
+              >
+                <canvas
+                  ref={beforeCanvasRef}
+                  width={320}
+                  height={128}
+                  className="block w-[320px] h-32 max-w-none"
+                />
+              </div>
+              <canvas
+                ref={diffCanvasRef}
+                width={320}
+                height={128}
+                className={`absolute inset-0 w-[320px] h-32 ${showDiffHeatmap ? 'block' : 'hidden'}`}
+              />
+            </div>
+
+            <div className="flex items-center justify-between text-[11px] font-mono text-slate-500 tabular-nums">
+              <span>PSNR: {ssimMetrics.psnrDb} dB</span>
+              <span>Изменено пикселей: {ssimMetrics.changedPct}%</span>
+            </div>
+
             <input
               aria-label="Слайдер сравнения Golden Master Before и After"
               type="range"
