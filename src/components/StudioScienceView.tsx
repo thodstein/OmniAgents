@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { BookCheck, Box, Download, Film, Presentation, ShieldCheck } from 'lucide-react';
 import { apiPost } from '../api/client';
+import { ExplainDisclosure } from './ExplainDisclosure';
 import type { CitationVerificationResult, DeckMode, GeneratedDeck } from '../engine/distill_slides_science';
 import type { FfmpegDryRunPlan, Mesh3dQaReport, MultiFormatPublication } from '../engine/research_qa_media';
 
@@ -22,6 +23,8 @@ export const StudioScienceView: React.FC = () => {
   const [slidesError, setSlidesError] = useState<string | null>(null);
   const [activeSlideIdx, setActiveSlideIdx] = useState(0);
   const [slidesBusy, setSlidesBusy] = useState(false);
+  const [liveTypstPdf, setLiveTypstPdf] = useState<{ ok: boolean; pdfBytes: number; pdfSha256: string; pdfBase64?: string; elapsedMs: number; error?: string } | null>(null);
+  const [liveD2Svg, setLiveD2Svg] = useState<{ ok: boolean; svg: string; svgBytes: number; elapsedMs: number } | null>(null);
 
   // OmniScience & MedVerify Citation Gate state (live Crossref/PubMed/OpenAlex)
   const [doiInput, setDoiInput] = useState('10.1038/s41586-021-03819-2');
@@ -36,18 +39,41 @@ export const StudioScienceView: React.FC = () => {
     url?: string;
   }>>([]);
 
-  // Stage A7: 3D GLB/meshopt + Blender 6-View QA & real local FFmpeg probe
-  const [assetName, setAssetName] = useState('bodybuild_anatomy_v2.glb');
+  // Stage A7: 3D GLB binary parser/generator + 6-View wireframe & real local FFmpeg PNG renderer
+  type PresetMeshKind = 'omni_drone' | 'icosa_core' | 'servo_arm' | 'terrain_grid';
+  const [assetName, setAssetName] = useState('omni_drone.glb');
+  const [meshPreset, setMeshPreset] = useState<PresetMeshKind>('omni_drone');
+  const [uploadedGlbB64, setUploadedGlbB64] = useState<string | null>(null);
   const [wireframeMode, setWireframeMode] = useState(false);
-  const [meshReport, setMeshReport] = useState<Mesh3dQaReport | null>(null);
+  const [meshReport, setMeshReport] = useState<(Mesh3dQaReport & {
+    realGlb?: {
+      assetName: string;
+      format: string;
+      rawBytes: number;
+      quantizedEstimatedBytes: number;
+      reductionPct: number;
+      meshCount: number;
+      vertexCount: number;
+      triangleCount: number;
+      boundsMin: [number, number, number];
+      boundsMax: [number, number, number];
+      blake3: string;
+      glbBase64: string;
+      projectionEdges: Array<[number, number]>;
+      vertices3d: Array<[number, number, number]>;
+    };
+  }) | null>(null);
   const [videoFile, setVideoFile] = useState('scrcpy_android_crash.mp4');
   const [videoCodec, setVideoCodec] = useState<'h264_nvenc' | 'hevc_nvenc'>('h264_nvenc');
-  const [ffmpegPlan, setFfmpegPlan] = useState<(FfmpegDryRunPlan & {
+  const [ffmpegPlan, setFfmpegPlan] = useState<(Omit<FfmpegDryRunPlan, 'contactSheetFrames'> & {
     hostAvailable?: boolean;
     ffmpegVersion?: string;
     detectedEncoders?: string[];
     hwAccelNote?: string;
     requestedCodec?: string;
+    renderedClipBytes?: number;
+    ffprobeSummary?: string;
+    contactSheetFrames: Array<{ timecode: string; scene: string; pngDataUrl?: string; bytes?: number }>;
   }) | null>(null);
 
   const handleGenerateSlides = async (e: React.FormEvent) => {
@@ -125,19 +151,69 @@ export const StudioScienceView: React.FC = () => {
     }
   };
 
-  const handleAnalyze3d = async () => {
-    const res = await apiPost<Mesh3dQaReport>('/api/media/3d-analyze', { assetName, triangles: 42800 });
+  const handleCompileDeckTypstPdf = async () => {
+    if (!deckData) return;
+    const body = deckData.deck.slides
+      .map((s, idx) => `${idx > 0 ? '#pagebreak()\n' : ''}= ${s.title}\n_${s.partLabel || 'Slide ' + s.index}_\n\n${s.bodyText}\n\n#text(size: 9pt, fill: gray)[${s.citations.join(' · ') || 'OmniSlides WCAG ' + s.wcagGrade}]`)
+      .join('\n\n');
+    const res = await apiPost<{ ok: boolean; pdfBytes: number; pdfSha256: string; pdfBase64?: string; elapsedMs: number; error?: string }>('/api/tools/typst', {
+      source: `#set page(paper: "presentation-16-9", margin: 1.4cm)\n#set text(size: 13pt)\n${body}`,
+    });
+    setLiveTypstPdf(res);
+  };
+
+  const handleRenderLiveD2 = async () => {
+    if (!deckData) return;
+    const d2Src = [
+      'direction: right',
+      `Ingest -> Mode: "${deckData.deck.mode}"`,
+      ...deckData.deck.slides.slice(0, 3).map((s, i) => `Mode -> Slide${i + 1}: "WCAG ${s.wcagGrade}"`),
+      'Slide1 -> PPTX: "OOXML"',
+    ].join('\n');
+    const res = await apiPost<{ ok: boolean; svg: string; svgBytes: number; elapsedMs: number }>('/api/tools/d2', { source: d2Src });
+    setLiveD2Svg(res);
+  };
+
+  const handleGlbUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setAssetName(file.name);
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        const idx = reader.result.indexOf('base64,');
+        setUploadedGlbB64(idx >= 0 ? reader.result.slice(idx + 7) : reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleAnalyze3d = async (overridePreset?: PresetMeshKind) => {
+    const p = overridePreset ?? meshPreset;
+    const res = await apiPost<NonNullable<typeof meshReport>>('/api/media/3d-analyze', {
+      assetName: uploadedGlbB64 ? assetName : `${p}.glb`,
+      preset: p,
+      glbBase64: uploadedGlbB64 ?? undefined,
+      triangles: 42800,
+    });
     setMeshReport(res);
   };
 
+  const handleDownloadGlb = () => {
+    const b64 = meshReport?.realGlb?.glbBase64;
+    if (!b64) return;
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const blob = new Blob([bytes], { type: 'model/gltf-binary' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = meshReport?.realGlb?.assetName || 'omni_mesh.glb';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const handleFfmpegDryRun = async () => {
-    const res = await apiPost<FfmpegDryRunPlan & {
-      hostAvailable?: boolean;
-      ffmpegVersion?: string;
-      detectedEncoders?: string[];
-      hwAccelNote?: string;
-      requestedCodec?: string;
-    }>('/api/media/ffmpeg-dryrun', { inputFile: videoFile, codec: videoCodec });
+    const res = await apiPost<NonNullable<typeof ffmpegPlan>>('/api/media/ffmpeg-dryrun', { inputFile: videoFile, codec: videoCodec });
     setFfmpegPlan(res);
   };
 
@@ -207,11 +283,32 @@ export const StudioScienceView: React.FC = () => {
                   >
                     Audio Script
                   </button>
+                  <button
+                    type="button"
+                    onClick={handleCompileDeckTypstPdf}
+                    className="px-2.5 py-2 text-xs font-mono rounded-md border border-emerald-400 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950 whitespace-nowrap"
+                  >
+                    PDF (Typst)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRenderLiveD2}
+                    className="px-2.5 py-2 text-xs font-mono rounded-md border border-blue-400 dark:border-blue-800 text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950 whitespace-nowrap"
+                  >
+                    D2 SVG
+                  </button>
                 </>
               )}
             </div>
           )}
         </div>
+
+        <ExplainDisclosure
+          compact
+          title="Зачем OmniSlides Verbatim 100%, WCAG Scrim и OOXML .pptx?"
+          what="Собирает презентацию в нативном OOXML .pptx, Typst .typ, HTML5 Reveal и Audio Briefing, проверяет сохранность 100% слов (Zero-Truncation Gate) и автоматически подбирает затемняющий scrim под контраст WCAG AAA."
+          why="Текст статьи или документации переносится на слайды без выдумок и обрезания, а надписи остаются читаемыми на любом фоне."
+        />
 
         <form onSubmit={handleGenerateSlides} className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <div className="lg:col-span-5 space-y-3">
@@ -337,35 +434,73 @@ export const StudioScienceView: React.FC = () => {
                   <span className="text-xs text-slate-500">{currentSlide.speakerNotes}</span>
                 </div>
 
-                {/* Native React D2 Architecture Diagram SVG */}
+                {liveTypstPdf && (
+                  <div className="p-2.5 rounded bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+                    <span>
+                      {liveTypstPdf.ok
+                        ? `Typst PDF скомпилирован: ${liveTypstPdf.pdfBytes} Б · sha256=${liveTypstPdf.pdfSha256.slice(0, 10)} (${liveTypstPdf.elapsedMs} мс)`
+                        : `Ошибка Typst: ${liveTypstPdf.error}`}
+                    </span>
+                    {liveTypstPdf.ok && liveTypstPdf.pdfBase64 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const bytes = Uint8Array.from(atob(liveTypstPdf.pdfBase64!), (c) => c.charCodeAt(0));
+                          const blob = new Blob([bytes], { type: 'application/pdf' });
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement('a');
+                          a.href = url;
+                          a.download = `OmniSlides-${deckData.deck.mode}.pdf`;
+                          a.click();
+                          URL.revokeObjectURL(url);
+                        }}
+                        className="px-2.5 py-1 rounded bg-emerald-600 text-white hover:bg-emerald-700"
+                      >
+                        Скачать PDF
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Live D2 Architecture Diagram SVG */}
                 <div className="pt-2">
-                  <div className="text-xs text-slate-500 mb-1.5">Векторная схема конвейера (omni-diagram-mcp / D2 SVG)</div>
+                  <div className="text-xs text-slate-500 mb-1.5">
+                    Векторная схема конвейера ({liveD2Svg?.ok ? `live d2 SVG · ${liveD2Svg.svgBytes} Б` : 'omni-diagram-mcp / D2 SVG'})
+                  </div>
                   <div className="rounded-lg overflow-hidden border border-slate-200 dark:border-slate-800 bg-[#0B0F17] p-2">
-                    <svg viewBox="0 0 680 110" className="w-full h-24" role="img" aria-label="Схема конвейера OmniSlides">
-                      <defs>
-                        <marker id="d2-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                          <path d="M 0 1 L 10 5 L 0 9 z" fill="#3B82F6" />
-                        </marker>
-                      </defs>
-                      {[
-                        'Статья Ingest',
-                        deckData.deck.mode === 'verbatim_100' ? 'Verbatim 100%' : 'Executive',
-                        `WCAG ${currentSlide.wcagGrade}`,
-                        'OOXML .pptx',
-                        'APK Remote',
-                      ].map((label, i, arr) => {
-                        const x = 16 + i * 134;
-                        return (
-                          <g key={label}>
-                            <rect x={x} y={27} width={112} height={54} rx={8} fill="#111827" stroke="#334155" strokeWidth={1.5} />
-                            <text x={x + 56} y={58} fill="#F1F5F9" fontSize="11" textAnchor="middle">{label}</text>
-                            {i < arr.length - 1 && (
-                              <line x1={x + 112} y1={54} x2={x + 130} y2={54} stroke="#3B82F6" strokeWidth={2} markerEnd="url(#d2-arrow)" />
-                            )}
-                          </g>
-                        );
-                      })}
-                    </svg>
+                    {liveD2Svg?.ok && liveD2Svg.svg ? (
+                      <img
+                        src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(liveD2Svg.svg)}`}
+                        alt="Живая D2 диаграмма презентации"
+                        className="w-full max-h-40 object-contain bg-white rounded p-1"
+                      />
+                    ) : (
+                      <svg viewBox="0 0 680 110" className="w-full h-24" role="img" aria-label="Схема конвейера OmniSlides">
+                        <defs>
+                          <marker id="d2-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                            <path d="M 0 1 L 10 5 L 0 9 z" fill="#3B82F6" />
+                          </marker>
+                        </defs>
+                        {[
+                          'Статья Ingest',
+                          deckData.deck.mode === 'verbatim_100' ? 'Verbatim 100%' : 'Executive',
+                          `WCAG ${currentSlide.wcagGrade}`,
+                          'OOXML .pptx',
+                          'APK Remote',
+                        ].map((label, i, arr) => {
+                          const x = 16 + i * 134;
+                          return (
+                            <g key={label}>
+                              <rect x={x} y={27} width={112} height={54} rx={8} fill="#111827" stroke="#334155" strokeWidth={1.5} />
+                              <text x={x + 56} y={58} fill="#F1F5F9" fontSize="11" textAnchor="middle">{label}</text>
+                              {i < arr.length - 1 && (
+                                <line x1={x + 112} y1={54} x2={x + 130} y2={54} stroke="#3B82F6" strokeWidth={2} markerEnd="url(#d2-arrow)" />
+                              )}
+                            </g>
+                          );
+                        })}
+                      </svg>
+                    )}
                   </div>
                 </div>
               </>
@@ -427,6 +562,13 @@ export const StudioScienceView: React.FC = () => {
             </button>
           </div>
         </div>
+
+        <ExplainDisclosure
+          compact
+          title="Как работает OmniScience MedVerify Citation Gate?"
+          what="Проверяет каждый DOI/PMID через живые открытые базы Crossref / OpenAlex / PubMed, присваивает уровень доказательности 1A–4 и блокирует отозванные (retracted) или вымышленные ссылки."
+          why="Не позволяет агенту вставлять в научные отчёты и презентации сгенерированные галлюцинации или опровергнутые исследования."
+        />
 
         <div className="flex flex-col sm:flex-row gap-2">
           <input
@@ -512,68 +654,118 @@ export const StudioScienceView: React.FC = () => {
             </button>
           </div>
 
-          <div className="flex gap-2">
-            <input
-              aria-label="Имя 3D GLB ассета"
-              type="text"
-              value={assetName}
-              onChange={(e) => setAssetName(e.target.value)}
-              className="flex-1 px-3 py-2 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-            />
+          <ExplainDisclosure
+            compact
+            title="Зачем 3D CAD/GLB Studio и Blender 6-View QA?"
+            what="Оценивает квантование meshopt, количество треугольников и пиковую VRAM (<=5.2 ГБ) с рендером 6 контрольных ракурсов."
+            why="Предотвращает падения рендеринга 3D-ассетов на мобильном клиенте и локальной видеокарте RTX 3060."
+          />
+
+          <div className="flex flex-wrap gap-2">
+            <select
+              aria-label="Пресет процедурного .glb меша"
+              value={meshPreset}
+              onChange={(e) => {
+                const next = e.target.value as PresetMeshKind;
+                setMeshPreset(next);
+                setUploadedGlbB64(null);
+                setAssetName(`${next}.glb`);
+              }}
+              className="px-2.5 py-2 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+            >
+              <option value="omni_drone">omni_drone.glb</option>
+              <option value="icosa_core">icosa_core.glb</option>
+              <option value="servo_arm">servo_arm.glb</option>
+              <option value="terrain_grid">terrain_grid.glb</option>
+            </select>
+            <label className="px-2.5 py-2 text-xs rounded-md border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap">
+              Загрузить .glb
+              <input type="file" accept=".glb" onChange={handleGlbUpload} className="sr-only" />
+            </label>
             <button
               type="button"
-              onClick={handleAnalyze3d}
+              onClick={() => handleAnalyze3d()}
               className="px-3.5 py-2 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 whitespace-nowrap shrink-0"
             >
-              Оптимизировать meshopt
+              Разбор GLB + 6 ракурсов
             </button>
+            {meshReport?.realGlb && (
+              <button
+                type="button"
+                onClick={handleDownloadGlb}
+                className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium rounded-md border border-emerald-500 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950 whitespace-nowrap shrink-0"
+              >
+                <Download className="w-3.5 h-3.5" />
+                .glb ({meshReport.realGlb.rawBytes} Б)
+              </button>
+            )}
           </div>
 
-          {/* Interactive SVG Isometric 3D Turntable Preview */}
-          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-[#0B0F17] p-3 flex items-center justify-between gap-4">
-            <svg viewBox="0 0 180 120" className="w-40 h-28 shrink-0" role="img" aria-label="Предпросмотр 3D меша">
-              <polygon
-                points="90,14 148,44 90,74 32,44"
-                fill={wireframeMode ? 'none' : '#1E3A8A'}
-                stroke="#60A5FA"
-                strokeWidth="1.5"
-              />
-              <polygon
-                points="32,44 90,74 90,112 32,82"
-                fill={wireframeMode ? 'none' : '#172554'}
-                stroke="#3B82F6"
-                strokeWidth="1.5"
-              />
-              <polygon
-                points="148,44 90,74 90,112 148,82"
-                fill={wireframeMode ? 'none' : '#1E40AF'}
-                stroke="#93C5FD"
-                strokeWidth="1.5"
-              />
-              {wireframeMode && (
-                <>
-                  <line x1="90" y1="14" x2="90" y2="112" stroke="#38BDF8" strokeDasharray="3 2" strokeWidth="1" />
-                  <line x1="32" y1="44" x2="148" y2="82" stroke="#38BDF8" strokeDasharray="3 2" strokeWidth="1" />
-                </>
-              )}
-            </svg>
-            <div className="text-xs space-y-1 text-slate-300 font-mono">
-              {meshReport ? (
-                <>
-                  <div className="text-emerald-400 font-semibold">
-                    {meshReport.vlmVisualVerdict} · Сжатие meshopt -{meshReport.compressionPct}%
-                  </div>
-                  <div>Размер: {meshReport.originalKb} КБ → {meshReport.meshoptKb} КБ</div>
-                  <div>Треугольники: {meshReport.triangles.toLocaleString()} · VRAM: {meshReport.vramPeakMb} МБ</div>
-                  <div className="text-slate-400 text-[11px]">{meshReport.viewsRendered.join(' · ')}</div>
-                </>
-              ) : (
-                <div className="text-slate-400">
-                  Нажмите «Оптимизировать meshopt» для расчёта квантования GLB и проверки 6 ракурсов Blender Bridge.
+          {/* Interactive 6-View Orthographic Projections computed from Real GLB Vertices */}
+          {meshReport?.realGlb ? (
+            <div className="space-y-3">
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    { label: 'Front (XY)', proj: (v: [number, number, number]) => [v[0], -v[1]] },
+                    { label: 'Top (XZ)', proj: (v: [number, number, number]) => [v[0], v[2]] },
+                    { label: 'Side (ZY)', proj: (v: [number, number, number]) => [v[2], -v[1]] },
+                    { label: 'Back (-XY)', proj: (v: [number, number, number]) => [-v[0], -v[1]] },
+                    { label: 'Bottom (X-Z)', proj: (v: [number, number, number]) => [v[0], -v[2]] },
+                    { label: 'Iso 3/4', proj: (v: [number, number, number]) => [(v[0] - v[2]) * 0.72, -v[1] * 0.8 + (v[0] + v[2]) * 0.35] },
+                  ] as const
+                ).map((cam) => {
+                  const verts = meshReport.realGlb!.vertices3d;
+                  const edges = meshReport.realGlb!.projectionEdges;
+                  const pts = verts.map((v) => cam.proj(v));
+                  const xs = pts.map((p) => p[0]);
+                  const ys = pts.map((p) => p[1]);
+                  const span = Math.max(0.2, Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+                  const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+                  const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+                  const mapPt = (idx: number) => {
+                    const p = pts[idx] ?? [0, 0];
+                    return [50 + ((p[0] - cx) / span) * 76, 36 + ((p[1] - cy) / span) * 52];
+                  };
+                  return (
+                    <div key={cam.label} className="p-1.5 rounded bg-[#0B0F17] border border-slate-800">
+                      <div className="text-[10px] font-mono text-slate-400 mb-1">{cam.label}</div>
+                      <svg viewBox="0 0 100 72" className="w-full h-16" role="img" aria-label={cam.label}>
+                        {edges.map(([a, b], i) => {
+                          const [x1, y1] = mapPt(a);
+                          const [x2, y2] = mapPt(b);
+                          return (
+                            <line
+                              key={i}
+                              x1={x1}
+                              y1={y1}
+                              x2={x2}
+                              y2={y2}
+                              stroke={wireframeMode ? '#38BDF8' : '#60A5FA'}
+                              strokeWidth="1.2"
+                              strokeDasharray={wireframeMode ? '2 1.5' : undefined}
+                            />
+                          );
+                        })}
+                      </svg>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="p-3 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 text-xs font-mono space-y-1">
+                <div className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                  {meshReport.realGlb.format} · Вершин: {meshReport.realGlb.vertexCount} · Треугольников: {meshReport.realGlb.triangleCount} · meshopt -{meshReport.realGlb.reductionPct}%
                 </div>
-              )}
+                <div className="text-slate-600 dark:text-slate-400">
+                  Байты: {meshReport.realGlb.rawBytes} → ~{meshReport.realGlb.quantizedEstimatedBytes} Б · Bounds: [{meshReport.realGlb.boundsMin.join(', ')}] .. [{meshReport.realGlb.boundsMax.join(', ')}]
+                </div>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="p-5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-center text-xs text-slate-500">
+              Выберите процедурный пресет или загрузите .glb файл и нажмите «Разбор GLB + 6 ракурсов» для бинарного парсинга glTF 2.0 и ортографических проекций.
+            </div>
+          )}
         </div>
 
         <div className="lg:col-span-6 p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
@@ -588,6 +780,13 @@ export const StudioScienceView: React.FC = () => {
               </p>
             </div>
           </div>
+
+          <ExplainDisclosure
+            compact
+            title="Зачем FFmpeg dryRun и Contact-Sheets?"
+            what="Опрашивает локально установленный ffmpeg в контейнере, формирует безопасный dryRun-пайплайн NVENC/libx264, таймкоды Contact-Sheet и нормализацию EBU R128."
+            why="Исключает порчу исходных видеофайлов и позволяет проверить команду рендера до запуска тяжёлой перекодировки."
+          />
 
           <div className="flex flex-wrap gap-2">
             <input
@@ -620,6 +819,9 @@ export const StudioScienceView: React.FC = () => {
               {ffmpegPlan.ffmpegVersion && (
                 <div className="p-2.5 rounded bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-emerald-900 dark:text-emerald-200 space-y-0.5 font-mono text-[11px]">
                   <div>{ffmpegPlan.ffmpegVersion}</div>
+                  {ffmpegPlan.ffprobeSummary && (
+                    <div className="font-semibold">ffprobe: {ffmpegPlan.ffprobeSummary}</div>
+                  )}
                   {ffmpegPlan.detectedEncoders && ffmpegPlan.detectedEncoders.length > 0 && (
                     <div>Установленные кодеки: {ffmpegPlan.detectedEncoders.join(', ')}</div>
                   )}
@@ -633,9 +835,12 @@ export const StudioScienceView: React.FC = () => {
               </pre>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {ffmpegPlan.contactSheetFrames.map((fr) => (
-                  <div key={fr.timecode} className="p-2 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800">
+                  <div key={fr.timecode} className="p-2 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-1">
+                    {fr.pngDataUrl && (
+                      <img src={fr.pngDataUrl} alt={fr.scene} className="w-full h-16 object-cover rounded border border-slate-700" />
+                    )}
                     <div className="font-mono font-semibold text-blue-600 dark:text-blue-400">{fr.timecode}</div>
-                    <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">{fr.scene}</div>
+                    <div className="text-[11px] text-slate-600 dark:text-slate-400">{fr.scene}{fr.bytes ? ` · ${fr.bytes} Б` : ''}</div>
                   </div>
                 ))}
               </div>

@@ -1,11 +1,11 @@
 {
-  "appVersion": "v8.1.1",
+  "appVersion": "v8.1.0",
   "privacyScope": "STANDARD_CLOUD_ALLOWED",
   "autonomyProfile": "Standard",
   "switchStrategy": "Auto-Failover",
   "vramUsedMb": 3420,
   "ramUsedGb": 11.4,
-  "nvmeFreeGb": 755.6,
+  "nvmeFreeGb": 148.6,
   "skills": [
     {
       "id": "arch-spec-to-contract",
@@ -1874,12 +1874,12 @@
       "integration": "Rust Крейт",
       "whatWeTake": "Единая шина JSON-RPC 2.0 ACP",
       "pinnedVersion": "0.9.4",
-      "upstreamLatest": "schema-v1.39.1",
+      "upstreamLatest": "0.9.5",
       "customPatches": [
         "patches/acp-win-job-object.patch"
       ],
       "smokeTestCmd": "acp --version",
-      "blake3": "8f4e2a1c9d7b3056e12a44c8f901b23d",
+      "blake3": "3708da87f1d95b8192ad7f22ab8301db",
       "status": "update_available",
       "lastCheckedAt": "2026-12-30T11:40:00Z"
     },
@@ -1890,508 +1890,14 @@
       "upstreamRepo": "zed-industries/codex-acp",
       "contour": 1,
       "integration": "Rust Бинарь",
-      "whatWeTake": "ACP адаптер OpenAI Codex + Windows sandbox",
+      "whatWeTake": "ACP-адаптер OpenAI Codex и трансляция MCP",
       "pinnedVersion": "0.5.2",
-      "upstreamLatest": "0.16.0",
+      "upstreamLatest": "0.5.2",
       "customPatches": [
         "patches/codex-toml-mcp.patch"
       ],
       "smokeTestCmd": "codex-acp --health",
-      "blake3": "2a7c9e4f1b8d3056a12e44f8c901d23b",
-      "status": "update_available",
-      "lastCheckedAt": "2026-12-30T11:40:00Z"
-    },
-    {
-      "id": "opencode",
-      "domain": "14.1",
-      "domainLabel": "14.1 Оркестрация и ACP",
-      "upstreamRepo": "anomalyco/opencode",
-      "contour": 1,
-      "integration": "ACP + HTTP/SSE",
-      "whatWeTake": "Режимы build/plan и двусторонняя синхронизация",
-      "pinnedVersion": "1.2.8",
-      "upstreamLatest": "2.7.0",
-      "customPatches": [
-        "patches/opencode-android-sync.patch"
-      ],
-      "smokeTestCmd": "opencode --version",
-      "blake3": "7b1d4e9a2c5f8013e6a9c2d5f814b703",
-      "status": "update_available",
-      "lastCheckedAt": "2026-12-30T11:40:00Z"
-    },
-    {
-      "id": "vibe-kanban",
-      "domain": "14.1",
-      "domainLabel": "14.1 Оркестрация и ACP",
-      "upstreamRepo": "BloopAI/vibe-kanban",
-      "contour": 1,
-      "integration": "Паттерн Worktree",
-      "whatWeTake": "Канбан «1 задача = 1 git worktree»",
-      "pinnedVersion": "0.4.1",
-      "upstreamLatest": "0.1.48.1796459290",
-      "customPatches": [],
-      "smokeTestCmd": "worktree --check",
-      "blake3": "91a4c7e0b3d6f925a8c1e407b0d3f629",
-      "status": "up_to_date",
-      "lastCheckedAt": "2026-12-30T11:40:00Z"
-    },
-    {
-      "id": "searxng",
-      "domain": "14.2",
-      "domainLabel": "14.2 Поиск, Браузер, Доки",
-      "upstreamRepo": "searxng/searxng",
-      "contour": 1,
-      "integration": "Агрегатор 0 ₽",
-      "whatWeTake": "Бесплатный мета-поиск по 5 профилям",
-      "pinnedVersion": "2026.11",
-      "upstreamLatest": "2026.12",
-      "customPatches": [
-        "patches/searx-roadshield.patch"
-      ],
-      "smokeTestCmd": "search --probe",
-      "blake3": "3c6f9a2d5e8b1470c3f6a9d2e5b81470",
-      "status": "update_available",
-      "lastCheckedAt": "2026-12-30T11:40:00Z"
-    },
-    {
-      "id": "chromiumoxide",
-      "domain": "14.2",
-      "domainLabel": "14.2 Поиск, Браузер, Доки",
-      "upstreamRepo": "mattsse/chromiumoxide",
-      "contour": 1,
-      "integration": "Rust Крейт",
-      "whatWeTake": "Чистый Rust CDP-браузер, AdBlock, AXTree+SoM, HAR",
-      "pinnedVersion": "0.7.0",
-      "upstreamLatest": "0.9.1",
-      "customPatches": [
-        "patches/cdp-adblock-som.patch"
-      ],
-      "smokeTestCmd": "cdp --smoke",
-      "blake3": "6e9b2d5f8a1c4703e6b9d2f5a8c14703",
-      "status": "update_available",
-      "lastCheckedAt": "2026-12-30T11:40:00Z"
-    },
-    {
-      "id": "tantivy",
-      "domain": "14.2",
-      "domainLabel": "14.2 Поиск, Браузер, Доки",
-      "upstreamRepo": "quickwit-oss/tantivy",
-      "contour": 1,
-      "integration": "Rust Крейт",
-      "whatWeTake": "Локальный Context7 BM25 индекс за <5 мс",
-      "pinnedVersion": "0.22.0",
-      "upstreamLatest": "0.26.1",
-      "customPatches": [],
-      "smokeTestCmd": "tantivy --bench",
-      "blake3": "4d7a0c3f6b9e2581d4a7c0f3b6e92581",
-      "status": "update_available",
-      "lastCheckedAt": "2026-12-30T11:40:00Z"
-    },
-    {
-      "id": "agentsync",
-      "domain": "14.3",
-      "domainLabel": "14.3 Правила, Навыки, Свитчер",
-      "upstreamRepo": "x0c/agentsync",
-      "contour": 1,
-      "integration": "Rust Бинарь",
-      "whatWeTake": "Синхронизация правил на 27 кодеров + split >24 КБ Antigravity",
-      "pinnedVersion": "1.2.0",
-      "upstreamLatest": "1.8.1",
-      "customPatches": [
-        "patches/agentsync-antigravity-24kb.patch"
-      ],
-      "smokeTestCmd": "agentsync --version",
-      "blake3": "3a6c9e2f5b8d1470a36c9f2e5b8d1470",
-      "status": "update_available",
-      "lastCheckedAt": "2026-12-30T11:40:00Z"
-    },
-    {
-      "id": "cc-switch",
-      "domain": "14.3",
-      "domainLabel": "14.3 Правила, Навыки, Свитчер",
-      "upstreamRepo": "farion1231/cc-switch",
-      "contour": 1,
-      "integration": "Rust Бинарь",
-      "whatWeTake": "Нативный свитчер профилей и роутинг квот <1 мс",
-      "pinnedVersion": "2.1.0",
-      "upstreamLatest": "4.0.65",
-      "customPatches": [
-        "patches/cc-switch-vaultcore-e2ee.patch"
-      ],
-      "smokeTestCmd": "cc-switch status --json",
-      "blake3": "6d2f8a4c0e6b284a6d2f8a4c0e6b284a",
-      "status": "update_available",
-      "lastCheckedAt": "2026-12-30T11:40:00Z"
-    },
-    {
-      "id": "superpowers",
-      "domain": "14.3",
-      "domainLabel": "14.3 Правила, Навыки, Свитчер",
-      "upstreamRepo": "obra/superpowers",
-      "contour": 1,
-      "integration": "Markdown Pack",
-      "whatWeTake": "Конвейер боевых навыков SKILL.md",
-      "pinnedVersion": "3.4.0",
-      "upstreamLatest": "7.1.0",
-      "customPatches": [],
-      "smokeTestCmd": "skills validate",
-      "blake3": "8f1b4d7a0c3e6925f8b1d4a7c0e36925",
-      "status": "update_available",
-      "lastCheckedAt": "2026-12-30T11:40:00Z"
-    },
-    {
-      "id": "rtk",
-      "domain": "14.4",
-      "domainLabel": "14.4 MCP, Память, Безопасность, GC",
-      "upstreamRepo": "rtk-ai/rtk",
-      "contour": 1,
-      "integration": "Rust Бинарь",
-      "whatWeTake": "Сжатие CLI-вывода (-60..90%) за <25 мс",
-      "pinnedVersion": "1.4.2",
-      "upstreamLatest": "1.4.0",
-      "customPatches": [
-        "patches/rtk-cargo-cluster.patch"
-      ],
-      "smokeTestCmd": "rtk --version",
-      "blake3": "5d9f1a3c7e2b4068c14a56e8d912f34a",
-      "status": "update_available",
-      "lastCheckedAt": "2026-12-30T11:40:00Z"
-    },
-    {
-      "id": "dcg",
-      "domain": "14.4",
-      "domainLabel": "14.4 MCP, Память, Безопасность, GC",
-      "upstreamRepo": "Dicklesworthstone/destructive_command_guard",
-      "contour": 1,
-      "integration": "Rust Бинарь",
-      "whatWeTake": "SIMD-фильтр разрушительных команд <10 мкс",
-      "pinnedVersion": "0.8.1",
-      "upstreamLatest": "0.18.1",
-      "customPatches": [
-        "patches/dcg-win-session0.patch"
-      ],
-      "smokeTestCmd": "dcg check --safe-probe",
-      "blake3": "9c3e5b7a1f4d6082e16b78f0a923c45d",
-      "status": "update_available",
-      "lastCheckedAt": "2026-12-30T11:40:00Z"
-    },
-    {
-      "id": "ruskel",
-      "domain": "14.4",
-      "domainLabel": "14.4 MCP, Память, Безопасность, GC",
-      "upstreamRepo": "cortesi/ruskel",
-      "contour": 1,
-      "integration": "Rust Крейт",
-      "whatWeTake": "Генерация компактных AST .skeleton",
-      "pinnedVersion": "0.1.9",
-      "upstreamLatest": "0.2.0",
-      "customPatches": [
-        "patches/ruskel-compact-skeleton.patch"
-      ],
-      "smokeTestCmd": "ruskel --version",
-      "blake3": "7e1a5c9d3f2b6084c26e80a2d457f91b",
-      "status": "update_available",
-      "lastCheckedAt": "2026-12-30T11:40:00Z"
-    },
-    {
-      "id": "ast-grep",
-      "domain": "14.4",
-      "domainLabel": "14.4 MCP, Память, Безопасность, GC",
-      "upstreamRepo": "ast-grep/ast-grep",
-      "contour": 1,
-      "integration": "Rust Бинарь",
-      "whatWeTake": "Структурный поиск и рефакторинг по AST",
-      "pinnedVersion": "0.36.0",
-      "upstreamLatest": "0.36.2",
-      "customPatches": [],
-      "smokeTestCmd": "sg --version",
-      "blake3": "4b8d2f6a0e3c5179a24c68e0b135d79f",
-      "status": "update_available",
-      "lastCheckedAt": "2026-12-30T11:40:00Z"
-    },
-    {
-      "id": "tracey",
-      "domain": "14.4",
-      "domainLabel": "14.4 MCP, Память, Безопасность, GC",
-      "upstreamRepo": "bearcove/tracey",
-      "contour": 1,
-      "integration": "Rust Бинарь",
-      "whatWeTake": "Трассировка [REQ-ID] в живых контрактах",
-      "pinnedVersion": "0.4.3",
-      "upstreamLatest": "0.4.3",
-      "customPatches": [],
-      "smokeTestCmd": "tracey verify --help",
-      "blake3": "1f9b3d7e5a4c8206e48a02c4f679b13d",
-      "status": "up_to_date",
-      "lastCheckedAt": "2026-12-30T11:40:00Z"
-    },
-    {
-      "id": "gitoxide",
-      "domain": "14.4",
-      "domainLabel": "14.4 MCP, Память, Безопасность, GC",
-      "upstreamRepo": "GitoxideLabs/gitoxide",
-      "contour": 1,
-      "integration": "Rust Крейт",
-      "whatWeTake": "Pure Rust Git, worktree и bisect без libgit2",
-      "pinnedVersion": "0.41.0",
-      "upstreamLatest": "0.41.0",
-      "customPatches": [],
-      "smokeTestCmd": "gix --version",
-      "blake3": "2c5f8a1d4e7b0369c2f5a8d1e4b70369",
-      "status": "up_to_date",
-      "lastCheckedAt": "2026-12-30T11:40:00Z"
-    },
-    {
-      "id": "iroh",
-      "domain": "14.5",
-      "domainLabel": "14.5 APK, 3D/Медиа, Сеть, Апдейтер",
-      "upstreamRepo": "n0-computer/iroh",
-      "contour": 1,
-      "integration": "Rust Крейт",
-      "whatWeTake": "QUIC P2P связь ПК <-> Android без облачного брокера",
-      "pinnedVersion": "0.32.0",
-      "upstreamLatest": "0.32.1",
-      "customPatches": [
-        "patches/iroh-noise-ik-qr.patch"
-      ],
-      "smokeTestCmd": "iroh --version",
-      "blake3": "5e8b1d4a7c0f3692e5b8d1a4c7f03692",
-      "status": "update_available",
-      "lastCheckedAt": "2026-12-30T11:40:00Z"
-    },
-    {
-      "id": "sing-box",
-      "domain": "14.5",
-      "domainLabel": "14.5 APK, 3D/Медиа, Сеть, Апдейтер",
-      "upstreamRepo": "SagerNet/sing-box",
-      "contour": 1,
-      "integration": "Go Бинарь",
-      "whatWeTake": "RoadShield VLESS/Reality, Hysteria2, TUIC, WireGuard + Sticky IP",
-      "pinnedVersion": "1.11.4",
-      "upstreamLatest": "1.11.6",
-      "customPatches": [
-        "patches/sing-box-sticky-ip.patch"
-      ],
-      "smokeTestCmd": "sing-box version",
-      "blake3": "8b4e0a6c2f8d406b8b4e0a6c2f8d406b",
-      "status": "update_available",
-      "lastCheckedAt": "2026-12-30T11:40:00Z"
-    },
-    {
-      "id": "byedpi",
-      "domain": "14.5",
-      "domainLabel": "14.5 APK, 3D/Медиа, Сеть, Апдейтер",
-      "upstreamRepo": "hufrea/byedpi",
-      "contour": 1,
-      "integration": "C Бинарь",
-      "whatWeTake": "DPI Bypass без VPN",
-      "pinnedVersion": "0.16.4",
-      "upstreamLatest": "0.16.6",
-      "customPatches": [],
-      "smokeTestCmd": "ciadpi --version",
-      "blake3": "0e5a1c7f3b9d528e0e5a1c7f3b9d528e",
-      "status": "update_available",
-      "lastCheckedAt": "2026-12-30T11:40:00Z"
-    },
-    {
-      "id": "uv",
-      "domain": "14.5",
-      "domainLabel": "14.5 APK, 3D/Медиа, Сеть, Апдейтер",
-      "upstreamRepo": "astral-sh/uv",
-      "contour": 1,
-      "integration": "Rust Бинарь",
-      "whatWeTake": "Нативный менеджер изолированных песочниц Контура 2",
-      "pinnedVersion": "0.6.10",
-      "upstreamLatest": "0.6.14",
-      "customPatches": [],
-      "smokeTestCmd": "uv --version",
-      "blake3": "2f7b3d9e5a1c640f2f7b3d9e5a1c640f",
-      "status": "update_available",
-      "lastCheckedAt": "2026-12-30T11:40:00Z"
-    },
-    {
-      "id": "blender-mcp",
-      "domain": "14.5",
-      "domainLabel": "14.5 APK, 3D/Медиа, Сеть, Апдейтер",
-      "upstreamRepo": "ahujasid/mcp-for-blender",
-      "contour": 2,
-      "integration": "Контур 2 uv",
-      "whatWeTake": "6 ракурсов, wireframe, X-ray и Turntable Diff для VLM",
-      "pinnedVersion": "1.3.0",
-      "upstreamLatest": "1.3.2",
-      "customPatches": [
-        "patches/blender-6view-vlm.patch"
-      ],
-      "smokeTestCmd": "mcp tools/list",
-      "blake3": "a1c3e507b9d1f357a1c3e507b9d1f357",
-      "status": "update_available",
-      "lastCheckedAt": "2026-12-30T11:40:00Z"
-    },
-    {
-      "id": "comfyui-mcp",
-      "domain": "14.5",
-      "domainLabel": "14.5 APK, 3D/Медиа, Сеть, Апдейтер",
-      "upstreamRepo": "artokun/comfyui-mcp",
-      "contour": 2,
-      "integration": "Контур 2 uv",
-      "whatWeTake": "ComfyUI генерация с автоочисткой VRAM <=5.2 ГБ",
-      "pinnedVersion": "0.7.4",
-      "upstreamLatest": "0.8.0",
-      "customPatches": [
-        "patches/comfyui-vram-reaper.patch"
-      ],
-      "smokeTestCmd": "mcp tools/list",
-      "blake3": "c3e50729d1f3a579c3e50729d1f3a579",
-      "status": "update_available",
-      "lastCheckedAt": "2026-12-30T11:40:00Z"
-    },
-    {
-      "id": "cargo-nextest",
-      "domain": "14.6",
-      "domainLabel": "14.6 Автономный QA и Профилирование",
-      "upstreamRepo": "nextest-rs/nextest",
-      "contour": 1,
-      "integration": "Rust Бинарь",
-      "whatWeTake": "Изолированный быстрый раннер тестов",
-      "pinnedVersion": "0.9.92",
-      "upstreamLatest": "0.9.95",
-      "customPatches": [],
-      "smokeTestCmd": "cargo nextest --version",
-      "blake3": "5a0c6e2f8b4d762a5a0c6e2f8b4d762a",
-      "status": "update_available",
-      "lastCheckedAt": "2026-12-30T11:40:00Z"
-    },
-    {
-      "id": "scrcpy",
-      "domain": "14.6",
-      "domainLabel": "14.6 Автономный QA и Профилирование",
-      "upstreamRepo": "Genymobile/scrcpy",
-      "contour": 1,
-      "integration": "C Бинарь",
-      "whatWeTake": "Запись видео падений Android APK",
-      "pinnedVersion": "3.1.0",
-      "upstreamLatest": "3.2.0",
-      "customPatches": [],
-      "smokeTestCmd": "scrcpy --version",
-      "blake3": "7c2e8a4f0d6b984c7c2e8a4f0d6b984c",
-      "status": "update_available",
-      "lastCheckedAt": "2026-12-30T11:40:00Z"
-    },
-    {
-      "id": "dssim",
-      "domain": "14.6",
-      "domainLabel": "14.6 Автономный QA и Профилирование",
-      "upstreamRepo": "kornelski/dssim",
-      "contour": 1,
-      "integration": "Rust Крейт",
-      "whatWeTake": "SSIM Golden Master визуальная регрессия",
-      "pinnedVersion": "3.3.1",
-      "upstreamLatest": "3.3.1",
-      "customPatches": [],
-      "smokeTestCmd": "dssim --version",
-      "blake3": "3e6a9c2f5b8d1470e3a6c9f2b5d81470",
-      "status": "up_to_date",
-      "lastCheckedAt": "2026-12-30T11:40:00Z"
-    },
-    {
-      "id": "typst",
-      "domain": "14.7",
-      "domainLabel": "14.7 Презентации и Инфографика",
-      "upstreamRepo": "typst/typst",
-      "contour": 1,
-      "integration": "Rust Бинарь",
-      "whatWeTake": "Миллисекундная вёрстка PDF/PNG слайдов (touying/polylux)",
-      "pinnedVersion": "0.13.1",
-      "upstreamLatest": "0.13.1",
-      "customPatches": [
-        "patches/typst-touying-wcag.patch"
-      ],
-      "smokeTestCmd": "typst --version",
-      "blake3": "9e4a0c6f2b8d106e9e4a0c6f2b8d106e",
-      "status": "up_to_date",
-      "lastCheckedAt": "2026-12-30T11:40:00Z"
-    },
-    {
-      "id": "d2",
-      "domain": "14.7",
-      "domainLabel": "14.7 Презентации и Инфографика",
-      "upstreamRepo": "terrastruct/d2",
-      "contour": 1,
-      "integration": "Go Бинарь",
-      "whatWeTake": "Векторные схемы архитектуры и диаграммы SVG",
-      "pinnedVersion": "0.6.9",
-      "upstreamLatest": "0.7.0",
-      "customPatches": [],
-      "smokeTestCmd": "d2 --version",
-      "blake3": "1b6d2f8a4c0e328b1b6d2f8a4c0e328b",
-      "status": "update_available",
-      "lastCheckedAt": "2026-12-30T11:40:00Z"
-    },
-    {
-      "id": "llama-cpp",
-      "domain": "14.8",
-      "domainLabel": "14.8 Дистилляция и локальные модели",
-      "upstreamRepo": "ggml-org/llama.cpp",
-      "contour": 1,
-      "integration": "C++/Rust (К1)",
-      "whatWeTake": "Инференс, convert_lora_to_gguf, --lora hot-swap, llama-quantize Q4_K_M",
-      "pinnedVersion": "b4890",
-      "upstreamLatest": "b4942",
-      "customPatches": [
-        "patches/llama-lora-hotswap-vram-cap.patch"
-      ],
-      "smokeTestCmd": "llama-cli --version",
-      "blake3": "4d8f0a6c2e4b540d4d8f0a6c2e4b540d",
-      "status": "update_available",
-      "lastCheckedAt": "2026-12-30T11:40:00Z"
-    },
-    {
-      "id": "unsloth-trainer",
-      "domain": "14.8",
-      "domainLabel": "14.8 Дистилляция и локальные модели",
-      "upstreamRepo": "unslothai/unsloth",
-      "contour": 2,
-      "integration": "Контур 2 uv",
-      "whatWeTake": "2x скорость и -70% VRAM для QLoRA/ORPO/DPO на RTX 3060 6 ГБ",
-      "pinnedVersion": "2026.2.1",
-      "upstreamLatest": "2026.3.0",
-      "customPatches": [
-        "patches/unsloth-rtx3060-preempt.patch"
-      ],
-      "smokeTestCmd": "python trainer.py --smoke",
-      "blake3": "6f0a2c8e4b6d762f6f0a2c8e4b6d762f",
-      "status": "update_available",
-      "lastCheckedAt": "2026-12-30T11:40:00Z"
-    },
-    {
-      "id": "llama-factory",
-      "domain": "14.8",
-      "domainLabel": "14.8 Дистилляция и локальные модели",
-      "upstreamRepo": "hiyouga/LLaMA-Factory",
-      "contour": 2,
-      "integration": "Контур 2 uv",
-      "whatWeTake": "Шаблоны для 100+ семейств моделей (Qwen/Gemma/Llama/DeepSeek)",
-      "pinnedVersion": "0.9.3",
-      "upstreamLatest": "0.9.4",
-      "customPatches": [],
-      "smokeTestCmd": "llamafactory-cli version",
-      "blake3": "8a2c4e0f6d8b984a8a2c4e0f6d8b984a",
-      "status": "update_available",
-      "lastCheckedAt": "2026-12-30T11:40:00Z"
-    },
-    {
-      "id": "liger-kernel",
-      "domain": "14.8",
-      "domainLabel": "14.8 Дистилляция и локальные модели",
-      "upstreamRepo": "linkedin/Liger-Kernel",
-      "contour": 2,
-      "integration": "Контур 2 uv",
-      "whatWeTake": "Снижение пикового VRAM на 40–60% при QLoRA обучении",
-      "pinnedVersion": "0.5.3",
-      "upstreamLatest": "0.5.3",
-      "customPatches": [],
-      "smokeTestCmd": "python -c \"import liger_kernel\"",
-      "blake3": "7a9c1e305b7d9f1a7a9c1e305b7d9f1a",
+      "blake3": "76c14b5f70d45825d364eefa2a8e027f",
       "status": "up_to_date",
       "lastCheckedAt": "2026-12-30T11:40:00Z"
     },
@@ -2410,6 +1916,24 @@
       ],
       "smokeTestCmd": "codex --version",
       "blake3": "be164c7a69cbb0981bb3e9df3391eac2",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "opencode",
+      "domain": "14.1",
+      "domainLabel": "14.1 Оркестрация и ACP",
+      "upstreamRepo": "anomalyco/opencode",
+      "contour": 1,
+      "integration": "ACP + HTTP/SSE",
+      "whatWeTake": "Режимы build/plan и двусторонняя синхронизация с Android APK",
+      "pinnedVersion": "1.2.8",
+      "upstreamLatest": "1.3.0",
+      "customPatches": [
+        "patches/opencode-android-sync.patch"
+      ],
+      "smokeTestCmd": "opencode --version",
+      "blake3": "8a5cca78d8c01baa2ff96fdd829a41f0",
       "status": "update_available",
       "lastCheckedAt": "2026-12-30T11:40:00Z"
     },
@@ -2448,6 +1972,58 @@
       "lastCheckedAt": "2026-12-30T11:40:00Z"
     },
     {
+      "id": "vibe-kanban",
+      "domain": "14.1",
+      "domainLabel": "14.1 Оркестрация и ACP",
+      "upstreamRepo": "BloopAI/vibe-kanban",
+      "contour": 1,
+      "integration": "Паттерн Worktree",
+      "whatWeTake": "Канбан-оркестрация «1 задача = 1 git worktree»",
+      "pinnedVersion": "0.4.1",
+      "upstreamLatest": "0.4.1",
+      "customPatches": [],
+      "smokeTestCmd": "worktree --check",
+      "blake3": "b87dcfaf267527511dd86a0a7c2f7d0b",
+      "status": "up_to_date",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "searxng",
+      "domain": "14.2",
+      "domainLabel": "14.2 Поиск, Браузер, Доки",
+      "upstreamRepo": "searxng/searxng",
+      "contour": 1,
+      "integration": "Агрегатор 0 ₽",
+      "whatWeTake": "Бесплатный мета-поиск по 5 профилям через RoadShield",
+      "pinnedVersion": "2026.11",
+      "upstreamLatest": "2026.12",
+      "customPatches": [
+        "patches/searx-roadshield.patch"
+      ],
+      "smokeTestCmd": "search --probe",
+      "blake3": "116008ce97c6ec47b4c5ad6bcd9cb61d",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "chromiumoxide",
+      "domain": "14.2",
+      "domainLabel": "14.2 Поиск, Браузер, Доки",
+      "upstreamRepo": "mattsse/chromiumoxide",
+      "contour": 1,
+      "integration": "Rust Крейт",
+      "whatWeTake": "Чистый Rust CDP-браузер, AdBlock, AXTree+SoM, перехват HAR",
+      "pinnedVersion": "0.7.0",
+      "upstreamLatest": "0.7.2",
+      "customPatches": [
+        "patches/cdp-adblock-som.patch"
+      ],
+      "smokeTestCmd": "cdp --smoke",
+      "blake3": "749fe8e830c80beed13a4d4d6a9251b4",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
       "id": "lol-html",
       "domain": "14.2",
       "domainLabel": "14.2 Поиск, Браузер, Доки",
@@ -2461,6 +2037,22 @@
       "smokeTestCmd": "lol-html --bench",
       "blake3": "23c724196d0d8854866281bc3757d20e",
       "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "tantivy",
+      "domain": "14.2",
+      "domainLabel": "14.2 Поиск, Браузер, Доки",
+      "upstreamRepo": "quickwit-oss/tantivy",
+      "contour": 1,
+      "integration": "Rust Крейт",
+      "whatWeTake": "Локальный Context7 BM25-поиск по lock-файлам за <5 мс",
+      "pinnedVersion": "0.22.0",
+      "upstreamLatest": "0.22.0",
+      "customPatches": [],
+      "smokeTestCmd": "tantivy --bench",
+      "blake3": "aca7b7a12b54e47409021204710ebe2e",
+      "status": "up_to_date",
       "lastCheckedAt": "2026-12-30T11:40:00Z"
     },
     {
@@ -2480,6 +2072,24 @@
       "lastCheckedAt": "2026-12-30T11:40:00Z"
     },
     {
+      "id": "agentsync",
+      "domain": "14.3",
+      "domainLabel": "14.3 Правила, Навыки, Свитчер",
+      "upstreamRepo": "x0c/agentsync",
+      "contour": 1,
+      "integration": "Rust Бинарь",
+      "whatWeTake": "Синхронизация канонических правил на 27 кодеров + split >24 КБ",
+      "pinnedVersion": "1.2.0",
+      "upstreamLatest": "1.2.4",
+      "customPatches": [
+        "patches/agentsync-antigravity-24kb.patch"
+      ],
+      "smokeTestCmd": "agentsync --version",
+      "blake3": "dfeb59c214b048a07a4efc674eea12fa",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
       "id": "ruler",
       "domain": "14.3",
       "domainLabel": "14.3 Правила, Навыки, Свитчер",
@@ -2492,6 +2102,22 @@
       "customPatches": [],
       "smokeTestCmd": "ruler --check",
       "blake3": "17230adeb11764c2b286af7beb4d3e98",
+      "status": "up_to_date",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "superpowers",
+      "domain": "14.3",
+      "domainLabel": "14.3 Правила, Навыки, Свитчер",
+      "upstreamRepo": "obra/superpowers",
+      "contour": 1,
+      "integration": "Markdown Pack",
+      "whatWeTake": "Конвейер боевых инженерных навыков SKILL.md",
+      "pinnedVersion": "3.4.0",
+      "upstreamLatest": "3.4.0",
+      "customPatches": [],
+      "smokeTestCmd": "skills validate",
+      "blake3": "e3f40d31bde17a9a4651a894e7bb20c0",
       "status": "up_to_date",
       "lastCheckedAt": "2026-12-30T11:40:00Z"
     },
@@ -2526,6 +2152,24 @@
       ],
       "smokeTestCmd": "cliproxy --health",
       "blake3": "a0515899174b4e0b05f4fd3c4d111451",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "cc-switch",
+      "domain": "14.3",
+      "domainLabel": "14.3 Правила, Навыки, Свитчер",
+      "upstreamRepo": "farion1231/cc-switch",
+      "contour": 1,
+      "integration": "Rust Бинарь",
+      "whatWeTake": "Нативный атомарный свитчер CLI-профилей под VaultCore E2EE",
+      "pinnedVersion": "2.1.0",
+      "upstreamLatest": "2.1.3",
+      "customPatches": [
+        "patches/cc-switch-vaultcore-e2ee.patch"
+      ],
+      "smokeTestCmd": "cc-switch status --json",
+      "blake3": "d6809bd73cede82773253e7266b7b27d",
       "status": "update_available",
       "lastCheckedAt": "2026-12-30T11:40:00Z"
     },
@@ -2578,6 +2222,24 @@
       "lastCheckedAt": "2026-12-30T11:40:00Z"
     },
     {
+      "id": "rtk",
+      "domain": "14.4",
+      "domainLabel": "14.4 MCP, Память, Безопасность, GC",
+      "upstreamRepo": "rtk-ai/rtk",
+      "contour": 1,
+      "integration": "Rust Бинарь",
+      "whatWeTake": "Сжатие CLI-вывода (-60..90%) 100+ команд за <25 мс",
+      "pinnedVersion": "1.4.2",
+      "upstreamLatest": "1.5.0",
+      "customPatches": [
+        "patches/rtk-cargo-cluster.patch"
+      ],
+      "smokeTestCmd": "rtk --version",
+      "blake3": "c67d5c656bfcc8bb63d8f9c031a692e1",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
       "id": "claude-mem",
       "domain": "14.4",
       "domainLabel": "14.4 MCP, Память, Безопасность, GC",
@@ -2626,6 +2288,24 @@
       "lastCheckedAt": "2026-12-30T11:40:00Z"
     },
     {
+      "id": "ruskel",
+      "domain": "14.4",
+      "domainLabel": "14.4 MCP, Память, Безопасность, GC",
+      "upstreamRepo": "cortesi/ruskel",
+      "contour": 1,
+      "integration": "Rust Крейт",
+      "whatWeTake": "Генерация компактных AST .skeleton без тел функций",
+      "pinnedVersion": "0.1.9",
+      "upstreamLatest": "0.2.0",
+      "customPatches": [
+        "patches/ruskel-compact-skeleton.patch"
+      ],
+      "smokeTestCmd": "ruskel --version",
+      "blake3": "98818be98442f7c83d242e4cde18ad92",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
       "id": "sqlite-vec",
       "domain": "14.4",
       "domainLabel": "14.4 MCP, Память, Безопасность, GC",
@@ -2639,6 +2319,72 @@
       "smokeTestCmd": "sqlite-vec --selftest",
       "blake3": "b9a4b74a50aeb99b1c0112ef0af4e3c1",
       "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "gitoxide",
+      "domain": "14.4",
+      "domainLabel": "14.4 MCP, Память, Безопасность, GC",
+      "upstreamRepo": "GitoxideLabs/gitoxide",
+      "contour": 1,
+      "integration": "Rust Крейт",
+      "whatWeTake": "Pure Rust Git, worktree и automated bisect без libgit2",
+      "pinnedVersion": "0.41.0",
+      "upstreamLatest": "0.41.0",
+      "customPatches": [],
+      "smokeTestCmd": "gix --version",
+      "blake3": "6ea6de8acd6ed3b4cb037b2f973489ee",
+      "status": "up_to_date",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "dcg",
+      "domain": "14.4",
+      "domainLabel": "14.4 MCP, Память, Безопасность, GC",
+      "upstreamRepo": "Dicklesworthstone/destructive_command_guard",
+      "contour": 1,
+      "integration": "Rust Бинарь",
+      "whatWeTake": "3-ступенчатый SIMD-фильтр разрушительных команд <10 мкс",
+      "pinnedVersion": "0.8.1",
+      "upstreamLatest": "0.8.2",
+      "customPatches": [
+        "patches/dcg-win-session0.patch"
+      ],
+      "smokeTestCmd": "dcg check --safe-probe",
+      "blake3": "c8597709cf48a3f36dfcd2ac9512f9a9",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "ast-grep",
+      "domain": "14.4",
+      "domainLabel": "14.4 MCP, Память, Безопасность, GC",
+      "upstreamRepo": "ast-grep/ast-grep",
+      "contour": 1,
+      "integration": "Rust Бинарь",
+      "whatWeTake": "Структурный поиск и рефакторинг по AST-дереву",
+      "pinnedVersion": "0.36.0",
+      "upstreamLatest": "0.36.2",
+      "customPatches": [],
+      "smokeTestCmd": "sg --version",
+      "blake3": "8d15e6ea48a202ae28b0434f12f858f4",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "tracey",
+      "domain": "14.4",
+      "domainLabel": "14.4 MCP, Память, Безопасность, GC",
+      "upstreamRepo": "bearcove/tracey",
+      "contour": 1,
+      "integration": "Rust Бинарь",
+      "whatWeTake": "Трассировка [REQ-ID] в живых контрактах ТЗ",
+      "pinnedVersion": "0.4.3",
+      "upstreamLatest": "0.4.3",
+      "customPatches": [],
+      "smokeTestCmd": "tracey verify --help",
+      "blake3": "bdd3235849fcf8ac187686fd13a6a2f6",
+      "status": "up_to_date",
       "lastCheckedAt": "2026-12-30T11:40:00Z"
     },
     {
@@ -2702,6 +2448,24 @@
       "customPatches": [],
       "smokeTestCmd": "flutter_rust_bridge_codegen --version",
       "blake3": "1360ca816f307b97b6c56f24356a21cd",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "iroh",
+      "domain": "14.5",
+      "domainLabel": "14.5 APK, 3D/Медиа, Сеть, Апдейтер",
+      "upstreamRepo": "n0-computer/iroh",
+      "contour": 1,
+      "integration": "Rust Крейт",
+      "whatWeTake": "QUIC P2P связь ПК <-> Android с Noise_IK и OTA LoRA",
+      "pinnedVersion": "0.32.0",
+      "upstreamLatest": "0.32.1",
+      "customPatches": [
+        "patches/iroh-noise-ik-qr.patch"
+      ],
+      "smokeTestCmd": "iroh --version",
+      "blake3": "8324e469ba177ce9268141cce04d26b3",
       "status": "update_available",
       "lastCheckedAt": "2026-12-30T11:40:00Z"
     },
@@ -2786,6 +2550,24 @@
       "lastCheckedAt": "2026-12-30T11:40:00Z"
     },
     {
+      "id": "blender-mcp",
+      "domain": "14.5",
+      "domainLabel": "14.5 APK, 3D/Медиа, Сеть, Апдейтер",
+      "upstreamRepo": "ahujasid/mcp-for-blender",
+      "contour": 2,
+      "integration": "Контур 2 uv",
+      "whatWeTake": "6 ракурсов, wireframe, X-ray и Turntable Diff для VLM-проверки",
+      "pinnedVersion": "1.3.0",
+      "upstreamLatest": "1.3.2",
+      "customPatches": [
+        "patches/blender-6view-vlm.patch"
+      ],
+      "smokeTestCmd": "mcp tools/list",
+      "blake3": "dfbd21e5be0e0dda7a188440e4545780",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
       "id": "resvg",
       "domain": "14.5",
       "domainLabel": "14.5 APK, 3D/Медиа, Сеть, Апдейтер",
@@ -2802,6 +2584,24 @@
       "lastCheckedAt": "2026-12-30T11:40:00Z"
     },
     {
+      "id": "comfyui-mcp",
+      "domain": "14.5",
+      "domainLabel": "14.5 APK, 3D/Медиа, Сеть, Апдейтер",
+      "upstreamRepo": "artokun/comfyui-mcp",
+      "contour": 2,
+      "integration": "Контур 2 uv",
+      "whatWeTake": "ComfyUI workflow, comfy-debugger и автоочистка VRAM <=5.2 ГБ",
+      "pinnedVersion": "0.7.4",
+      "upstreamLatest": "0.8.0",
+      "customPatches": [
+        "patches/comfyui-vram-reaper.patch"
+      ],
+      "smokeTestCmd": "mcp tools/list",
+      "blake3": "1727534b662c70edb282f6ee3c762ab7",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
       "id": "opencut",
       "domain": "14.5",
       "domainLabel": "14.5 APK, 3D/Медиа, Сеть, Апдейтер",
@@ -2814,6 +2614,24 @@
       "customPatches": [],
       "smokeTestCmd": "opencut --check",
       "blake3": "d6860ecc91ec263e7323ab69cbb67c64",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "sing-box",
+      "domain": "14.5",
+      "domainLabel": "14.5 APK, 3D/Медиа, Сеть, Апдейтер",
+      "upstreamRepo": "SagerNet/sing-box",
+      "contour": 1,
+      "integration": "Go Бинарь",
+      "whatWeTake": "RoadShield VLESS/Reality, Hysteria2, TUIC, WireGuard + Sticky IP",
+      "pinnedVersion": "1.11.4",
+      "upstreamLatest": "1.11.6",
+      "customPatches": [
+        "patches/sing-box-sticky-ip.patch"
+      ],
+      "smokeTestCmd": "sing-box version",
+      "blake3": "224f015e468cac9487eaa4fb1cd6f6ce",
       "status": "update_available",
       "lastCheckedAt": "2026-12-30T11:40:00Z"
     },
@@ -2850,6 +2668,38 @@
       "lastCheckedAt": "2026-12-30T11:40:00Z"
     },
     {
+      "id": "byedpi",
+      "domain": "14.5",
+      "domainLabel": "14.5 APK, 3D/Медиа, Сеть, Апдейтер",
+      "upstreamRepo": "hufrea/byedpi",
+      "contour": 1,
+      "integration": "C Бинарь",
+      "whatWeTake": "Локальный SOCKS5 DPI Bypass без VPN для ПК и Android",
+      "pinnedVersion": "0.16.4",
+      "upstreamLatest": "0.16.6",
+      "customPatches": [],
+      "smokeTestCmd": "ciadpi --version",
+      "blake3": "9c9cf096c7e5ff3d393955339dbfa567",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "uv",
+      "domain": "14.5",
+      "domainLabel": "14.5 APK, 3D/Медиа, Сеть, Апдейтер",
+      "upstreamRepo": "astral-sh/uv",
+      "contour": 1,
+      "integration": "Rust Бинарь",
+      "whatWeTake": "Нативный менеджер изолированных песочниц Контура 2 OmniPyLab",
+      "pinnedVersion": "0.6.10",
+      "upstreamLatest": "0.6.14",
+      "customPatches": [],
+      "smokeTestCmd": "uv --version",
+      "blake3": "a8cf8514629652c70d6a20b138cc089d",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
       "id": "mise",
       "domain": "14.5",
       "domainLabel": "14.5 APK, 3D/Медиа, Сеть, Апдейтер",
@@ -2862,6 +2712,22 @@
       "customPatches": [],
       "smokeTestCmd": "mise --version",
       "blake3": "356a55ae9da1cc9890cff00bc7fb96c2",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "cargo-nextest",
+      "domain": "14.6",
+      "domainLabel": "14.6 Автономный QA и Профилирование",
+      "upstreamRepo": "nextest-rs/nextest",
+      "contour": 1,
+      "integration": "Rust Бинарь",
+      "whatWeTake": "Изолированный сверхбыстрый раннер тестов и Test-Impact",
+      "pinnedVersion": "0.9.92",
+      "upstreamLatest": "0.9.95",
+      "customPatches": [],
+      "smokeTestCmd": "cargo nextest --version",
+      "blake3": "3e3f6c481cf8ba399b9ac9ed46a2e063",
       "status": "update_available",
       "lastCheckedAt": "2026-12-30T11:40:00Z"
     },
@@ -2946,6 +2812,38 @@
       "lastCheckedAt": "2026-12-30T11:40:00Z"
     },
     {
+      "id": "dssim",
+      "domain": "14.6",
+      "domainLabel": "14.6 Автономный QA и Профилирование",
+      "upstreamRepo": "kornelski/dssim",
+      "contour": 1,
+      "integration": "Rust Крейт",
+      "whatWeTake": "Перцептивная SSIM Golden Master визуальная регрессия UI",
+      "pinnedVersion": "3.3.1",
+      "upstreamLatest": "3.3.1",
+      "customPatches": [],
+      "smokeTestCmd": "dssim --version",
+      "blake3": "a9ede1ad1c7332ac0c484408462968f6",
+      "status": "up_to_date",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "scrcpy",
+      "domain": "14.6",
+      "domainLabel": "14.6 Автономный QA и Профилирование",
+      "upstreamRepo": "Genymobile/scrcpy",
+      "contour": 1,
+      "integration": "C Бинарь",
+      "whatWeTake": "Запись видео падений Android APK и поток в Contact-Sheets",
+      "pinnedVersion": "3.1.0",
+      "upstreamLatest": "3.2.0",
+      "customPatches": [],
+      "smokeTestCmd": "scrcpy --version",
+      "blake3": "df4eab11bfcb685c7aeb0eb4e5913206",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
       "id": "flutter-device-agent",
       "domain": "14.6",
       "domainLabel": "14.6 Автономный QA и Профилирование",
@@ -2994,6 +2892,24 @@
       "lastCheckedAt": "2026-12-30T11:40:00Z"
     },
     {
+      "id": "typst",
+      "domain": "14.7",
+      "domainLabel": "14.7 Презентации и Инфографика",
+      "upstreamRepo": "typst/typst",
+      "contour": 1,
+      "integration": "Rust Бинарь",
+      "whatWeTake": "Миллисекундная вёрстка PDF/PNG слайдов (touying/polylux)",
+      "pinnedVersion": "0.13.1",
+      "upstreamLatest": "0.13.1",
+      "customPatches": [
+        "patches/typst-touying-wcag.patch"
+      ],
+      "smokeTestCmd": "typst --version",
+      "blake3": "5c638819b6673c6df9c62dbcec3d6637",
+      "status": "up_to_date",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
       "id": "quick-xml-zip",
       "domain": "14.7",
       "domainLabel": "14.7 Презентации и Инфографика",
@@ -3006,6 +2922,22 @@
       "customPatches": [],
       "smokeTestCmd": "omni-slides --selftest",
       "blake3": "8d23c3df4981fdf42886667a13dba7ae",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "d2",
+      "domain": "14.7",
+      "domainLabel": "14.7 Презентации и Инфографика",
+      "upstreamRepo": "terrastruct/d2",
+      "contour": 1,
+      "integration": "Go Бинарь",
+      "whatWeTake": "Векторные схемы архитектуры и инфографика SVG из кода",
+      "pinnedVersion": "0.6.9",
+      "upstreamLatest": "0.7.0",
+      "customPatches": [],
+      "smokeTestCmd": "d2 --version",
+      "blake3": "12877d66bf7a637bb722d8c3e5203921",
       "status": "update_available",
       "lastCheckedAt": "2026-12-30T11:40:00Z"
     },
@@ -3039,6 +2971,40 @@
       "smokeTestCmd": "reveal --check",
       "blake3": "c784cc84d08485c4622169218adedf9e",
       "status": "up_to_date",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "unsloth-trainer",
+      "domain": "14.8",
+      "domainLabel": "14.8 Дистилляция и локальные модели",
+      "upstreamRepo": "unslothai/unsloth",
+      "contour": 2,
+      "integration": "Контур 2 uv",
+      "whatWeTake": "2x скорость и -70% VRAM для QLoRA/ORPO/DPO на RTX 3060 6 ГБ",
+      "pinnedVersion": "2026.2.1",
+      "upstreamLatest": "2026.3.0",
+      "customPatches": [
+        "patches/unsloth-rtx3060-preempt.patch"
+      ],
+      "smokeTestCmd": "python trainer.py --smoke",
+      "blake3": "64158d2a669612bfc1b0288f3ccc48e5",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "llama-factory",
+      "domain": "14.8",
+      "domainLabel": "14.8 Дистилляция и локальные модели",
+      "upstreamRepo": "hiyouga/LLaMA-Factory",
+      "contour": 2,
+      "integration": "Контур 2 uv",
+      "whatWeTake": "Шаблоны для 100+ семейств моделей (Qwen/Gemma/Llama/DeepSeek)",
+      "pinnedVersion": "0.9.3",
+      "upstreamLatest": "0.9.4",
+      "customPatches": [],
+      "smokeTestCmd": "llamafactory-cli version",
+      "blake3": "6d26003ea22b30f6c883a59bf8716aac",
+      "status": "update_available",
       "lastCheckedAt": "2026-12-30T11:40:00Z"
     },
     {
@@ -3088,69 +3054,43 @@
       "blake3": "017d16b79ce024f7a4d8b312c6ba7ead",
       "status": "update_available",
       "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "liger-kernel",
+      "domain": "14.8",
+      "domainLabel": "14.8 Дистилляция и локальные модели",
+      "upstreamRepo": "linkedin/Liger-Kernel",
+      "contour": 2,
+      "integration": "Контур 2 uv",
+      "whatWeTake": "Fused Triton-ядра: снижение пикового VRAM на 40–60%",
+      "pinnedVersion": "0.5.3",
+      "upstreamLatest": "0.5.3",
+      "customPatches": [],
+      "smokeTestCmd": "python -c \"import liger_kernel\"",
+      "blake3": "967818f2204b3ea033ddbd577a1164fa",
+      "status": "up_to_date",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
+    },
+    {
+      "id": "llama-cpp",
+      "domain": "14.8",
+      "domainLabel": "14.8 Дистилляция и локальные модели",
+      "upstreamRepo": "ggml-org/llama.cpp",
+      "contour": 1,
+      "integration": "C++/Rust (К1)",
+      "whatWeTake": "Инференс, convert_lora_to_gguf, --lora hot-swap, llama-quantize Q4_K_M",
+      "pinnedVersion": "b4890",
+      "upstreamLatest": "b4942",
+      "customPatches": [
+        "patches/llama-lora-hotswap-vram-cap.patch"
+      ],
+      "smokeTestCmd": "llama-cli --version",
+      "blake3": "3386e640ad83c1c1962343e5f7d99b9b",
+      "status": "update_available",
+      "lastCheckedAt": "2026-12-30T11:40:00Z"
     }
   ],
   "archives": [
-    {
-      "id": "arch-lora-244w",
-      "kind": "lora_adapter",
-      "name": "lora-rust_core-gemma3.gguf",
-      "version": "lora-rust_core-10cj",
-      "blake3": "2474416c40756f8a13a82e4e22f7226e554a99a311e541c5b7fa73571b590fc8",
-      "archivePath": "archive/loras/lora-rust_core-gemma3.gguf",
-      "reason": "Автоархивация после прохождения Shadow Exam новым адаптером lora-rust_core-gemma3.gguf",
-      "archivedAt": "2026-12-30T19:00:03.056Z"
-    },
-    {
-      "id": "arch-lora-10ck",
-      "kind": "lora_adapter",
-      "name": "lora-rust_core-gemma3.gguf",
-      "version": "lora-rust_core-potg",
-      "blake3": "12f9e85e1d391d8530a603406de84ed367f903fc41f1bd711f5ec2be629fccfa",
-      "archivePath": "archive/loras/lora-rust_core-gemma3.gguf",
-      "reason": "Автоархивация после прохождения Shadow Exam новым адаптером lora-rust_core-gemma3.gguf",
-      "archivedAt": "2026-12-30T18:59:11.492Z"
-    },
-    {
-      "id": "arch-rel-pw6x",
-      "kind": "app_release",
-      "name": "OmniAgents",
-      "version": "v8.1.0",
-      "blake3": "ced99976277d0f9d5b4eb3869bd5e9689e4e00a58bf4580de81a2675e5bcce5a",
-      "archivePath": "archive/releases/omniagents-v8.1.0.omnimod",
-      "reason": "Автоархивация при выпуске релиза v8.1.1",
-      "archivedAt": "2026-12-30T14:38:36.345Z"
-    },
-    {
-      "id": "arch-lora-poth",
-      "kind": "lora_adapter",
-      "name": "lora-rust_core-gemma3.gguf",
-      "version": "lora-rust_core-nl6c",
-      "blake3": "3179ae8bfcf530b11e92bb152fd2aeff41ac32c4525ac229810aa6796d1d3089",
-      "archivePath": "archive/loras/lora-rust_core-gemma3.gguf",
-      "reason": "Автоархивация после прохождения Shadow Exam новым адаптером lora-rust_core-gemma3.gguf",
-      "archivedAt": "2026-12-30T14:38:26.789Z"
-    },
-    {
-      "id": "arch-lora-nl6d",
-      "kind": "lora_adapter",
-      "name": "lora-rust_core-gemma3.gguf",
-      "version": "lora-rust_core-5jpi",
-      "blake3": "9ad4373b3cbe4c6021e5140119df36d9b20651b7ae5ddaf6e2b2bb5fb7fd40e4",
-      "archivePath": "archive/loras/lora-rust_core-gemma3.gguf",
-      "reason": "Автоархивация после прохождения Shadow Exam новым адаптером lora-rust_core-gemma3.gguf",
-      "archivedAt": "2026-12-30T14:36:48.757Z"
-    },
-    {
-      "id": "arch-lora-5jpi",
-      "kind": "lora_adapter",
-      "name": "lora-rust.gguf",
-      "version": "lora-rust-v2",
-      "blake3": "70617a22b790a56c27d33ea347cd660f0d4bd51b8002a80486525ec95be33ca1",
-      "archivePath": "archive/loras/lora-rust.gguf",
-      "reason": "Автоархивация после прохождения Shadow Exam новым адаптером lora-rust_core-gemma3.gguf",
-      "archivedAt": "2026-12-30T12:58:48.199Z"
-    },
     {
       "id": "arch-init-01",
       "kind": "app_release",
@@ -3253,81 +3193,6 @@
   ],
   "loras": [
     {
-      "id": "lora-rust_core-244w",
-      "filename": "lora-rust_core-gemma3.gguf",
-      "baseModel": "Gemma-3-4B-IT-Q4_K_M",
-      "template": "gemma3",
-      "domain": "rust_core",
-      "sizeMb": 58,
-      "shadowExamScore": 0.96,
-      "previousScore": 0.84,
-      "promoted": true,
-      "active": true,
-      "androidOtaReady": true,
-      "blake3": "f079563534b69edff06e42c34d01c89b705aef214e5a3c977229a1b95e9b3f83",
-      "createdAt": "2026-12-30T19:00:03.056Z"
-    },
-    {
-      "id": "lora-rust_core-10cj",
-      "filename": "lora-rust_core-gemma3.gguf",
-      "baseModel": "Gemma-3-4B-IT-Q4_K_M",
-      "template": "gemma3",
-      "domain": "rust_core",
-      "sizeMb": 58,
-      "shadowExamScore": 0.96,
-      "previousScore": 0.84,
-      "promoted": true,
-      "active": false,
-      "androidOtaReady": true,
-      "blake3": "2474416c40756f8a13a82e4e22f7226e554a99a311e541c5b7fa73571b590fc8",
-      "createdAt": "2026-12-30T18:59:11.492Z"
-    },
-    {
-      "id": "lora-rust_core-potg",
-      "filename": "lora-rust_core-gemma3.gguf",
-      "baseModel": "Gemma-3-4B-IT-Q4_K_M",
-      "template": "gemma3",
-      "domain": "rust_core",
-      "sizeMb": 58,
-      "shadowExamScore": 0.96,
-      "previousScore": 0.84,
-      "promoted": true,
-      "active": false,
-      "androidOtaReady": true,
-      "blake3": "12f9e85e1d391d8530a603406de84ed367f903fc41f1bd711f5ec2be629fccfa",
-      "createdAt": "2026-12-30T14:38:26.789Z"
-    },
-    {
-      "id": "lora-rust_core-nl6c",
-      "filename": "lora-rust_core-gemma3.gguf",
-      "baseModel": "Gemma-3-4B-IT-Q4_K_M",
-      "template": "gemma3",
-      "domain": "rust_core",
-      "sizeMb": 58,
-      "shadowExamScore": 0.96,
-      "previousScore": 0.84,
-      "promoted": true,
-      "active": false,
-      "androidOtaReady": true,
-      "blake3": "3179ae8bfcf530b11e92bb152fd2aeff41ac32c4525ac229810aa6796d1d3089",
-      "createdAt": "2026-12-30T14:36:48.757Z"
-    },
-    {
-      "id": "lora-rust_core-5jpi",
-      "filename": "lora-rust_core-gemma3.gguf",
-      "baseModel": "Gemma-3-4B-IT-Q4_K_M",
-      "template": "gemma3",
-      "domain": "rust_core",
-      "sizeMb": 58,
-      "shadowExamScore": 0.96,
-      "previousScore": 0.84,
-      "promoted": true,
-      "active": false,
-      "androidOtaReady": true,
-      "blake3": "9ad4373b3cbe4c6021e5140119df36d9b20651b7ae5ddaf6e2b2bb5fb7fd40e4",
-      "createdAt": "2026-12-30T12:58:48.198Z"
-    },
-    {
       "id": "lora-rust-v2",
       "filename": "lora-rust.gguf",
       "baseModel": "Qwen2.5-Coder-7B-Instruct-Q4_K_M",
@@ -3337,7 +3202,7 @@
       "shadowExamScore": 0.89,
       "previousScore": 0.826,
       "promoted": true,
-      "active": false,
+      "active": true,
       "androidOtaReady": true,
       "blake3": "70617a22b790a56c27d33ea347cd660f0d4bd51b8002a80486525ec95be33ca1",
       "createdAt": "2026-12-29T03:15:00Z"
@@ -3376,39 +3241,219 @@
   "workers": [
     {
       "id": "wrk-01",
-      "title": "Stage A1: аудит zeroize и BLAKE3 в omni-sandbox",
+      "title": "/fix-rust Stage A1: аудит zeroize и BLAKE3 в omni-sandbox",
       "topology": "Parallel Worktree",
-      "coder": "OmniCoder (Rust + lora-rust.gguf)",
+      "coder": "omnicoder",
       "worktreeBranch": "wt/sandbox-cas-blake3",
       "phase": "Verify",
       "status": "running",
       "tokensSavedPct": 86,
       "vramMb": 3420,
-      "createdAt": "2026-12-30T12:56:31.851Z"
+      "createdAt": "2026-12-31T01:02:48.813Z",
+      "projectId": "proj-rust-crates",
+      "modelId": "qwen2.5-coder:7b-instruct-q4_K_M",
+      "slashCommand": "/fix-rust",
+      "executionReport": {
+        "projectId": "proj-rust-crates",
+        "projectName": "Contour 1: Pure Rust Crates",
+        "projectRoot": "crates",
+        "slashCommand": "/fix-rust",
+        "modelId": "qwen2.5-coder:7b-instruct-q4_K_M",
+        "providerId": "prov-ollama",
+        "routedSkills": [
+          "rust-systems-strict",
+          "crypto-sqlcipher-zeroize",
+          "token-context-hygiene"
+        ],
+        "activatedMcps": [
+          "omni-ast-mcp",
+          "omni-memory-mcp",
+          "omni-lsp-mcp",
+          "omni-build-mcp",
+          "omni-crypto-audit-mcp",
+          "omni-sec-mcp"
+        ],
+        "inspectedFiles": [
+          "crates/omni-agents-core/Cargo.toml",
+          "crates/omni-agents-core/src/lib.rs",
+          "crates/omni-coder/Cargo.toml",
+          "crates/omni-coder/src/lib.rs",
+          "crates/omni-distill/Cargo.toml",
+          "crates/omni-distill/src/lib.rs",
+          "crates/omni-frankenstein/Cargo.toml",
+          "crates/omni-frankenstein/src/engines_ext.rs",
+          "crates/omni-frankenstein/src/main.rs",
+          "crates/omni-gc/Cargo.toml"
+        ],
+        "privacyVerdict": "STANDARD_CLOUD_ALLOWED · VaultCore Redact активен",
+        "tokensSavedEst": 3974,
+        "summaryText": "Выполнен конвейер для \"Contour 1: Pure Rust Crates\": просканировано 21 файлов, найдено 9 вхождений \"Stage\", секрет-аудит (2 рисков), экономия ~3974 токенов.",
+        "timeline": [
+          {
+            "phase": "Explore",
+            "detail": "Проект Contour 1: Pure Rust Crates (crates): 21 файлов (Rust)",
+            "at": "2026-12-31T01:16:00.750Z",
+            "status": "done"
+          },
+          {
+            "phase": "Security",
+            "detail": "dcg=ALLOW · gitleaks=21 файлов (2 рисков) · redact=0",
+            "at": "2026-12-31T01:16:00.756Z",
+            "status": "done"
+          },
+          {
+            "phase": "Execute",
+            "detail": "Выполнено 3 реальных инструментов (9 совпадений по коду, -3974 ток.)",
+            "at": "2026-12-31T01:16:00.779Z",
+            "status": "done"
+          },
+          {
+            "phase": "Verify",
+            "detail": "Плагины (omni-frankenstein, agentsync, ast-grep) + модель qwen2.5-coder:7b-instruct-q4_K_M (prov-ollama) готовы",
+            "at": "2026-12-31T01:16:00.779Z",
+            "status": "done"
+          }
+        ],
+        "matchedFiles": [
+          "crates/omni-sandbox/src/lib.rs",
+          "crates/omni-tools-registry/src/lib.rs",
+          "crates/omni-agents-core/Cargo.toml",
+          "crates/omni-agents-core/src/lib.rs",
+          "crates/omni-coder/Cargo.toml",
+          "crates/omni-coder/src/lib.rs",
+          "crates/omni-distill/Cargo.toml",
+          "crates/omni-distill/src/lib.rs",
+          "crates/omni-frankenstein/Cargo.toml",
+          "crates/omni-frankenstein/src/engines_ext.rs",
+          "crates/omni-frankenstein/src/main.rs",
+          "crates/omni-gc/Cargo.toml"
+        ],
+        "secretFindingsCount": 2,
+        "toolOutputs": [
+          {
+            "tool": "omni-rg-native",
+            "exitCode": 0,
+            "durationMs": 3,
+            "output": "crates/omni-sandbox/src/lib.rs:30: /// 3-stage high-speed destructive command filter modeled after destructive_command_guard (dcg).\ncrates/omni-sandbox/src/lib.rs:37: // Stage 1: Hard-deny irreversible filesystem & system destruction patterns\ncrates/omni-sandbox/src/lib.rs:60: // Stage 2: Human-in-the-loop (HITL) gated operations\ncrates/omni-sandbox/src/lib.rs:78: // Stage 3: Safe by default\ncrates/omni-tools-registry/src/lib.rs:88: let staged_path = self.active_dir.join(format!(\"{tool_id}.staged.{new_version}\"));\ncrates/omni-tools-registry/src/lib.rs:89: fs::write(&staged_path, new_payload)?;"
+          },
+          {
+            "tool": "omni-gitleaks-native",
+            "exitCode": 1,
+            "durationMs": 5,
+            "output": "Проверено 21 файлов проекта: реальных утечек=2, тестовых шаблонов=0"
+          },
+          {
+            "tool": "omni-ruskel-skeleton",
+            "exitCode": 0,
+            "durationMs": 2,
+            "output": "crates/omni-agents-core/src/lib.rs: сжатие 1846 -> 392 ток. (-79%)"
+          }
+        ],
+        "executedAt": "2026-12-31T01:16:00.779Z"
+      }
     },
     {
       "id": "wrk-02",
-      "title": "OmniSync: валидация >24 КБ split для Google Antigravity",
+      "title": "/sync-coders OmniSync: валидация >24 КБ split для Google Antigravity",
       "topology": "Pipeline",
-      "coder": "Google Antigravity",
+      "coder": "google_antigravity",
       "worktreeBranch": "wt/omnisync-agy-split",
       "phase": "Review",
       "status": "completed",
       "tokensSavedPct": 82,
       "vramMb": 0,
-      "createdAt": "2026-12-30T12:56:31.851Z"
+      "createdAt": "2026-12-31T01:02:48.813Z",
+      "projectId": "proj-omniagents-core",
+      "modelId": "gemini-2.5-pro",
+      "slashCommand": "/sync-coders",
+      "executionReport": {
+        "projectId": "proj-omniagents-core",
+        "projectName": "OmniAgents OS Monorepo",
+        "projectRoot": ".",
+        "slashCommand": "/sync-coders",
+        "modelId": "gemini-2.5-pro",
+        "providerId": "prov-antigravity-proxy",
+        "routedSkills": [
+          "token-context-hygiene",
+          "agent-knowledge-curation"
+        ],
+        "activatedMcps": [
+          "omni-fs-mcp",
+          "omni-git-mcp"
+        ],
+        "inspectedFiles": [
+          "canonical/AGENTS.core.md",
+          ".agents/rules/part_01.md"
+        ],
+        "privacyVerdict": "ALLOW (STANDARD_CLOUD_ALLOWED)",
+        "tokensSavedEst": 3650,
+        "summaryText": "Правила >24 КБ автоматически разбиты на чанки и синхронизированы в Google Antigravity + обновлены слоты CLOUD_CODE_URL.",
+        "timeline": [
+          {
+            "phase": "Plan",
+            "detail": "Анализ лимита 24 КБ и количества навыков",
+            "at": "2026-12-31T01:02:48.813Z",
+            "status": "done"
+          },
+          {
+            "phase": "Review",
+            "detail": "Чанкование .agents/rules/part_01..02 пройдено",
+            "at": "2026-12-31T01:02:48.813Z",
+            "status": "done"
+          }
+        ]
+      }
     },
     {
       "id": "wrk-03",
-      "title": "Best-of-N: оптимизация dssim-core Golden Master",
+      "title": "/repro-bug Best-of-N: оптимизация dssim-core Golden Master",
       "topology": "Competitive Best-of-N",
-      "coder": "Claude Code vs Codex",
+      "coder": "claude_code",
       "worktreeBranch": "wt/visual-qa-dssim",
       "phase": "Implement",
       "status": "running",
       "tokensSavedPct": 79,
       "vramMb": 0,
-      "createdAt": "2026-12-30T12:56:31.851Z"
+      "createdAt": "2026-12-31T01:02:48.813Z",
+      "projectId": "proj-mobile-apk",
+      "modelId": "claude-sonnet-4-6",
+      "slashCommand": "/repro-bug",
+      "executionReport": {
+        "projectId": "proj-mobile-apk",
+        "projectName": "OmniAgents Android APK (Flutter)",
+        "projectRoot": "mobile/omni_agents_mobile",
+        "slashCommand": "/repro-bug",
+        "modelId": "claude-sonnet-4-6",
+        "providerId": "prov-anthropic",
+        "routedSkills": [
+          "visual-golden-regression",
+          "flutter-rust-bridge-ui"
+        ],
+        "activatedMcps": [
+          "omni-visual-qa-mcp",
+          "omni-adb-mcp"
+        ],
+        "inspectedFiles": [
+          "mobile/omni_agents_mobile/lib/main.dart"
+        ],
+        "privacyVerdict": "ALLOW (Sticky NL-AMS 185.214.68.42)",
+        "tokensSavedEst": 2940,
+        "summaryText": "Сравнение двух патчей (Claude Code vs Codex) по метрике dssim < 0.01 для Android Flutter Impeller.",
+        "timeline": [
+          {
+            "phase": "Plan",
+            "detail": "Формирование воспроизводящего Golden Master теста",
+            "at": "2026-12-31T01:02:48.813Z",
+            "status": "done"
+          },
+          {
+            "phase": "Implement",
+            "detail": "Генерация 2 конкурирующих веток Best-of-N",
+            "at": "2026-12-31T01:02:48.813Z",
+            "status": "active"
+          }
+        ]
+      }
     }
   ],
   "approvals": [
@@ -3419,7 +3464,7 @@
       "riskLevel": "high",
       "rule": "git push --force",
       "status": "pending",
-      "createdAt": "2026-12-30T12:56:31.851Z"
+      "createdAt": "2026-12-31T01:02:48.813Z"
     },
     {
       "id": "hitl-02",
@@ -3428,7 +3473,7 @@
       "riskLevel": "medium",
       "rule": "vram-preempt-guard",
       "status": "pending",
-      "createdAt": "2026-12-30T12:56:31.851Z"
+      "createdAt": "2026-12-31T01:02:48.813Z"
     }
   ],
   "accounts": [
@@ -3441,7 +3486,13 @@
       "quota7dPct": 41,
       "roadShieldMode": "sing-box (VLESS/Reality)",
       "stickyIp": "185.214.68.42 (NL-AMS)",
-      "status": "active"
+      "status": "active",
+      "haikuModel": "claude-haiku-4-5",
+      "sonnetModel": "claude-sonnet-4-6",
+      "opusModel": "claude-opus-4-6",
+      "primaryModel": "claude-sonnet-4-6",
+      "monthlySpendRub": 1990,
+      "requestsCount": 412
     },
     {
       "id": "acc-codex-1",
@@ -3452,7 +3503,10 @@
       "quota7dPct": 22,
       "roadShieldMode": "sing-box (VLESS/Reality)",
       "stickyIp": "91.199.212.18 (DE-FRA)",
-      "status": "active"
+      "status": "active",
+      "primaryModel": "gpt-5.3-codex",
+      "monthlySpendRub": 1990,
+      "requestsCount": 286
     },
     {
       "id": "acc-gemini-1",
@@ -3463,52 +3517,43 @@
       "quota7dPct": 12,
       "roadShieldMode": "Zapret / ByeDPI",
       "stickyIp": "Direct-DPI-Bypass",
-      "status": "active"
+      "status": "active",
+      "primaryModel": "gemini-2.5-pro",
+      "monthlySpendRub": 0,
+      "requestsCount": 530
     },
     {
       "id": "acc-agy-1",
       "provider": "Google Antigravity",
-      "label": "Antigravity IDE Pool",
+      "label": "Antigravity IDE Pool (CLOUD_CODE_URL)",
       "tier": "Tier2Frontier",
       "quota5hPct": 52,
       "quota7dPct": 38,
-      "roadShieldMode": "sing-box (VLESS/Reality)",
+      "roadShieldMode": "AmneziaWG + Zapret",
       "stickyIp": "91.199.212.19 (DE-FRA)",
-      "status": "standby"
+      "status": "standby",
+      "primaryModel": "omni-claude-sonnet-4.6",
+      "baseUrlOverride": "http://127.0.0.1:50999",
+      "monthlySpendRub": 0,
+      "requestsCount": 198
     },
     {
       "id": "acc-local-1",
-      "provider": "OmniModels (llama.cpp)",
+      "provider": "OmniModels (llama.cpp / Ollama)",
       "label": "RTX 3060 6GB Local",
       "tier": "Tier0Local",
       "quota5hPct": 0,
       "quota7dPct": 0,
       "roadShieldMode": "Direct",
       "stickyIp": "127.0.0.1 (Offline)",
-      "status": "active"
+      "status": "active",
+      "primaryModel": "qwen2.5-coder:7b-instruct-q4_K_M",
+      "baseUrlOverride": "http://127.0.0.1:11434",
+      "monthlySpendRub": 0,
+      "requestsCount": 840
     }
   ],
   "releases": [
-    {
-      "version": "v8.1.1",
-      "channel": "stable",
-      "publishedAt": "2026-12-30T14:38:36.346Z",
-      "windowsZip": {
-        "file": "omniagents-v8.1.1-windows-x64.zip",
-        "blake3": "67925a75510e44fab0db84b3c7e187058d7203480c7f4b6206b91f0ab1733eb5",
-        "sha256": "e88145a4b81051b737d74a98dead6b44dc05d44e274481d5c14a0c8ec61de851"
-      },
-      "omnimod": {
-        "file": "omniagents-v8.1.1.omnimod",
-        "blake3": "3e1cb89ce8a6236c02a8cd444a5d03a785906ac0652794c18deb2e60eb7e770d"
-      },
-      "androidApk": {
-        "file": "OmniAgents-v8.1.1-arm64.apk",
-        "blake3": "a928e4356872ac9fab2de715948ad8dcb0f2629f419d58949aead99f666c69da",
-        "sha256": "05517ff145cb1d217a972db882218cf8a8e8a741cff114e627bec9715d0dec96"
-      },
-      "changelog": "Сборка v8.1.1 через workflow_dispatch: Windows x64, .omnimod, Android ARM64 APK + BLAKE3/SHA256 + latest.json."
-    },
     {
       "version": "v8.1.0",
       "channel": "stable",
@@ -3564,29 +3609,554 @@
       "timestamp": "2026-12-30T10:01:24Z"
     }
   ],
-  "lastGcReport": {
-    "removedTmpFiles": 0,
-    "reclaimedMb": 0,
-    "reclaimedBytes": 0,
-    "vramFreedMb": 0,
-    "casDeduplicatedCount": 16,
-    "archivedDirtyWorktrees": [],
-    "aiSlopFindings": [],
-    "realDiskStats": {
-      "freeGb": 755.6,
-      "archive": {
-        "files": 3,
-        "bytes": 1629
-      },
-      "distill": {
-        "files": 10,
-        "bytes": 11997
-      },
-      "synced": {
-        "files": 3,
-        "bytes": 31209
-      }
+  "lastGcReport": null,
+  "projects": [
+    {
+      "id": "proj-omniagents-core",
+      "name": "OmniAgents OS Monorepo",
+      "rootRel": ".",
+      "stack": "Rust (9 crates) + TypeScript/React + uv Python + Flutter",
+      "defaultCoder": "omnicoder",
+      "defaultModel": "claude-sonnet-4-6",
+      "gitBranch": "main",
+      "description": "Основной монорепозиторий ОС: ядро Rust, OmniFrankenstein, панель управления и мобильный APK"
     },
-    "sweptAt": "2026-12-30T14:38:38.999Z"
-  }
+    {
+      "id": "proj-rust-crates",
+      "name": "Contour 1: Pure Rust Crates",
+      "rootRel": "crates",
+      "stack": "Rust + Cargo + BLAKE3 + zeroize + SQLCipher",
+      "defaultCoder": "claude_code",
+      "defaultModel": "claude-opus-4-6",
+      "gitBranch": "wt/contour1-rust",
+      "description": "Изолированный контур ядра Rust (sandbox, memory, distiller, frankenstein)"
+    },
+    {
+      "id": "proj-distill-sidecar",
+      "name": "Contour 2: OmniDistill uv Sidecar",
+      "rootRel": "sidecar/omni-distill-trainer",
+      "stack": "Python 3.12 + uv + QLoRA + Zstd + Parquet",
+      "defaultCoder": "openai_codex",
+      "defaultModel": "gpt-5.3-codex",
+      "gitBranch": "wt/distill-vram-cap",
+      "description": "Изолированный трейнер локальных адаптеров LoRA под RTX 3060 (потолок 5.2 ГБ VRAM)"
+    },
+    {
+      "id": "proj-mobile-apk",
+      "name": "OmniAgents Android APK (Flutter)",
+      "rootRel": "mobile/omni_agents_mobile",
+      "stack": "Flutter 3.x + Dart + flutter_rust_bridge v2 + iroh QUIC",
+      "defaultCoder": "google_antigravity",
+      "defaultModel": "gemini-2.5-pro",
+      "gitBranch": "wt/mobile-apk-frb2",
+      "description": "Мобильный компаньон LAN/P2P для HITL-аппрувов, терминала PTY и пульта слайдов"
+    }
+  ],
+  "slashCommands": [
+    {
+      "command": "/fix-rust",
+      "title": "Диагностика и фикс Rust-ошибок",
+      "category": "Build",
+      "description": "RTK-кластеризация cargo ошибок + AST skeleton чтение без .unwrap()",
+      "recommendedCoder": "omnicoder",
+      "recommendedTopology": "Pipeline",
+      "promptTemplate": "/fix-rust Проанализируй crates/ на ошибки компиляции и unsafe .unwrap() без паник"
+    },
+    {
+      "command": "/audit-sec",
+      "title": "Red-Team аудит PrivacyGate & Secrets",
+      "category": "Audit",
+      "description": "Запуск dcg-guard + cc-switch-redact + zeroize/SQLCipher аудит проекта",
+      "recommendedCoder": "claude_code",
+      "recommendedTopology": "Red-Team",
+      "promptTemplate": "/audit-sec Провести Red-Team аудит секретов, PrivacyGate и опасных команд"
+    },
+    {
+      "command": "/antigravity-model",
+      "title": "Настроить прокси моделей Antigravity",
+      "category": "Sync",
+      "description": "Запуск CLOUD_CODE_URL=http://127.0.0.1:50999 + генерация каталога моделей",
+      "recommendedCoder": "google_antigravity",
+      "recommendedTopology": "Pipeline",
+      "promptTemplate": "/antigravity-model Проверить каталог моделей CLOUD_CODE_URL и синхронизировать с OpenAI/Ollama"
+    },
+    {
+      "command": "/bypass-route",
+      "title": "Сборка и аудит сетевого байпаса",
+      "category": "Bypass",
+      "description": "sing-box + Zapret + ByeDPI + AmneziaWG + тест DoH и QUIC UDP:443",
+      "recommendedCoder": "omnicoder",
+      "recommendedTopology": "Pipeline",
+      "promptTemplate": "/bypass-route Собрать мультислойный профиль RoadShield и проверить утечки DNS/WebRTC"
+    },
+    {
+      "command": "/sync-coders",
+      "title": "Прямое направление навыков во все кодеры",
+      "category": "Sync",
+      "description": "Компиляция AGENTS.core.md + SKILL.md + MCP + модели в нативные конфиги 9 кодеров",
+      "recommendedCoder": "opencode",
+      "recommendedTopology": "Parallel Worktree",
+      "promptTemplate": "/sync-coders Направить активные навыки, MCP и модели во все кодеры с проверкой приёмки 6/6"
+    },
+    {
+      "command": "/distill-trace",
+      "title": "Дистилляция трассы SFT/ORPO в LoRA",
+      "category": "Distill",
+      "description": "Захват трассы Tier 2 -> .omnidistill.zst -> QLoRA <=5.2 ГБ -> Shadow Exam",
+      "recommendedCoder": "openai_codex",
+      "recommendedTopology": "Pipeline",
+      "promptTemplate": "/distill-trace Перекомпилировать золотые трассы и прогнать Shadow Exam для нового адаптера"
+    },
+    {
+      "command": "/repro-bug",
+      "title": "Repro-First поиск и фикс регрессии",
+      "category": "Build",
+      "description": "Test-Impact анализ за 2 с + git bisect по истории + минимальный патч",
+      "recommendedCoder": "claude_code",
+      "recommendedTopology": "Competitive Best-of-N",
+      "promptTemplate": "/repro-bug Воспроизвести падающий тест до исправления и локализовать регрессию"
+    },
+    {
+      "command": "/release-check",
+      "title": "Предрелизная проверка Release Factory",
+      "category": "Audit",
+      "description": "OmniQA Lab + Patch-Overlay аудит + BLAKE3/SHA256 контрольные суммы",
+      "recommendedCoder": "omnicoder",
+      "recommendedTopology": "Red-Team",
+      "promptTemplate": "/release-check Проверить готовность артефактов Windows x64 / .omnimod / Android APK к релизу"
+    },
+    {
+      "command": "/slides-verbatim",
+      "title": "Слайды Verbatim 100% без обрезаний",
+      "category": "Distill",
+      "description": "Генерация OOXML .pptx + Typst + WCAG AAA Scrim",
+      "recommendedCoder": "google_ai_studio",
+      "recommendedTopology": "Pipeline",
+      "promptTemplate": "/slides-verbatim Сформировать презентацию с 100% сохранностью текста и проверкой WCAG AAA"
+    },
+    {
+      "command": "/med-verify",
+      "title": "Анти-галлюцинаторная проверка DOI/PMID",
+      "category": "Audit",
+      "description": "Грейдинг 1A-4 через Crossref, PubMed, OpenAlex + блокировка ретракций",
+      "recommendedCoder": "gemini_cli",
+      "recommendedTopology": "Pipeline",
+      "promptTemplate": "/med-verify Проверить научные ссылки DOI/PMID по открытым базам без галлюцинаций"
+    }
+  ],
+  "llmProviders": [
+    {
+      "id": "prov-anthropic",
+      "name": "Anthropic API (Claude)",
+      "format": "anthropic_messages",
+      "baseUrl": "https://api.anthropic.com",
+      "envKey": "ANTHROPIC_API_KEY",
+      "isLocal": false,
+      "enabled": true,
+      "description": "Прямой API Claude 4.5 / 4.6 или через cc-switch / RoadShield proxy",
+      "lastTestStatus": "untested"
+    },
+    {
+      "id": "prov-openai",
+      "name": "OpenAI / Codex API",
+      "format": "openai_responses",
+      "baseUrl": "https://api.openai.com/v1",
+      "envKey": "OPENAI_API_KEY",
+      "isLocal": false,
+      "enabled": true,
+      "description": "GPT-5 / Codex CLI Responses & Chat Completions API",
+      "lastTestStatus": "untested"
+    },
+    {
+      "id": "prov-gemini",
+      "name": "Google AI Studio / Gemini",
+      "format": "gemini_native",
+      "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
+      "envKey": "GEMINI_API_KEY",
+      "isLocal": false,
+      "enabled": true,
+      "description": "Gemini 2.5 Pro / Flash + Gemini CLI OAuth/Key",
+      "lastTestStatus": "untested"
+    },
+    {
+      "id": "prov-antigravity-proxy",
+      "name": "Antigravity Add-Model Proxy (CLOUD_CODE_URL)",
+      "format": "openai_chat",
+      "baseUrl": "http://127.0.0.1:50999",
+      "envKey": "OMNI_ANTIGRAVITY_TOKEN",
+      "isLocal": true,
+      "enabled": true,
+      "description": "Локальный перехватчик CLOUD_CODE_URL (vahapogut/antigravity-add-model): подменяет список моделей в Antigravity IDE и маршрутизирует в любой провайдер",
+      "lastTestStatus": "untested"
+    },
+    {
+      "id": "prov-ollama",
+      "name": "Ollama Local Server",
+      "format": "ollama_chat",
+      "baseUrl": "http://127.0.0.1:11434",
+      "envKey": "OLLAMA_HOST",
+      "isLocal": true,
+      "enabled": true,
+      "description": "Локальные LLM через Ollama (Qwen2.5-Coder, Gemma3, DeepSeek-R1) — работает даже в AIRGAPPED_LOCAL_ONLY",
+      "lastTestStatus": "untested"
+    },
+    {
+      "id": "prov-llamacpp",
+      "name": "llama.cpp RTX 3060 (5.2 ГБ cap)",
+      "format": "openai_chat",
+      "baseUrl": "http://127.0.0.1:8080/v1",
+      "envKey": "LLAMACPP_API_KEY",
+      "isLocal": true,
+      "enabled": true,
+      "description": "Локальный llama-server с горячими --lora адаптерами OmniDistill",
+      "lastTestStatus": "untested"
+    },
+    {
+      "id": "prov-openrouter",
+      "name": "OpenRouter Multi-Model",
+      "format": "openai_chat",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "envKey": "OPENROUTER_API_KEY",
+      "isLocal": false,
+      "enabled": true,
+      "description": "Универсальный шлюз к DeepSeek, Qwen3-Coder, Claude, Llama через OpenAI-совместимый API",
+      "lastTestStatus": "untested"
+    },
+    {
+      "id": "prov-deepseek",
+      "name": "DeepSeek Direct API",
+      "format": "openai_chat",
+      "baseUrl": "https://api.deepseek.com/v1",
+      "envKey": "DEEPSEEK_API_KEY",
+      "isLocal": false,
+      "enabled": true,
+      "description": "DeepSeek-V3 / DeepSeek-R1 Reasoner напрямую",
+      "lastTestStatus": "untested"
+    }
+  ],
+  "llmModels": [
+    {
+      "id": "mdl-claude-sonnet",
+      "modelId": "claude-sonnet-4-6",
+      "displayName": "Claude Sonnet 4.6",
+      "providerId": "prov-anthropic",
+      "family": "claude",
+      "contextWindow": 200000,
+      "maxOutputTokens": 16384,
+      "supportsThinking": true,
+      "supportsVision": true,
+      "supportsTools": true,
+      "roles": [
+        "primary",
+        "sonnet"
+      ],
+      "targetCoders": [
+        "all"
+      ],
+      "enabled": true,
+      "antigravityAlias": "omni-claude-sonnet-4.6"
+    },
+    {
+      "id": "mdl-claude-opus",
+      "modelId": "claude-opus-4-6",
+      "displayName": "Claude Opus 4.6 (Architect)",
+      "providerId": "prov-anthropic",
+      "family": "claude",
+      "contextWindow": 200000,
+      "maxOutputTokens": 32768,
+      "supportsThinking": true,
+      "supportsVision": true,
+      "supportsTools": true,
+      "roles": [
+        "reasoning",
+        "opus"
+      ],
+      "targetCoders": [
+        "claude_code",
+        "google_antigravity",
+        "opencode",
+        "cursor_windsurf"
+      ],
+      "enabled": true,
+      "antigravityAlias": "omni-claude-opus-4.6"
+    },
+    {
+      "id": "mdl-claude-haiku",
+      "modelId": "claude-haiku-4-5",
+      "displayName": "Claude Haiku 4.5 (Fast)",
+      "providerId": "prov-anthropic",
+      "family": "claude",
+      "contextWindow": 200000,
+      "maxOutputTokens": 8192,
+      "supportsThinking": false,
+      "supportsVision": true,
+      "supportsTools": true,
+      "roles": [
+        "fast",
+        "haiku"
+      ],
+      "targetCoders": [
+        "claude_code",
+        "opencode"
+      ],
+      "enabled": true,
+      "antigravityAlias": "omni-claude-haiku-4.5"
+    },
+    {
+      "id": "mdl-codex-53",
+      "modelId": "gpt-5.3-codex",
+      "displayName": "GPT-5.3 Codex",
+      "providerId": "prov-openai",
+      "family": "openai",
+      "contextWindow": 256000,
+      "maxOutputTokens": 32768,
+      "supportsThinking": true,
+      "supportsVision": true,
+      "supportsTools": true,
+      "roles": [
+        "primary",
+        "reasoning"
+      ],
+      "targetCoders": [
+        "openai_codex",
+        "google_antigravity",
+        "opencode",
+        "cursor_windsurf"
+      ],
+      "enabled": true,
+      "antigravityAlias": "omni-gpt-5.3-codex"
+    },
+    {
+      "id": "mdl-gemini-pro",
+      "modelId": "gemini-2.5-pro",
+      "displayName": "Gemini 2.5 Pro",
+      "providerId": "prov-gemini",
+      "family": "gemini",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "supportsThinking": true,
+      "supportsVision": true,
+      "supportsTools": true,
+      "roles": [
+        "primary",
+        "reasoning",
+        "vision"
+      ],
+      "targetCoders": [
+        "gemini_cli",
+        "google_ai_studio",
+        "google_antigravity",
+        "opencode"
+      ],
+      "enabled": true,
+      "antigravityAlias": "omni-gemini-2.5-pro"
+    },
+    {
+      "id": "mdl-gemini-flash",
+      "modelId": "gemini-2.5-flash",
+      "displayName": "Gemini 2.5 Flash (Tier 1)",
+      "providerId": "prov-gemini",
+      "family": "gemini",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 32768,
+      "supportsThinking": true,
+      "supportsVision": true,
+      "supportsTools": true,
+      "roles": [
+        "fast"
+      ],
+      "targetCoders": [
+        "gemini_cli",
+        "google_ai_studio",
+        "google_antigravity",
+        "omnicoder"
+      ],
+      "enabled": true,
+      "antigravityAlias": "omni-gemini-2.5-flash"
+    },
+    {
+      "id": "mdl-qwen-local",
+      "modelId": "qwen2.5-coder:7b-instruct-q4_K_M",
+      "displayName": "Qwen2.5-Coder 7B Q4_K_M (Local)",
+      "providerId": "prov-llamacpp",
+      "family": "qwen",
+      "contextWindow": 32768,
+      "maxOutputTokens": 4096,
+      "supportsThinking": false,
+      "supportsVision": false,
+      "supportsTools": true,
+      "roles": [
+        "local_tier0",
+        "fast"
+      ],
+      "targetCoders": [
+        "all"
+      ],
+      "enabled": true,
+      "antigravityAlias": "omni-local-qwen2.5-coder-7b",
+      "vramEstimateMb": 4650
+    },
+    {
+      "id": "mdl-gemma3-local",
+      "modelId": "gemma3:4b-it-q4_K_M",
+      "displayName": "Gemma 3 4B IT Q4_K_M (Airgap)",
+      "providerId": "prov-ollama",
+      "family": "gemma",
+      "contextWindow": 32768,
+      "maxOutputTokens": 4096,
+      "supportsThinking": false,
+      "supportsVision": true,
+      "supportsTools": true,
+      "roles": [
+        "local_tier0",
+        "haiku"
+      ],
+      "targetCoders": [
+        "all"
+      ],
+      "enabled": true,
+      "antigravityAlias": "omni-local-gemma3-4b",
+      "vramEstimateMb": 3100
+    },
+    {
+      "id": "mdl-deepseek-r1",
+      "modelId": "deepseek-reasoner",
+      "displayName": "DeepSeek R1 Reasoner",
+      "providerId": "prov-deepseek",
+      "family": "deepseek",
+      "contextWindow": 128000,
+      "maxOutputTokens": 16384,
+      "supportsThinking": true,
+      "supportsVision": false,
+      "supportsTools": true,
+      "roles": [
+        "reasoning"
+      ],
+      "targetCoders": [
+        "google_antigravity",
+        "opencode",
+        "claude_code",
+        "cursor_windsurf"
+      ],
+      "enabled": true,
+      "antigravityAlias": "omni-deepseek-r1"
+    }
+  ],
+  "coderSlots": [
+    {
+      "coderId": "omnicoder",
+      "coderName": "OmniCoder (Local Rust)",
+      "primaryModelId": "qwen2.5-coder:7b-instruct-q4_K_M",
+      "reasoningModelId": "deepseek-reasoner",
+      "fastModelId": "gemma3:4b-it-q4_K_M",
+      "localFallbackModelId": "qwen2.5-coder:7b-instruct-q4_K_M"
+    },
+    {
+      "coderId": "claude_code",
+      "coderName": "Claude Code",
+      "primaryModelId": "claude-sonnet-4-6",
+      "reasoningModelId": "claude-opus-4-6",
+      "fastModelId": "claude-haiku-4-5",
+      "localFallbackModelId": "qwen2.5-coder:7b-instruct-q4_K_M"
+    },
+    {
+      "coderId": "openai_codex",
+      "coderName": "OpenAI Codex CLI",
+      "primaryModelId": "gpt-5.3-codex",
+      "reasoningModelId": "gpt-5.3-codex",
+      "fastModelId": "gemini-2.5-flash",
+      "localFallbackModelId": "qwen2.5-coder:7b-instruct-q4_K_M"
+    },
+    {
+      "coderId": "google_antigravity",
+      "coderName": "Google Antigravity IDE",
+      "primaryModelId": "omni-claude-sonnet-4.6",
+      "reasoningModelId": "omni-deepseek-r1",
+      "fastModelId": "omni-gemini-2.5-flash",
+      "localFallbackModelId": "omni-local-qwen2.5-coder-7b"
+    },
+    {
+      "coderId": "gemini_cli",
+      "coderName": "Gemini CLI",
+      "primaryModelId": "gemini-2.5-pro",
+      "reasoningModelId": "gemini-2.5-pro",
+      "fastModelId": "gemini-2.5-flash",
+      "localFallbackModelId": "gemma3:4b-it-q4_K_M"
+    },
+    {
+      "coderId": "opencode",
+      "coderName": "OpenCode",
+      "primaryModelId": "claude-sonnet-4-6",
+      "reasoningModelId": "deepseek-reasoner",
+      "fastModelId": "claude-haiku-4-5",
+      "localFallbackModelId": "qwen2.5-coder:7b-instruct-q4_K_M"
+    },
+    {
+      "coderId": "cursor_windsurf",
+      "coderName": "Cursor / Windsurf",
+      "primaryModelId": "claude-sonnet-4-6",
+      "reasoningModelId": "gpt-5.3-codex",
+      "fastModelId": "gemini-2.5-flash",
+      "localFallbackModelId": "qwen2.5-coder:7b-instruct-q4_K_M"
+    },
+    {
+      "coderId": "google_ai_studio",
+      "coderName": "Google AI Studio",
+      "primaryModelId": "gemini-2.5-pro",
+      "reasoningModelId": "gemini-2.5-pro",
+      "fastModelId": "gemini-2.5-flash",
+      "localFallbackModelId": "gemma3:4b-it-q4_K_M"
+    },
+    {
+      "coderId": "local_omnimodels",
+      "coderName": "Local OmniModels (RTX 3060)",
+      "primaryModelId": "qwen2.5-coder:7b-instruct-q4_K_M",
+      "reasoningModelId": "gemma3:4b-it-q4_K_M",
+      "fastModelId": "gemma3:4b-it-q4_K_M",
+      "localFallbackModelId": "gemma3:4b-it-q4_K_M"
+    }
+  ],
+  "antigravityProxy": {
+    "enabled": true,
+    "port": 50999,
+    "cloudCodeHost": "127.0.0.1",
+    "defaultProviderId": "prov-ollama",
+    "defaultModelId": "qwen2.5-coder:7b-instruct-q4_K_M",
+    "interceptCatalog": true,
+    "preserveNativeModels": true,
+    "requestsServed": 0,
+    "lastRequestAt": null,
+    "lastTargetModel": null
+  },
+  "bypassConfig": {
+    "preset": "stealth_awg_zapret",
+    "enableSingbox": true,
+    "enableZapret": true,
+    "enableByedpi": true,
+    "enableAmneziaWg": true,
+    "blockQuicUdp443": true,
+    "dohServer": "https://1.1.1.1/dns-query",
+    "socksPort": 10808,
+    "httpProxyPort": 10809,
+    "zapretDesync": "fake,multisplit",
+    "fakeTtl": 4,
+    "byedpiFlags": "--disorder 1 --split 1+s --ttl 4 --fake -1 --tlsrec 1+s",
+    "awgJc": 4,
+    "awgJmin": 40,
+    "awgJmax": 70,
+    "awgS1": 44,
+    "awgS2": 88,
+    "splitDomains": [
+      "api.anthropic.com",
+      "claude.ai",
+      "api.openai.com",
+      "chatgpt.com",
+      "generativelanguage.googleapis.com",
+      "daily-cloudcode-pa.googleapis.com",
+      "github.com",
+      "crates.io"
+    ],
+    "stickyRegion": "auto"
+  },
+  "customMcps": []
 }

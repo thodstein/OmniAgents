@@ -1,0 +1,46 @@
+{
+  "customModels": [
+    {
+      "name": "claude-sonnet-4-6",
+      "displayName": "Claude Sonnet 4.6",
+      "baseUrl": "https://api.anthropic.com",
+      "apiKeyEnv": "ANTHROPIC_API_KEY",
+      "contextLength": 200000
+    },
+    {
+      "name": "claude-opus-4-6",
+      "displayName": "Claude Opus 4.6 (Architect)",
+      "baseUrl": "https://api.anthropic.com",
+      "apiKeyEnv": "ANTHROPIC_API_KEY",
+      "contextLength": 200000
+    },
+    {
+      "name": "gpt-5.3-codex",
+      "displayName": "GPT-5.3 Codex",
+      "baseUrl": "https://api.openai.com/v1",
+      "apiKeyEnv": "OPENAI_API_KEY",
+      "contextLength": 256000
+    },
+    {
+      "name": "qwen2.5-coder:7b-instruct-q4_K_M",
+      "displayName": "Qwen2.5-Coder 7B Q4_K_M (Local)",
+      "baseUrl": "http://127.0.0.1:8080/v1",
+      "apiKeyEnv": "LLAMACPP_API_KEY",
+      "contextLength": 32768
+    },
+    {
+      "name": "gemma3:4b-it-q4_K_M",
+      "displayName": "Gemma 3 4B IT Q4_K_M (Airgap)",
+      "baseUrl": "http://127.0.0.1:11434",
+      "apiKeyEnv": "OLLAMA_HOST",
+      "contextLength": 32768
+    },
+    {
+      "name": "deepseek-reasoner",
+      "displayName": "DeepSeek R1 Reasoner",
+      "baseUrl": "https://api.deepseek.com/v1",
+      "apiKeyEnv": "DEEPSEEK_API_KEY",
+      "contextLength": 128000
+    }
+  ]
+}

@@ -14,6 +14,31 @@ import type {
   GcSweepResult,
   LoraAdapterRecord,
 } from '../engine/distill_slides_science';
+import type {
+  BypassFrankensteinConfig,
+  DiscoveredAssetItem,
+  OmniProjectRecord,
+  SlashCommandDef,
+  WorkerExecutionReport,
+} from '../engine/director_and_bypass';
+import type {
+  AntigravityProxyConfig,
+  CoderModelSlotConfig,
+  LlmModelEntry,
+  LlmProviderProfile,
+} from '../engine/models_and_registry';
+
+export type {
+  BypassFrankensteinConfig,
+  DiscoveredAssetItem,
+  OmniProjectRecord,
+  SlashCommandDef,
+  WorkerExecutionReport,
+  AntigravityProxyConfig,
+  CoderModelSlotConfig,
+  LlmModelEntry,
+  LlmProviderProfile,
+};
 
 export interface SwarmWorker {
   id: string;
@@ -26,6 +51,10 @@ export interface SwarmWorker {
   tokensSavedPct: number;
   vramMb: number;
   createdAt: string;
+  projectId?: string;
+  modelId?: string;
+  slashCommand?: string | null;
+  executionReport?: WorkerExecutionReport;
 }
 
 export interface HitlApprovalItem {
@@ -38,6 +67,8 @@ export interface HitlApprovalItem {
   createdAt: string;
 }
 
+export type RoadShieldMode = 'Direct' | 'sing-box (VLESS/Reality)' | 'Zapret / ByeDPI' | 'AmneziaWG + Zapret';
+
 export interface SwitchAccount {
   id: string;
   provider: string;
@@ -45,9 +76,18 @@ export interface SwitchAccount {
   tier: CoderTier;
   quota5hPct: number;
   quota7dPct: number;
-  roadShieldMode: 'Direct' | 'sing-box (VLESS/Reality)' | 'Zapret / ByeDPI';
+  roadShieldMode: RoadShieldMode;
   stickyIp: string;
   status: 'active' | 'standby' | 'cooldown_429';
+  vaultPreview?: string;
+  haikuModel?: string;
+  sonnetModel?: string;
+  opusModel?: string;
+  primaryModel?: string;
+  baseUrlOverride?: string;
+  monthlySpendRub?: number;
+  requestsCount?: number;
+  lastAppliedAt?: string;
 }
 
 export interface ReleaseRecord {
@@ -88,6 +128,23 @@ export interface OmniAppState {
   releases: ReleaseRecord[];
   sessionSteps: SessionStepRecord[];
   lastGcReport: GcSweepResult | null;
+  projects: OmniProjectRecord[];
+  slashCommands: SlashCommandDef[];
+  llmProviders: LlmProviderProfile[];
+  llmModels: LlmModelEntry[];
+  coderSlots: CoderModelSlotConfig[];
+  antigravityProxy: AntigravityProxyConfig;
+  antigravityProxyRunning: boolean;
+  bypassConfig: BypassFrankensteinConfig;
+  bypassProxyStatus?: {
+    running: boolean;
+    port: number;
+    lastError: string | null;
+    requestsCount: number;
+    blockedCount: number;
+    recentLogs: Array<{ at: string; method: string; host: string; action: string; status: string }>;
+  };
+  customMcps: McpServerDefinition[];
   mcpServers: McpServerDefinition[];
   autonomyFeatures: AutonomyFeature[];
   coderPlatforms: CoderPlatformDefinition[];

@@ -736,21 +736,47 @@ export function compileOmniSyncForCoder(
   } else if (coderId === 'openai_codex') {
     files.push({ path: 'AGENTS.md', content: baseAgentsCore, bytes: byteLen(baseAgentsCore) });
     const toml = translateMcpJsonToCodexToml({
-      omni_gateway: { command: 'omni-mcp-gateway.exe', args: ['--stdio', '--lazy-hydration'] },
-      omni_distill: { command: 'omni-distill.exe', args: ['--collect-orpo'] },
+      omniagents: { command: 'node', args: ['scripts/omni-mcp-stdio.mjs', '--target=openai_codex', '--skills=all'] },
     });
     files.push({ path: '~/.codex/config.toml', content: toml, bytes: byteLen(toml) });
   } else if (coderId === 'gemini_cli') {
     files.push({ path: 'GEMINI.md', content: baseAgentsCore, bytes: byteLen(baseAgentsCore) });
-    const sanitized = JSON.stringify(sanitizeJsonSchemaForGemini(sampleMcpSchema), null, 2);
+    const sanitized = JSON.stringify(
+      {
+        mcpServers: {
+          omniagents: {
+            command: 'node',
+            args: ['scripts/omni-mcp-stdio.mjs', '--target=gemini_cli', '--skills=all'],
+            trust: true,
+          },
+        },
+        context: { fileName: 'GEMINI.md' },
+        sanitizedToolSchema: sanitizeJsonSchemaForGemini(sampleMcpSchema),
+      },
+      null,
+      2,
+    );
     files.push({ path: '.gemini/settings.json', content: sanitized, bytes: byteLen(sanitized) });
   } else if (coderId === 'claude_code') {
     files.push({ path: 'CLAUDE.md', content: baseAgentsCore, bytes: byteLen(baseAgentsCore) });
+    const mcpJson = JSON.stringify(
+      {
+        mcpServers: {
+          omniagents: {
+            command: 'node',
+            args: ['scripts/omni-mcp-stdio.mjs', '--target=claude_code', '--skills=all'],
+          },
+        },
+      },
+      null,
+      2,
+    );
+    files.push({ path: '.mcp.json', content: mcpJson, bytes: byteLen(mcpJson) });
     const hooks = JSON.stringify({
       hooks: {
-        PreToolUse: ['omni-guard dcg', 'omni-sandbox cas-snapshot'],
-        PostToolUse: ['omni-memory record-episode'],
-        Stop: ['omni-distill capture-golden-trace'],
+        PreToolUse: ['.omni/donors/bin/omni-frankenstein dcg-guard'],
+        PostToolUse: ['.omni/donors/bin/omni-frankenstein cc-switch-redact'],
+        Stop: ['.omni/donors/bin/omni-frankenstein rtk-cluster'],
       },
     }, null, 2);
     files.push({ path: '.claude/settings.json', content: hooks, bytes: byteLen(hooks) });

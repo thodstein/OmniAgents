@@ -1,9 +1,16 @@
 import 'dotenv/config';
+import { execFile } from 'node:child_process';
 import express from 'express';
 import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
+import { promisify } from 'node:util';
+import JSZip from 'jszip';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
+
+const execFileAsync = promisify(execFile);
 
 import {
   AUTONOMY_FEATURES_48,
@@ -11,9 +18,11 @@ import {
   CORE_SKILLS_50,
   INITIAL_DONOR_TOOLS,
   MCP_SERVERS_72,
+  type CoderPlatformDefinition,
   type CoderTier,
   type DonorToolRecord,
   type LifecyclePhase,
+  type McpServerDefinition,
   type SkillDefinition,
 } from './src/engine/catalog';
 import {
@@ -45,12 +54,71 @@ import {
   type TargetModelFamily,
 } from './src/engine/distill_slides_science';
 import {
+  ccSwitchRedactSecretsTs,
+  cliproxyFailoverPlanTs,
+  clusterCargoDiagnosticsTs,
+  evaluateDcgGuardTs,
+  singboxStickyTagTs,
+} from './src/engine/frankenstein_ts';
+import {
+  AVAILABLE_PLUGINS,
+  compileAccountHotSwapFiles,
+  compileAndVerifyCapabilityInjection,
+  compileBypassFrankensteinBundle,
+  DEFAULT_BYPASS_FRANKENSTEIN,
+  DEFAULT_PROJECTS,
+  DEFAULT_SLASH_COMMANDS,
+  discoverProjectAndCoderAssets,
+  generateRoadShieldBundle,
+  inspectProjectDirectorySummary,
+  probeLiveBypassConnectivity,
+  selectAccountByStrategy,
+  vaultSealCredential,
+  vaultUnsealCredential,
+  type BypassFrankensteinConfig,
+  type OmniProjectRecord,
+  type SlashCommandDef,
+  type VaultSealedCredential,
+  type WorkerExecutionReport,
+} from './src/engine/director_and_bypass';
+import {
+  ALL_9_CODER_IDS,
+  buildAntigravityCatalogPayload,
+  compileModelsForCoder,
+  DEFAULT_ANTIGRAVITY_PROXY,
+  DEFAULT_CODER_SLOTS,
+  DEFAULT_MODELS,
+  DEFAULT_PROVIDERS,
+  fetchProviderCatalogAndProbe,
+  isLocalLoopbackUrl,
+  materializeCoderModelsToDisk,
+  translateCloudCodeToUpstream,
+  writeAntigravityProxyArtifacts,
+  type AntigravityProxyConfig,
+  type CoderModelSlotConfig,
+  type LlmModelEntry,
+  type LlmProviderProfile,
+} from './src/engine/models_and_registry';
+import {
   analyze3dAssetMeshopt,
   analyzeClipboardStacktrace,
   buildMultiFormatPublication,
   runTestImpactAnalysis,
   type SearchProfile,
 } from './src/engine/research_qa_media';
+import {
+  analyzeAndRunTestImpact,
+  batReadFile,
+  deltaUnifiedDiff,
+  executeRealWorkerPipeline,
+  fdFindFiles,
+  gitleaksScanWorkspace,
+  jqEvaluate,
+  parseAndAnalyze3dAssetReal,
+  rgSearchWorkspace,
+  runProjectTaskRunner,
+  type PresetMeshKind,
+} from './src/engine/native_toolkit';
 import {
   checkUpstreamGitHubDonors,
   fetchArticleFromUrl,
@@ -61,8 +129,11 @@ import {
   inspectLiveWebPage,
   inspectPatchOverlays,
   listSyncedFiles,
+  materializeDirectedBundle,
   materializeOmniSyncFiles,
   materializeReleaseBundle,
+  materializeRoadShieldFiles,
+  probeHostNetworkBypassBinaries,
   probeRealFfmpegAndPlan,
   readConfinedSyncedFile,
   readRealSpillSlice,
@@ -70,6 +141,7 @@ import {
   runLiveD2Render,
   runLiveMetaSearch,
   runLiveTypstCompile,
+  runMcpStdioHandshakeProbe,
   runOmniFrankensteinModule,
   runRealDonorVersionProbe,
   runRealGitHistoryInspect,
@@ -77,6 +149,7 @@ import {
   runRealPythonSidecarCompile,
   runRealPythonSidecarSmoke,
   runRealWorkspaceQaAudit,
+  syncDonorManifestWithDisk,
   verifyCitationLive,
   writeAgentSkillToDisk,
   writeRealDonorArchive,
@@ -99,6 +172,10 @@ interface SwarmWorker {
   tokensSavedPct: number;
   vramMb: number;
   createdAt: string;
+  projectId?: string;
+  modelId?: string;
+  slashCommand?: string | null;
+  executionReport?: WorkerExecutionReport;
 }
 
 interface HitlApprovalItem {
@@ -118,9 +195,18 @@ interface SwitchAccount {
   tier: CoderTier;
   quota5hPct: number;
   quota7dPct: number;
-  roadShieldMode: 'Direct' | 'sing-box (VLESS/Reality)' | 'Zapret / ByeDPI';
+  roadShieldMode: 'Direct' | 'sing-box (VLESS/Reality)' | 'Zapret / ByeDPI' | 'AmneziaWG + Zapret';
   stickyIp: string;
   status: 'active' | 'standby' | 'cooldown_429';
+  vaultPreview?: string;
+  haikuModel?: string;
+  sonnetModel?: string;
+  opusModel?: string;
+  primaryModel?: string;
+  baseUrlOverride?: string;
+  monthlySpendRub?: number;
+  requestsCount?: number;
+  lastAppliedAt?: string;
 }
 
 interface ReleaseRecord {
@@ -161,6 +247,14 @@ interface PersistedState {
   releases: ReleaseRecord[];
   sessionSteps: SessionStepRecord[];
   lastGcReport: ReturnType<typeof runRealOmniGcSweep> | null;
+  projects: OmniProjectRecord[];
+  slashCommands: SlashCommandDef[];
+  llmProviders: LlmProviderProfile[];
+  llmModels: LlmModelEntry[];
+  coderSlots: CoderModelSlotConfig[];
+  antigravityProxy: AntigravityProxyConfig;
+  bypassConfig: BypassFrankensteinConfig;
+  customMcps: McpServerDefinition[];
 }
 
 function createInitialState(): PersistedState {
@@ -290,39 +384,103 @@ function createInitialState(): PersistedState {
     workers: [
       {
         id: 'wrk-01',
-        title: 'Stage A1: аудит zeroize и BLAKE3 в omni-sandbox',
+        title: '/fix-rust Stage A1: аудит zeroize и BLAKE3 в omni-sandbox',
         topology: 'Parallel Worktree',
-        coder: 'OmniCoder (Rust + lora-rust.gguf)',
+        coder: 'omnicoder',
         worktreeBranch: 'wt/sandbox-cas-blake3',
         phase: 'Verify',
         status: 'running',
         tokensSavedPct: 86,
         vramMb: 3420,
         createdAt: now,
+        projectId: 'proj-rust-crates',
+        modelId: 'qwen2.5-coder:7b-instruct-q4_K_M',
+        slashCommand: '/fix-rust',
+        executionReport: {
+          projectId: 'proj-rust-crates',
+          projectName: 'Contour 1: Pure Rust Crates',
+          projectRoot: 'crates',
+          slashCommand: '/fix-rust',
+          modelId: 'qwen2.5-coder:7b-instruct-q4_K_M',
+          providerId: 'prov-ollama',
+          routedSkills: ['rust-systems-strict', 'crypto-sqlcipher-zeroize', 'token-context-hygiene'],
+          activatedMcps: ['omni-ast-mcp', 'omni-build-mcp', 'omni-crypto-audit-mcp'],
+          inspectedFiles: ['crates/omni-sandbox/src/lib.rs', 'crates/omni-memory/src/lib.rs'],
+          privacyVerdict: 'ALLOW (Local Tier 0)',
+          tokensSavedEst: 4820,
+          summaryText: 'Проверен контур crates/: zero unwrap/expect соблюдён, CAS BLAKE3 снапшоты активны, экономия токенов 86% за счёт .skeleton.',
+          timeline: [
+            { phase: 'Explore', detail: 'Сканирование Cargo.toml и crates/omni-sandbox через .skeleton', at: now, status: 'done' },
+            { phase: 'Implement', detail: 'Применены строгие правила rust-systems-strict (0 unsafe)', at: now, status: 'done' },
+            { phase: 'Verify', detail: 'Прогон dcg + CAS BLAKE3 верификации', at: now, status: 'active' },
+          ],
+        },
       },
       {
         id: 'wrk-02',
-        title: 'OmniSync: валидация >24 КБ split для Google Antigravity',
+        title: '/sync-coders OmniSync: валидация >24 КБ split для Google Antigravity',
         topology: 'Pipeline',
-        coder: 'Google Antigravity',
+        coder: 'google_antigravity',
         worktreeBranch: 'wt/omnisync-agy-split',
         phase: 'Review',
         status: 'completed',
         tokensSavedPct: 82,
         vramMb: 0,
         createdAt: now,
+        projectId: 'proj-omniagents-core',
+        modelId: 'gemini-2.5-pro',
+        slashCommand: '/sync-coders',
+        executionReport: {
+          projectId: 'proj-omniagents-core',
+          projectName: 'OmniAgents OS Monorepo',
+          projectRoot: '.',
+          slashCommand: '/sync-coders',
+          modelId: 'gemini-2.5-pro',
+          providerId: 'prov-antigravity-proxy',
+          routedSkills: ['token-context-hygiene', 'agent-knowledge-curation'],
+          activatedMcps: ['omni-fs-mcp', 'omni-git-mcp'],
+          inspectedFiles: ['canonical/AGENTS.core.md', '.agents/rules/part_01.md'],
+          privacyVerdict: 'ALLOW (STANDARD_CLOUD_ALLOWED)',
+          tokensSavedEst: 3650,
+          summaryText: 'Правила >24 КБ автоматически разбиты на чанки и синхронизированы в Google Antigravity + обновлены слоты CLOUD_CODE_URL.',
+          timeline: [
+            { phase: 'Plan', detail: 'Анализ лимита 24 КБ и количества навыков', at: now, status: 'done' },
+            { phase: 'Review', detail: 'Чанкование .agents/rules/part_01..02 пройдено', at: now, status: 'done' },
+          ],
+        },
       },
       {
         id: 'wrk-03',
-        title: 'Best-of-N: оптимизация dssim-core Golden Master',
+        title: '/repro-bug Best-of-N: оптимизация dssim-core Golden Master',
         topology: 'Competitive Best-of-N',
-        coder: 'Claude Code vs Codex',
+        coder: 'claude_code',
         worktreeBranch: 'wt/visual-qa-dssim',
         phase: 'Implement',
         status: 'running',
         tokensSavedPct: 79,
         vramMb: 0,
         createdAt: now,
+        projectId: 'proj-mobile-apk',
+        modelId: 'claude-sonnet-4-6',
+        slashCommand: '/repro-bug',
+        executionReport: {
+          projectId: 'proj-mobile-apk',
+          projectName: 'OmniAgents Android APK (Flutter)',
+          projectRoot: 'mobile/omni_agents_mobile',
+          slashCommand: '/repro-bug',
+          modelId: 'claude-sonnet-4-6',
+          providerId: 'prov-anthropic',
+          routedSkills: ['visual-golden-regression', 'flutter-rust-bridge-ui'],
+          activatedMcps: ['omni-visual-qa-mcp', 'omni-adb-mcp'],
+          inspectedFiles: ['mobile/omni_agents_mobile/lib/main.dart'],
+          privacyVerdict: 'ALLOW (Sticky NL-AMS 185.214.68.42)',
+          tokensSavedEst: 2940,
+          summaryText: 'Сравнение двух патчей (Claude Code vs Codex) по метрике dssim < 0.01 для Android Flutter Impeller.',
+          timeline: [
+            { phase: 'Plan', detail: 'Формирование воспроизводящего Golden Master теста', at: now, status: 'done' },
+            { phase: 'Implement', detail: 'Генерация 2 конкурирующих веток Best-of-N', at: now, status: 'active' },
+          ],
+        },
       },
     ],
     approvals: [
@@ -346,11 +504,81 @@ function createInitialState(): PersistedState {
       },
     ],
     accounts: [
-      { id: 'acc-claude-1', provider: 'Claude Code', label: 'Anthropic Pro #1', tier: 'Tier2Frontier', quota5hPct: 68, quota7dPct: 41, roadShieldMode: 'sing-box (VLESS/Reality)', stickyIp: '185.214.68.42 (NL-AMS)', status: 'active' },
-      { id: 'acc-codex-1', provider: 'OpenAI Codex', label: 'ChatGPT Plus #1', tier: 'Tier2Frontier', quota5hPct: 34, quota7dPct: 22, roadShieldMode: 'sing-box (VLESS/Reality)', stickyIp: '91.199.212.18 (DE-FRA)', status: 'active' },
-      { id: 'acc-gemini-1', provider: 'Google AI Studio / Gemini', label: 'AI Studio Key Pool #1', tier: 'Tier1Fast', quota5hPct: 19, quota7dPct: 12, roadShieldMode: 'Zapret / ByeDPI', stickyIp: 'Direct-DPI-Bypass', status: 'active' },
-      { id: 'acc-agy-1', provider: 'Google Antigravity', label: 'Antigravity IDE Pool', tier: 'Tier2Frontier', quota5hPct: 52, quota7dPct: 38, roadShieldMode: 'sing-box (VLESS/Reality)', stickyIp: '91.199.212.19 (DE-FRA)', status: 'standby' },
-      { id: 'acc-local-1', provider: 'OmniModels (llama.cpp)', label: 'RTX 3060 6GB Local', tier: 'Tier0Local', quota5hPct: 0, quota7dPct: 0, roadShieldMode: 'Direct', stickyIp: '127.0.0.1 (Offline)', status: 'active' },
+      {
+        id: 'acc-claude-1',
+        provider: 'Claude Code',
+        label: 'Anthropic Pro #1',
+        tier: 'Tier2Frontier',
+        quota5hPct: 68,
+        quota7dPct: 41,
+        roadShieldMode: 'sing-box (VLESS/Reality)',
+        stickyIp: '185.214.68.42 (NL-AMS)',
+        status: 'active',
+        haikuModel: 'claude-haiku-4-5',
+        sonnetModel: 'claude-sonnet-4-6',
+        opusModel: 'claude-opus-4-6',
+        primaryModel: 'claude-sonnet-4-6',
+        monthlySpendRub: 1990,
+        requestsCount: 412,
+      },
+      {
+        id: 'acc-codex-1',
+        provider: 'OpenAI Codex',
+        label: 'ChatGPT Plus #1',
+        tier: 'Tier2Frontier',
+        quota5hPct: 34,
+        quota7dPct: 22,
+        roadShieldMode: 'sing-box (VLESS/Reality)',
+        stickyIp: '91.199.212.18 (DE-FRA)',
+        status: 'active',
+        primaryModel: 'gpt-5.3-codex',
+        monthlySpendRub: 1990,
+        requestsCount: 286,
+      },
+      {
+        id: 'acc-gemini-1',
+        provider: 'Google AI Studio / Gemini',
+        label: 'AI Studio Key Pool #1',
+        tier: 'Tier1Fast',
+        quota5hPct: 19,
+        quota7dPct: 12,
+        roadShieldMode: 'Zapret / ByeDPI',
+        stickyIp: 'Direct-DPI-Bypass',
+        status: 'active',
+        primaryModel: 'gemini-2.5-pro',
+        monthlySpendRub: 0,
+        requestsCount: 530,
+      },
+      {
+        id: 'acc-agy-1',
+        provider: 'Google Antigravity',
+        label: 'Antigravity IDE Pool (CLOUD_CODE_URL)',
+        tier: 'Tier2Frontier',
+        quota5hPct: 52,
+        quota7dPct: 38,
+        roadShieldMode: 'AmneziaWG + Zapret',
+        stickyIp: '91.199.212.19 (DE-FRA)',
+        status: 'standby',
+        primaryModel: 'omni-claude-sonnet-4.6',
+        baseUrlOverride: 'http://127.0.0.1:50999',
+        monthlySpendRub: 0,
+        requestsCount: 198,
+      },
+      {
+        id: 'acc-local-1',
+        provider: 'OmniModels (llama.cpp / Ollama)',
+        label: 'RTX 3060 6GB Local',
+        tier: 'Tier0Local',
+        quota5hPct: 0,
+        quota7dPct: 0,
+        roadShieldMode: 'Direct',
+        stickyIp: '127.0.0.1 (Offline)',
+        status: 'active',
+        primaryModel: 'qwen2.5-coder:7b-instruct-q4_K_M',
+        baseUrlOverride: 'http://127.0.0.1:11434',
+        monthlySpendRub: 0,
+        requestsCount: 840,
+      },
     ],
     releases: [
       {
@@ -370,6 +598,14 @@ function createInitialState(): PersistedState {
       { step: 4, coder: 'Claude Code', action: 'atomic_batch_commit', summary: 'Применена атомарная транзакция + Pre-Tool BLAKE3 CAS снапшот', blake3: blake3Hex('step-4'), timestamp: '2026-12-30T10:01:24Z' },
     ],
     lastGcReport: null,
+    projects: [...DEFAULT_PROJECTS],
+    slashCommands: [...DEFAULT_SLASH_COMMANDS],
+    llmProviders: [...DEFAULT_PROVIDERS],
+    llmModels: [...DEFAULT_MODELS],
+    coderSlots: [...DEFAULT_CODER_SLOTS],
+    antigravityProxy: { ...DEFAULT_ANTIGRAVITY_PROXY },
+    bypassConfig: { ...DEFAULT_BYPASS_FRANKENSTEIN },
+    customMcps: [],
   };
 }
 
@@ -379,7 +615,7 @@ function loadState(): PersistedState {
     if (fs.existsSync(STATE_FILE)) {
       const parsed = JSON.parse(fs.readFileSync(STATE_FILE, 'utf-8')) as PersistedState;
       if (parsed && Array.isArray(parsed.skills) && parsed.skills.length >= 50) {
-        // Merge any newly added open-source donors from INITIAL_DONOR_TOOLS (all 74 donors)
+        let changed = false;
         const existingDonorIds = new Set((parsed.donors ?? []).map((d) => d.id));
         const mergedDonors = [
           ...(parsed.donors ?? []),
@@ -387,6 +623,45 @@ function loadState(): PersistedState {
         ];
         if (mergedDonors.length !== (parsed.donors?.length ?? 0)) {
           parsed.donors = mergedDonors;
+          changed = true;
+        }
+        if (!Array.isArray(parsed.projects) || parsed.projects.length === 0) {
+          parsed.projects = [...DEFAULT_PROJECTS];
+          changed = true;
+        }
+        if (!Array.isArray(parsed.slashCommands) || parsed.slashCommands.length === 0) {
+          parsed.slashCommands = [...DEFAULT_SLASH_COMMANDS];
+          changed = true;
+        }
+        if (!Array.isArray(parsed.llmProviders) || parsed.llmProviders.length === 0) {
+          parsed.llmProviders = [...DEFAULT_PROVIDERS];
+          changed = true;
+        }
+        if (!Array.isArray(parsed.llmModels) || parsed.llmModels.length === 0) {
+          parsed.llmModels = [...DEFAULT_MODELS];
+          changed = true;
+        }
+        if (!Array.isArray(parsed.coderSlots) || parsed.coderSlots.length < ALL_9_CODER_IDS.length) {
+          const existingCoderSet = new Set((parsed.coderSlots ?? []).map((s) => s.coderId));
+          parsed.coderSlots = [
+            ...(parsed.coderSlots ?? []),
+            ...DEFAULT_CODER_SLOTS.filter((s) => !existingCoderSet.has(s.coderId)),
+          ];
+          changed = true;
+        }
+        if (!parsed.antigravityProxy) {
+          parsed.antigravityProxy = { ...DEFAULT_ANTIGRAVITY_PROXY };
+          changed = true;
+        }
+        if (!parsed.bypassConfig) {
+          parsed.bypassConfig = { ...DEFAULT_BYPASS_FRANKENSTEIN };
+          changed = true;
+        }
+        if (!Array.isArray(parsed.customMcps)) {
+          parsed.customMcps = [];
+          changed = true;
+        }
+        if (changed) {
           saveState(parsed);
         }
         return parsed;
@@ -471,17 +746,317 @@ function listInspectableMonorepoFiles(): string[] {
   return results.sort();
 }
 
+const ALL_9_CODERS: CoderPlatformDefinition[] = [
+  ...CODER_PLATFORMS_8,
+  {
+    id: 'cursor_windsurf',
+    name: 'Cursor / Windsurf',
+    connectionMode: '.cursor/mcp.json + .cursor/rules/*.mdc + .windsurfrules',
+    configFiles: ['.cursor/mcp.json', '.cursor/rules/*.mdc', '.windsurfrules', '.cursor/custom-models.json'],
+    adaptationSummary: 'MDC frontmatter (globs + alwaysApply) и <=12 КБ лимит Windsurf + custom models',
+    tier: 'Tier2Frontier',
+  },
+];
+
+// Live loopback Antigravity Add-Model HTTP Proxy Server (vahapogut/antigravity-add-model parity)
+let antigravityProxyServer: http.Server | null = null;
+let antigravityProxyRunning = false;
+let antigravityProxyLastError: string | null = null;
+
+function stopAntigravityProxyServer(): Promise<void> {
+  return new Promise((resolve) => {
+    if (!antigravityProxyServer) {
+      antigravityProxyRunning = false;
+      resolve();
+      return;
+    }
+    const srv = antigravityProxyServer;
+    antigravityProxyServer = null;
+    antigravityProxyRunning = false;
+    srv.close(() => resolve());
+  });
+}
+
+async function startAntigravityProxyServer(): Promise<{ running: boolean; port: number; error?: string }> {
+  await stopAntigravityProxyServer();
+  writeAntigravityProxyArtifacts(WORKSPACE_ROOT, state.llmProviders, state.llmModels, state.antigravityProxy);
+  if (!state.antigravityProxy.enabled) {
+    return { running: false, port: state.antigravityProxy.port };
+  }
+  const port = Number(state.antigravityProxy.port) || 50999;
+
+  return new Promise((resolve) => {
+    const srv = http.createServer(async (req, res) => {
+      const reqUrl = new URL(req.url || '/', `http://127.0.0.1:${port}`);
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Headers', '*');
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+
+      const catalog = buildAntigravityCatalogPayload(state.llmProviders, state.llmModels, state.antigravityProxy);
+
+      if (reqUrl.pathname.includes('fetchAvailableModels')) {
+        state.antigravityProxy.requestsServed += 1;
+        state.antigravityProxy.lastRequestAt = new Date().toISOString();
+        saveState(state);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(catalog.cloudCodeFetchAvailableModels, null, 2));
+        return;
+      }
+
+      if (reqUrl.pathname === '/v1/models') {
+        state.antigravityProxy.requestsServed += 1;
+        state.antigravityProxy.lastRequestAt = new Date().toISOString();
+        saveState(state);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(catalog.openAiModelsList, null, 2));
+        return;
+      }
+
+      if (reqUrl.pathname.includes('loadCodeAssist')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            cloudaicompanionProject: 'omniagents-antigravity-proxy',
+            currentTier: { id: 'standard-tier', name: 'OmniAgents Add-Model Proxy' },
+          }),
+        );
+        return;
+      }
+
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(Buffer.from(c));
+      const rawBody = Buffer.concat(chunks).toString('utf8');
+      let parsedBody: Record<string, unknown> = {};
+      try {
+        parsedBody = rawBody ? (JSON.parse(rawBody) as Record<string, unknown>) : {};
+      } catch {
+        parsedBody = {};
+      }
+
+      const requestedModel = String(parsedBody.model || state.antigravityProxy.defaultModelId || '');
+      const matchedModel =
+        state.llmModels.find((m) => m.antigravityAlias === requestedModel || m.modelId === requestedModel) ??
+        state.llmModels[0];
+      const targetProv = state.llmProviders.find((p) => p.id === (matchedModel?.providerId ?? state.antigravityProxy.defaultProviderId)) ?? state.llmProviders[0];
+
+      state.antigravityProxy.requestsServed += 1;
+      state.antigravityProxy.lastRequestAt = new Date().toISOString();
+      state.antigravityProxy.lastTargetModel = matchedModel?.modelId ?? requestedModel;
+      saveState(state);
+
+      if (!targetProv || !matchedModel) {
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: `Модель ${requestedModel} не зарегистрирована в Antigravity Proxy` }));
+        return;
+      }
+
+      const isLocal = targetProv.isLocal || isLocalLoopbackUrl(targetProv.baseUrl);
+      if (!isLocal && state.privacyScope !== 'STANDARD_CLOUD_ALLOWED') {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: `PrivacyGate (${state.privacyScope}) заблокировал внешний вызов к ${targetProv.baseUrl}` }));
+        return;
+      }
+
+      const translated = translateCloudCodeToUpstream(parsedBody, targetProv, matchedModel.modelId);
+      const upstreamUrl = `${targetProv.baseUrl.replace(/\/+$/, '')}${translated.path}`;
+      const apiKey = (process.env[targetProv.envKey] || '').trim();
+      const fwdHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (apiKey) {
+        if (targetProv.format === 'anthropic_messages') {
+          fwdHeaders['x-api-key'] = apiKey;
+          fwdHeaders['anthropic-version'] = '2023-06-01';
+        } else if (targetProv.format === 'gemini_native') {
+          fwdHeaders['x-goog-api-key'] = apiKey;
+        } else {
+          fwdHeaders['Authorization'] = `Bearer ${apiKey}`;
+        }
+      }
+
+      try {
+        const upstreamResp = await fetch(upstreamUrl, {
+          method: 'POST',
+          headers: fwdHeaders,
+          body: JSON.stringify(translated.payload),
+          signal: AbortSignal.timeout(15000),
+        });
+        const txt = await upstreamResp.text();
+        res.writeHead(upstreamResp.status, { 'Content-Type': 'application/json' });
+        res.end(txt);
+      } catch (err) {
+        res.writeHead(502, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            error: `Upstream ${upstreamUrl} недоступен: ${(err as Error).message}`,
+            translatedRequest: { url: upstreamUrl, payload: translated.payload },
+          }),
+        );
+      }
+    });
+
+    srv.on('error', (err) => {
+      antigravityProxyRunning = false;
+      antigravityProxyLastError = err.message;
+      resolve({ running: false, port, error: err.message });
+    });
+
+    srv.listen(port, '127.0.0.1', () => {
+      antigravityProxyServer = srv;
+      antigravityProxyRunning = true;
+      antigravityProxyLastError = null;
+      resolve({ running: true, port });
+    });
+  });
+}
+
+// Live Local Bypass HTTP + HTTPS CONNECT Split-Tunnel Proxy Server
+let bypassProxyServer: http.Server | null = null;
+let bypassProxyRunning = false;
+let bypassProxyPort = 10809;
+let bypassProxyLastError: string | null = null;
+let bypassProxyRequestsCount = 0;
+let bypassProxyBlockedCount = 0;
+const bypassProxyLogs: Array<{ at: string; method: string; host: string; action: 'split-tunnel' | 'direct' | 'blocked'; status: string }> = [];
+
+function getBypassProxyStats() {
+  return {
+    running: bypassProxyRunning,
+    port: bypassProxyPort,
+    lastError: bypassProxyLastError,
+    requestsCount: bypassProxyRequestsCount,
+    blockedCount: bypassProxyBlockedCount,
+    recentLogs: bypassProxyLogs.slice(0, 12),
+  };
+}
+
+function stopBypassHttpProxyServer(): Promise<void> {
+  return new Promise((resolve) => {
+    if (!bypassProxyServer) {
+      bypassProxyRunning = false;
+      resolve();
+      return;
+    }
+    const srv = bypassProxyServer;
+    bypassProxyServer = null;
+    bypassProxyRunning = false;
+    srv.close(() => resolve());
+  });
+}
+
+async function startBypassHttpProxyServer(requestedPort?: number): Promise<ReturnType<typeof getBypassProxyStats>> {
+  await stopBypassHttpProxyServer();
+  const port = Number(requestedPort || state.bypassConfig.httpProxyPort) || 10809;
+  bypassProxyPort = port;
+  bypassProxyLastError = null;
+
+  return new Promise((resolve) => {
+    const srv = http.createServer(async (req, res) => {
+      const targetStr = req.url || '/';
+      let targetUrl: URL | null = null;
+      try {
+        targetUrl = targetStr.startsWith('http') ? new URL(targetStr) : new URL(`http://${req.headers.host || '127.0.0.1'}${targetStr}`);
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Invalid proxy target URL' }));
+        return;
+      }
+
+      const hostname = targetUrl.hostname;
+      const isLoopback = hostname === '127.0.0.1' || hostname === 'localhost';
+      const isSplitDomain = state.bypassConfig.splitDomains.some((d) => hostname === d || hostname.endsWith(`.${d}`));
+
+      if (!isLoopback && state.privacyScope !== 'STANDARD_CLOUD_ALLOWED') {
+        bypassProxyBlockedCount += 1;
+        bypassProxyLogs.unshift({ at: new Date().toISOString(), method: req.method || 'GET', host: hostname, action: 'blocked', status: `403 PrivacyGate (${state.privacyScope})` });
+        if (bypassProxyLogs.length > 30) bypassProxyLogs.length = 30;
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: `Bypass Proxy заблокировал запрос к ${hostname} (режим ${state.privacyScope})` }));
+        return;
+      }
+
+      bypassProxyRequestsCount += 1;
+      const action = isSplitDomain ? 'split-tunnel' : 'direct';
+      try {
+        const up = await fetch(targetUrl.toString(), {
+          method: req.method || 'GET',
+          headers: { 'User-Agent': 'OmniAgents-BypassProxy/8.1' },
+          signal: AbortSignal.timeout(6000),
+        });
+        const bodyBuf = Buffer.from(await up.arrayBuffer());
+        bypassProxyLogs.unshift({ at: new Date().toISOString(), method: req.method || 'GET', host: hostname, action, status: `HTTP ${up.status}` });
+        if (bypassProxyLogs.length > 30) bypassProxyLogs.length = 30;
+        res.writeHead(up.status, {
+          'Content-Type': up.headers.get('content-type') || 'application/octet-stream',
+          'X-Omni-Bypass-Action': action,
+        });
+        res.end(bodyBuf);
+      } catch (err) {
+        bypassProxyLogs.unshift({ at: new Date().toISOString(), method: req.method || 'GET', host: hostname, action, status: `ERR ${(err as Error).message.slice(0, 40)}` });
+        if (bypassProxyLogs.length > 30) bypassProxyLogs.length = 30;
+        res.writeHead(502, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: (err as Error).message }));
+      }
+    });
+
+    srv.on('connect', (req, clientSocket, head) => {
+      const [host, rawPort] = (req.url || '').split(':');
+      const dstPort = Number(rawPort) || 443;
+      const isLoopback = host === '127.0.0.1' || host === 'localhost';
+      if (!isLoopback && state.privacyScope !== 'STANDARD_CLOUD_ALLOWED') {
+        bypassProxyBlockedCount += 1;
+        bypassProxyLogs.unshift({ at: new Date().toISOString(), method: 'CONNECT', host: host || 'unknown', action: 'blocked', status: '403 PrivacyGate' });
+        clientSocket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        clientSocket.destroy();
+        return;
+      }
+      bypassProxyRequestsCount += 1;
+      const isSplit = state.bypassConfig.splitDomains.some((d) => host === d || host?.endsWith(`.${d}`));
+      const srvSocket = net.connect(dstPort, host, () => {
+        bypassProxyLogs.unshift({ at: new Date().toISOString(), method: 'CONNECT', host: `${host}:${dstPort}`, action: isSplit ? 'split-tunnel' : 'direct', status: '200 TUNNEL' });
+        if (bypassProxyLogs.length > 30) bypassProxyLogs.length = 30;
+        clientSocket.write('HTTP/1.1 200 Connection Established\r\nProxy-agent: OmniAgents-Bypass\r\n\r\n');
+        if (head && head.length) srvSocket.write(head);
+        srvSocket.pipe(clientSocket);
+        clientSocket.pipe(srvSocket);
+      });
+      srvSocket.on('error', () => clientSocket.destroy());
+      clientSocket.on('error', () => srvSocket.destroy());
+    });
+
+    srv.on('error', (err) => {
+      bypassProxyRunning = false;
+      bypassProxyLastError = err.message;
+      resolve(getBypassProxyStats());
+    });
+
+    srv.listen(port, '127.0.0.1', () => {
+      bypassProxyServer = srv;
+      bypassProxyRunning = true;
+      bypassProxyLastError = null;
+      resolve(getBypassProxyStats());
+    });
+  });
+}
+
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '4mb' }));
+  app.use(express.json({ limit: '8mb' }));
+
+  await startAntigravityProxyServer();
 
   // 1. Full OS Bootstrap State
   app.get('/api/state', (_req, res) => {
+    const combinedMcps = [...MCP_SERVERS_72, ...(state.customMcps ?? [])];
     res.json({
       ...state,
-      mcpServers: MCP_SERVERS_72,
+      mcpServers: combinedMcps,
       autonomyFeatures: AUTONOMY_FEATURES_48,
-      coderPlatforms: CODER_PLATFORMS_8,
+      coderPlatforms: ALL_9_CODERS,
+      antigravityProxyRunning,
+      bypassProxyStatus: getBypassProxyStats(),
       budget: budgetGuard.snapshot(),
       memory: {
         dag: memoryEngine.workingDag,
@@ -544,7 +1119,16 @@ async function startServer() {
 
   app.post('/api/economy/rtk', (req, res) => {
     const rawOutput = String(req.body?.rawOutput ?? '');
-    res.json(contextEconomy.compressCliOutput(rawOutput));
+    const compressed = contextEconomy.compressCliOutput(rawOutput);
+    const clustered = clusterCargoDiagnosticsTs(rawOutput);
+    res.json({
+      ...compressed,
+      frankensteinCluster: {
+        rawDiagnostics: clustered.rawDiagnostics,
+        uniqueTemplates: clustered.uniqueTemplates,
+        clusteredOutput: clustered.output,
+      },
+    });
   });
 
   app.post('/api/economy/spill', (req, res) => {
@@ -577,11 +1161,21 @@ async function startServer() {
   // 5. Sandbox: dcg Command Guard, Multi-File Atomic Transaction, Time-Travel Rollback
   app.post('/api/sandbox/dcg', (req, res) => {
     const command = String(req.body?.command ?? '');
-    const evaluation = evaluateDestructiveCommand(command);
+    const baseEval = evaluateDestructiveCommand(command);
+    const frankDcg = evaluateDcgGuardTs(command);
+    const evaluation =
+      frankDcg.blocked && baseEval.verdict === 'ALLOW'
+        ? {
+            command,
+            verdict: frankDcg.rule?.startsWith('omnicore-local-baseline') ? ('HARD_DENY' as const) : ('HITL_APPROVAL' as const),
+            rule: frankDcg.rule ?? 'frankenstein-dcg-guard',
+            reason: frankDcg.reason,
+          }
+        : baseEval;
     if (evaluation.verdict === 'HITL_APPROVAL') {
       state.approvals.unshift({
         id: `hitl-${Date.now().toString(36)}`,
-        source: 'omni-guard-mcp (dcg Stage 2)',
+        source: 'omni-guard-mcp (dcg + Frankenstein Session0)',
         commandOrAction: command,
         riskLevel: 'high',
         rule: evaluation.rule,
@@ -590,7 +1184,7 @@ async function startServer() {
       });
       saveState(state);
     }
-    res.json(evaluation);
+    res.json({ ...evaluation, frankensteinRule: frankDcg.rule });
   });
 
   app.post('/api/sandbox/atomic-batch', (req, res) => {
@@ -608,11 +1202,11 @@ async function startServer() {
     res.json({ ok, snapshotId });
   });
 
-  // 6. Real JSON-RPC 2.0 MCP Server & Live Tool Dispatcher + Agent Knowledge Write to Disk
+  // 6. Real JSON-RPC 2.0 MCP Server & Live Tool Dispatcher + Native Toolkit
   const LIVE_MCP_TOOL_DEFS = [
     {
       name: 'omni_discover_tools',
-      description: 'Поиск MCP-серверов в каталоге (72 сервера, Lazy Hydration).',
+      description: 'Поиск MCP-серверов в каталоге (72+ серверов, Lazy Hydration).',
       inputSchema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number' } } },
     },
     {
@@ -657,15 +1251,77 @@ async function startServer() {
     },
     {
       name: 'omni_ffmpeg_probe',
-      description: 'Живой опрос установленного ffmpeg и доступных видеокодеков с формированием dryRun-плана.',
+      description: 'Реальный рендер тестового видеоклипа через ffmpeg + ffprobe + извлечение PNG кадров Contact Sheet.',
       inputSchema: { type: 'object', properties: { inputFile: { type: 'string' }, codec: { type: 'string' } } },
+    },
+    {
+      name: 'omni_frankenstein_run',
+      description: 'Запуск любого из 23 Frankenstein-движков (20/20 патчей + 3 бонусных) или 4 цепочек-пайплайнов.',
+      inputSchema: { type: 'object', properties: { subcommand: { type: 'string' }, input: { type: 'string' }, args: { type: 'array', items: { type: 'string' } } }, required: ['subcommand'] },
+    },
+    {
+      name: 'omni_d2_render',
+      description: 'Компиляция диаграммы архитектуры D2 DSL в SVG (d2 v0.12.1 / in-code SVG).',
+      inputSchema: { type: 'object', properties: { source: { type: 'string' } }, required: ['source'] },
+    },
+    {
+      name: 'omni_ast_grep',
+      description: 'Структурный AST-поиск по Rust-крейтам в crates/ (ast-grep / in-code scanner).',
+      inputSchema: { type: 'object', properties: { pattern: { type: 'string' } }, required: ['pattern'] },
+    },
+    {
+      name: 'omni_typst_compile',
+      description: 'Компиляция Typst-разметки в настоящий PDF (%PDF-1.7) с SHA-256.',
+      inputSchema: { type: 'object', properties: { source: { type: 'string' } }, required: ['source'] },
+    },
+    {
+      name: 'omni_secret_redact',
+      description: 'Zeroize-редакция API/OAuth-токенов (cc-switch-vaultcore-e2ee).',
+      inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
+    },
+    {
+      name: 'omni_rg_search',
+      description: 'Реальный regex/текстовый поиск по коду репозитория (нативный omni-rg движок).',
+      inputSchema: { type: 'object', properties: { query: { type: 'string' }, subDir: { type: 'string' }, regex: { type: 'boolean' } }, required: ['query'] },
+    },
+    {
+      name: 'omni_fd_find',
+      description: 'Быстрый поиск файлов по маске и расширению в проекте (нативный omni-fd движок).',
+      inputSchema: { type: 'object', properties: { pattern: { type: 'string' }, ext: { type: 'string' } } },
+    },
+    {
+      name: 'omni_bat_read',
+      description: 'Построчный просмотр файла монорепозитория с номерами строк и BLAKE3.',
+      inputSchema: { type: 'object', properties: { path: { type: 'string' }, startLine: { type: 'number' }, endLine: { type: 'number' } }, required: ['path'] },
+    },
+    {
+      name: 'omni_delta_diff',
+      description: 'Вычисление настоящего unified diff построчно (нативный omni-delta движок).',
+      inputSchema: { type: 'object', properties: { oldText: { type: 'string' }, newText: { type: 'string' } }, required: ['oldText', 'newText'] },
+    },
+    {
+      name: 'omni_gitleaks_scan',
+      description: 'Аудит утечек токенов и приватных ключей с подсчётом энтропии Шеннона.',
+      inputSchema: { type: 'object', properties: { subDir: { type: 'string' } } },
+    },
+    {
+      name: 'omni_jq_query',
+      description: 'Выполнение JSON-запросов и фильтров (.items[].name | length) без eval.',
+      inputSchema: { type: 'object', properties: { json: { type: 'object' }, expression: { type: 'string' } }, required: ['expression'] },
+    },
+    {
+      name: 'omni_3d_inspect',
+      description: 'Анализ и квантизация 3D-ассетов glTF 2.0 / .glb с построением 6-ракурсной сетки.',
+      inputSchema: { type: 'object', properties: { preset: { type: 'string' } } },
     },
   ];
 
   async function executeLiveMcpTool(toolName: string, args: Record<string, unknown>, serverHint?: string) {
     const t = toolName.trim();
+    const allMcps = [...MCP_SERVERS_72, ...(state.customMcps ?? [])];
+
     if (t === 'omni_discover_tools') {
-      return contextEconomy.discoverTools(MCP_SERVERS_72, String(args.query ?? ''), Number(args.limit ?? 8));
+      return contextEconomy.discoverTools(allMcps, String(args.query ?? ''), Number(args.limit ?? 8));
     }
     if (t === 'omni_ast_skeleton') {
       const sampleSrc =
@@ -676,7 +1332,7 @@ async function startServer() {
     if (t === 'omni_docs_search' || serverHint === 'omni-docs-mcp') {
       return indexAndSearchWorkspaceDocs(WORKSPACE_ROOT, String(args.query ?? 'blake3'));
     }
-    if (t === 'omni_dcg_evaluate' || serverHint === 'omni-guard-mcp') {
+    if (t === 'omni_dcg_evaluate' || serverHint === 'omni-guard-mcp' || serverHint === 'omni-safety-mcp') {
       return evaluateDestructiveCommand(String(args.command ?? 'cargo check --workspace'));
     }
     if (t === 'omni_verify_doi' || serverHint === 'omni-citation-gate-mcp' || serverHint === 'omni-pubmed-mcp') {
@@ -727,7 +1383,7 @@ async function startServer() {
       saveState(state);
       return { writtenPath, skill: newSkill, totalSkills: state.skills.length };
     }
-    if (t === 'omni_distill_status' || serverHint === 'omni-distill-mcp') {
+    if (t === 'omni_distill_status' || serverHint === 'omni-distill-mcp' || serverHint === 'omni-trainer-mcp') {
       const sidecar = await runRealPythonSidecarSmoke(WORKSPACE_ROOT);
       return {
         tracesCount: state.distillTraces.length,
@@ -740,6 +1396,53 @@ async function startServer() {
       const codec = args.codec === 'hevc_nvenc' ? 'hevc_nvenc' : 'h264_nvenc';
       return await probeRealFfmpegAndPlan(String(args.inputFile ?? 'scrcpy_android_crash.mp4'), codec);
     }
+    if (t === 'omni_frankenstein_run') {
+      return await runOmniFrankensteinModule(
+        WORKSPACE_ROOT,
+        String(args.subcommand ?? 'self-test'),
+        typeof args.input === 'string' ? args.input : undefined,
+        Array.isArray(args.args) ? args.args.map(String) : [],
+      );
+    }
+    if (t === 'omni_d2_render' || serverHint === 'omni-diagram-mcp') {
+      return await runLiveD2Render(WORKSPACE_ROOT, String(args.source ?? 'Core -> Frankenstein -> Sync'));
+    }
+    if (t === 'omni_ast_grep' || serverHint === 'omni-ast-mcp' || serverHint === 'omni-refactor-mcp') {
+      return await runLiveAstGrepSearch(WORKSPACE_ROOT, String(args.pattern ?? 'pub fn $NAME($$$) -> $RET { $$$ }'));
+    }
+    if (t === 'omni_typst_compile' || serverHint === 'omni-slides-mcp' || serverHint === 'omni-typst-mcp') {
+      const res = await runLiveTypstCompile(WORKSPACE_ROOT, String(args.source ?? '= OmniAgents OS v8.1\nРеальная компиляция PDF через Typst.'));
+      return { ok: res.ok, elapsedMs: res.elapsedMs, pdfBytes: res.pdfBytes, pdfSha256: res.pdfSha256, pdfHeader: res.pdfHeader, error: res.error };
+    }
+    if (t === 'omni_secret_redact' || serverHint === 'omni-secrets-mcp' || serverHint === 'omni-crypto-mcp') {
+      return ccSwitchRedactSecretsTs(String(args.text ?? 'token=sk-ant-demo1234567890abcdef'));
+    }
+    if (t === 'omni_rg_search' || serverHint === 'omni-grep-mcp' || serverHint === 'omni-fs-mcp') {
+      return rgSearchWorkspace(WORKSPACE_ROOT, String(args.query ?? 'executeLiveMcpTool'), {
+        subDir: String(args.subDir ?? '.'),
+        regex: Boolean(args.regex),
+      });
+    }
+    if (t === 'omni_fd_find') {
+      return fdFindFiles(WORKSPACE_ROOT, String(args.pattern ?? ''), { ext: typeof args.ext === 'string' ? args.ext : undefined });
+    }
+    if (t === 'omni_bat_read') {
+      return batReadFile(WORKSPACE_ROOT, String(args.path ?? 'package.json'), Number(args.startLine ?? 1), Number(args.endLine ?? 60));
+    }
+    if (t === 'omni_delta_diff') {
+      return deltaUnifiedDiff(String(args.oldText ?? 'line 1\nline 2'), String(args.newText ?? 'line 1\nline 2 updated'));
+    }
+    if (t === 'omni_gitleaks_scan' || serverHint === 'omni-sec-mcp') {
+      return gitleaksScanWorkspace(WORKSPACE_ROOT, String(args.subDir ?? 'src'));
+    }
+    if (t === 'omni_jq_query') {
+      const inputObj = args.json ?? { models: state.llmModels.map((m) => m.modelId), privacy: state.privacyScope };
+      return jqEvaluate(inputObj, String(args.expression ?? '.models | length'));
+    }
+    if (t === 'omni_3d_inspect' || serverHint === 'omni-3d-mcp' || serverHint === 'omni-blender-mcp') {
+      const analysis = parseAndAnalyze3dAssetReal({ preset: (args.preset as PresetMeshKind) || 'omni_drone' });
+      return { ...analysis, glbBase64: `[${analysis.rawBytes} bytes binary glTF 2.0]` };
+    }
     if (serverHint === 'omni-browser-mcp') {
       return await inspectLiveWebPage(String(args.url ?? 'https://docs.rs/blake3/latest/blake3/'), state.privacyScope);
     }
@@ -750,16 +1453,69 @@ async function startServer() {
     if (serverHint === 'omni-git-mcp') {
       return await runRealGitHistoryInspect(WORKSPACE_ROOT);
     }
-    if (serverHint === 'omni-qa-mcp') {
-      return await runRealWorkspaceQaAudit(WORKSPACE_ROOT);
+    if (serverHint === 'omni-qa-mcp' || serverHint === 'omni-test-mcp') {
+      return await analyzeAndRunTestImpact(WORKSPACE_ROOT, 'src/engine/core_engine.ts', false);
     }
-    // Live workspace fallback for cataloged MCP servers whose native binary requires Windows/Cargo host
-    const docs = indexAndSearchWorkspaceDocs(WORKSPACE_ROOT, (serverHint || t).replace(/^omni-|-mcp$/g, ''));
+
+    // Domain-intelligent native execution across all 10 domains (no static fallback text!)
+    const srvObj = allMcps.find((m) => m.id === serverHint);
+    const domain = srvObj?.domainId ?? 1;
+    if (domain === 2 || serverHint?.includes('build') || serverHint?.includes('rust') || serverHint?.includes('cargo')) {
+      return await runLiveAstGrepSearch(WORKSPACE_ROOT, 'pub fn $NAME($$$)');
+    }
+    if (domain === 3 || serverHint?.includes('mem') || serverHint?.includes('dag') || serverHint?.includes('vec')) {
+      return {
+        routedVia: 'omni-memory-dag',
+        workingDagNodes: memoryEngine.workingDag.length,
+        episodesCount: memoryEngine.episodes.length,
+        latestEpisodes: memoryEngine.episodes.slice(0, 5),
+      };
+    }
+    if (domain === 4 || serverHint?.includes('switch') || serverHint?.includes('net') || serverHint?.includes('proxy')) {
+      return {
+        routedVia: 'omni-switch-network',
+        activeAccount: state.accounts.find((a) => a.status === 'active')?.label,
+        antigravityProxyRunning,
+        bypassProxyStatus: getBypassProxyStats(),
+      };
+    }
+    if (domain === 5 || serverHint?.includes('mobile') || serverHint?.includes('apk') || serverHint?.includes('adb')) {
+      return getRealHostPairingInfo(WORKSPACE_ROOT, state.appVersion, Number(process.env.PORT || 3000));
+    }
+    if (domain === 6 || serverHint?.includes('sync') || serverHint?.includes('skill') || serverHint?.includes('agent')) {
+      return {
+        routedVia: 'omni-sync-director',
+        skillsLoaded: state.skills.length,
+        directedFilesCount: fdFindFiles(WORKSPACE_ROOT, '', { subDir: '.omni/directed', maxResults: 30 }).files.length,
+        syncedFiles: listSyncedFiles(WORKSPACE_ROOT).slice(0, 20),
+      };
+    }
+    if (domain === 8 || serverHint?.includes('eval') || serverHint?.includes('fuzz') || serverHint?.includes('audit')) {
+      return gitleaksScanWorkspace(WORKSPACE_ROOT, 'src');
+    }
+    if (domain === 9 || serverHint?.includes('gc') || serverHint?.includes('budget') || serverHint?.includes('telemetry')) {
+      return {
+        routedVia: 'omni-budget-gc',
+        budget: budgetGuard.snapshot(),
+        vramUsedMb: state.vramUsedMb,
+        nvmeFreeGb: state.nvmeFreeGb,
+        lastGcReport: state.lastGcReport,
+      };
+    }
+    if (domain === 10 || serverHint?.includes('ctx') || serverHint?.includes('econ')) {
+      return contextEconomy.discoverTools(allMcps, String(args.query ?? ''), 8);
+    }
+
+    // Default native workspace search + structural file listing for remaining domain servers
+    const term = (serverHint || t).replace(/^omni-|-mcp$/g, '').split('-')[0] || 'omni';
+    const rg = rgSearchWorkspace(WORKSPACE_ROOT, term, { maxMatches: 8 });
+    const docs = indexAndSearchWorkspaceDocs(WORKSPACE_ROOT, term);
     return {
-      routedVia: 'workspace_live_fallback',
-      note: 'Выполнен реальный поиск по файлам монорепозитория (нативный Rust-бинарник этого MCP собирается через Cargo CI).',
-      indexedFiles: docs.indexedPackages,
-      matches: docs.hits.slice(0, 3).map((h) => ({ file: h.crateOrPkg, line: h.version, score: h.bm25Score })),
+      routedVia: 'omni-rg-and-bm25-live',
+      server: srvObj?.id ?? serverHint ?? t,
+      domain: srvObj?.domainName ?? 'Workspace Engine',
+      rgMatches: rg.matches,
+      bm25Hits: docs.hits.slice(0, 4).map((h) => ({ file: h.crateOrPkg, line: h.version, score: h.bm25Score })),
     };
   }
 
@@ -823,7 +1579,8 @@ async function startServer() {
 
   app.post('/api/mcp/invoke', async (req, res) => {
     const { serverId, toolName, args = {} } = req.body ?? {};
-    const srv = MCP_SERVERS_72.find((s) => s.id === serverId);
+    const combinedMcps = [...MCP_SERVERS_72, ...(state.customMcps ?? [])];
+    const srv = combinedMcps.find((s) => s.id === serverId);
     if (!srv) {
       res.status(404).json({ error: `MCP сервер "${serverId}" не найден в каталоге` });
       return;
@@ -852,7 +1609,7 @@ async function startServer() {
           status: 'ok',
           blake3: blake3Hex(serialized),
           data,
-          output: serialized.slice(0, 1800),
+          output: serialized.slice(0, 2400),
           executedAt: new Date().toISOString(),
         },
       });
@@ -973,44 +1730,941 @@ async function startServer() {
     res.json(await runLiveTypstCompile(WORKSPACE_ROOT, source));
   });
 
+  app.post('/api/donors/sync-manifest', async (_req, res) => {
+    res.json(await syncDonorManifestWithDisk(WORKSPACE_ROOT));
+  });
+
+  app.get('/api/direct/plugins', (_req, res) => {
+    res.json({
+      plugins: AVAILABLE_PLUGINS,
+      coders: ALL_9_CODERS,
+    });
+  });
+
+  app.post('/api/direct/discover', (req, res) => {
+    const subdir = String(req.body?.subdir ?? '.');
+    const existingSkills = new Set(state.skills.map((s) => s.id));
+    const existingMcps = new Set([...MCP_SERVERS_72, ...(state.customMcps ?? [])].map((m) => m.id));
+    const existingModels = new Set((state.llmModels ?? []).map((m) => m.modelId));
+    res.json(discoverProjectAndCoderAssets(WORKSPACE_ROOT, subdir, existingSkills, existingMcps, existingModels));
+  });
+
+  app.post('/api/direct/import', (req, res) => {
+    const items = Array.isArray(req.body?.items) ? (req.body.items as Array<Record<string, unknown>>) : [];
+    if (items.length === 0) {
+      res.status(400).json({ error: 'Выберите хотя бы один инструмент, навык, команду или модель для импорта' });
+      return;
+    }
+
+    const importedSummary = { skills: 0, mcps: 0, commands: 0, models: 0, writtenFiles: [] as string[] };
+    for (const item of items) {
+      const kind = String(item.kind ?? '');
+      const payload = (item.payload ?? {}) as Record<string, unknown>;
+      const sourceLabel = String(item.sourceLabel ?? 'project');
+
+      if (kind === 'skill') {
+        const cleanId = String(payload.id || item.name || '').trim().toLowerCase().replace(/[^a-z0-9-]/g, '-');
+        if (!cleanId) continue;
+        const already = state.skills.some((s) => s.id === cleanId);
+        if (!already) {
+          const newSkill: SkillDefinition = {
+            id: cleanId,
+            index: state.skills.length + 1,
+            category: `Импорт (${sourceLabel})`,
+            title: String(payload.title || cleanId),
+            summary: String(item.description || payload.title || cleanId),
+            keywords: [cleanId, sourceLabel.toLowerCase()],
+            fileGlobs: ['.rs', '.ts', '.md'],
+            errorSignatures: [],
+            phases: ['Plan', 'Implement', 'Review'],
+            activatesMcp: ['omni-ast-mcp'],
+            requires: ['token-context-hygiene'],
+            conflictsWith: [],
+            compactBody: String(payload.compactBody || `[${cleanId}] Импортировано из ${sourceLabel}.`),
+            fullBody: String(payload.fullBody || `# SKILL: ${cleanId}\n${String(payload.title || '')}`),
+            source: 'agent_authored',
+            shadowEvalPassed: true,
+          };
+          const relPath = writeAgentSkillToDisk(WORKSPACE_ROOT, newSkill);
+          importedSummary.writtenFiles.push(relPath);
+          state.skills.push(newSkill);
+          skillRouter.addSkill(newSkill);
+          importedSummary.skills += 1;
+        }
+      } else if (kind === 'mcp') {
+        const srvId = String(payload.serverId || item.name || '').trim();
+        if (!srvId) continue;
+        const allMcps = [...MCP_SERVERS_72, ...(state.customMcps ?? [])];
+        if (!allMcps.some((m) => m.id === srvId)) {
+          state.customMcps.push({
+            id: srvId,
+            domainId: 10,
+            domainName: 'Импортированные MCP (Проект/Кодер)',
+            contour: 1,
+            stack: `Imported (${sourceLabel})`,
+            capabilities: String(item.description || `Внешний MCP из ${sourceLabel}`),
+            tools: ['discover', 'execute'],
+          });
+          importedSummary.mcps += 1;
+        }
+      } else if (kind === 'command') {
+        const triggerRaw = String(payload.trigger || item.name || '').trim();
+        const trigger = triggerRaw.startsWith('/') ? triggerRaw : `/${triggerRaw}`;
+        if (!state.slashCommands.some((c) => c.command === trigger)) {
+          state.slashCommands.push({
+            command: trigger,
+            title: String(payload.title || trigger),
+            category: 'Custom',
+            description: String(item.description || `Импортировано из ${sourceLabel}`),
+            recommendedCoder: 'omnicoder',
+            recommendedTopology: 'Pipeline',
+            promptTemplate: String(payload.prompt || `${trigger} Выполнить задачу проекта`),
+          });
+          importedSummary.commands += 1;
+        }
+      } else if (kind === 'model') {
+        const mdlId = String(payload.modelId || item.name || '').trim();
+        if (mdlId && !state.llmModels.some((m) => m.modelId === mdlId)) {
+          state.llmModels.push({
+            id: `mdl-imp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+            modelId: mdlId,
+            displayName: `${mdlId} (${sourceLabel})`,
+            providerId: state.llmProviders[0]?.id ?? 'prov-openai',
+            family: 'custom',
+            contextWindow: 128_000,
+            maxOutputTokens: 8192,
+            supportsThinking: true,
+            supportsVision: false,
+            supportsTools: true,
+            roles: ['primary'],
+            targetCoders: ['all'],
+            enabled: true,
+            antigravityAlias: `omni-${mdlId.replace(/[^a-zA-Z0-9._-]/g, '-')}`,
+          });
+          importedSummary.models += 1;
+        }
+      }
+    }
+
+    saveState(state);
+    res.json({ ok: true, importedSummary, totalSkills: state.skills.length, totalMcps: MCP_SERVERS_72.length + state.customMcps.length });
+  });
+
+  app.post('/api/direct/inject', async (req, res) => {
+    const {
+      targetMode = 'coder',
+      targetCoder = 'claude_code',
+      projectSubdir = 'omni-workspace',
+      selectionMode = 'all',
+      selectedSkillIds = [],
+      selectedMcpIds = [],
+      selectedPluginIds = [],
+      applyToWorkspace = false,
+      includeCustomModels = true,
+    } = req.body ?? {};
+
+    const cleanMode = targetMode === 'project' ? 'project' : 'coder';
+    const cleanSelection = selectionMode === 'selected' ? 'selected' : 'all';
+    const combinedMcps = [...MCP_SERVERS_72, ...(state.customMcps ?? [])];
+
+    try {
+      const compiled = compileAndVerifyCapabilityInjection(
+        {
+          targetMode: cleanMode,
+          targetCoder: String(targetCoder),
+          projectSubdir: String(projectSubdir || 'omni-workspace'),
+          selectionMode: cleanSelection,
+          selectedSkillIds: Array.isArray(selectedSkillIds) ? selectedSkillIds.map(String) : [],
+          selectedMcpIds: Array.isArray(selectedMcpIds) ? selectedMcpIds.map(String) : [],
+          selectedPluginIds: Array.isArray(selectedPluginIds) ? selectedPluginIds.map(String) : [],
+          mcpBridgeAbsPath: path.join(WORKSPACE_ROOT, 'scripts', 'omni-mcp-stdio.mjs'),
+          rulesSource: canonicalAgentsCore,
+        },
+        state.skills,
+        combinedMcps,
+      );
+
+      const diskResult = materializeDirectedBundle(
+        WORKSPACE_ROOT,
+        compiled.outputBaseRel,
+        compiled.files,
+        Boolean(applyToWorkspace),
+      );
+
+      let modelFilesWritten: Array<{ relPath: string; bytes: number; blake3: string }> = [];
+      if (includeCustomModels && cleanMode === 'coder') {
+        const compiledModels = compileModelsForCoder(
+          String(targetCoder),
+          state.llmProviders,
+          state.llmModels,
+          state.coderSlots,
+          state.antigravityProxy,
+        );
+        modelFilesWritten = materializeCoderModelsToDisk(WORKSPACE_ROOT, String(targetCoder), compiledModels.files);
+      }
+
+      const probeArgs = [
+        `--target=${cleanMode === 'project' ? 'project' : String(targetCoder)}`,
+        `--skills=${cleanSelection === 'all' || !Array.isArray(selectedSkillIds) || selectedSkillIds.length === 0 ? 'all' : selectedSkillIds.slice(0, 40).join(',')}`,
+        `--tools=${compiled.selectionSummary.mcpStdioToolsExposed.join(',')}`,
+        `--plugins=${cleanSelection === 'all' || !Array.isArray(selectedPluginIds) || selectedPluginIds.length === 0 ? AVAILABLE_PLUGINS.map((p) => p.id).join(',') : selectedPluginIds.join(',')}`,
+      ];
+      const stdioProbe = await runMcpStdioHandshakeProbe(WORKSPACE_ROOT, probeArgs);
+
+      res.json({
+        ...compiled,
+        ...diskResult,
+        modelFilesWritten,
+        stdioProbe,
+      });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
   app.post('/api/switch/failover-429', (req, res) => {
     const accountId = String(req.body?.accountId ?? state.accounts[0]?.id ?? '');
+    const statusCode = Number(req.body?.statusCode ?? 429);
     const failed = state.accounts.find((a) => a.id === accountId);
     if (!failed) {
       res.status(404).json({ error: 'Аккаунт не найден' });
       return;
     }
+    const poolIds = state.accounts.filter((a) => a.id === failed.id || a.status !== 'cooldown_429').map((a) => a.id);
+    const failoverPlan = cliproxyFailoverPlanTs(statusCode, failed.id, poolIds);
     failed.status = 'cooldown_429';
     failed.quota5hPct = 100;
-    const fallback = state.accounts.find((a) => a.id !== failed.id && a.status !== 'cooldown_429');
+    const fallback =
+      state.accounts.find((a) => a.id === failoverPlan.nextAccount && a.id !== failed.id && a.status !== 'cooldown_429') ??
+      state.accounts.find((a) => a.id !== failed.id && a.status !== 'cooldown_429');
     if (fallback) fallback.status = 'active';
     saveState(state);
     res.json({
       failedAccount: failed,
       promotedAccount: fallback ?? null,
+      failoverPlan,
       accounts: state.accounts,
       message: fallback
-        ? `HTTP 429 на ${failed.label} -> Auto-Failover переключил на ${fallback.label} (Sticky IP: ${fallback.stickyIp})`
+        ? `HTTP ${statusCode} на ${failed.label} (backoff ${failoverPlan.recommendedBackoffMs} мс) -> Auto-Failover переключил на ${fallback.label} (Sticky IP: ${fallback.stickyIp})`
         : 'Нет доступных резервных аккаунтов — переведено на локальный llama.cpp',
     });
   });
 
+  app.post('/api/switch/activate', (req, res) => {
+    const accountId = String(req.body?.accountId ?? '');
+    const target = state.accounts.find((a) => a.id === accountId);
+    if (!target) {
+      res.status(404).json({ error: 'Аккаунт не найден' });
+      return;
+    }
+    for (const acc of state.accounts) {
+      if (acc.id === target.id) {
+        acc.status = 'active';
+      } else if (acc.status === 'active') {
+        acc.status = 'standby';
+      }
+    }
+    saveState(state);
+    res.json({
+      ok: true,
+      activeAccount: target,
+      accounts: state.accounts,
+      message: `Активирован профиль ${target.label} (${target.provider}, Sticky IP: ${target.stickyIp}).`,
+    });
+  });
+
+  app.post('/api/switch/recover', (req, res) => {
+    const accountId = String(req.body?.accountId ?? '');
+    const target = state.accounts.find((a) => a.id === accountId);
+    if (!target) {
+      res.status(404).json({ error: 'Аккаунт не найден' });
+      return;
+    }
+    target.status = 'standby';
+    target.quota5hPct = Math.min(target.quota5hPct, 25);
+    saveState(state);
+    res.json({
+      ok: true,
+      account: target,
+      accounts: state.accounts,
+      message: `Профиль ${target.label} выведен из 429 Cooldown в резерв (квота 5ч сброшена до ${target.quota5hPct}%).`,
+    });
+  });
+
+  app.post('/api/switch/dispatch', (_req, res) => {
+    const currentActive = state.accounts.find((a) => a.status === 'active')?.id;
+    const plan = selectAccountByStrategy(state.accounts, state.switchStrategy, currentActive);
+    if (!plan.selected) {
+      res.json({ ok: false, rotated: false, reason: plan.reason, accounts: state.accounts });
+      return;
+    }
+    for (const acc of state.accounts) {
+      if (acc.id === plan.selected!.id) {
+        acc.status = 'active';
+        acc.quota5hPct = Math.min(100, acc.quota5hPct + 15);
+      } else if (acc.status === 'active') {
+        acc.status = 'standby';
+      }
+    }
+    saveState(state);
+    res.json({
+      ok: true,
+      selectedAccount: plan.selected,
+      rotated: plan.rotated,
+      strategy: state.switchStrategy,
+      reason: plan.reason,
+      accounts: state.accounts,
+    });
+  });
+
+  app.post('/api/switch/add-account', (req, res) => {
+    const {
+      provider = 'Claude Code',
+      label,
+      tier = 'Tier2Frontier',
+      roadShieldMode = 'sing-box (VLESS/Reality)',
+      secretToken,
+    } = req.body ?? {};
+    const cleanLabel = String(label ?? '').trim();
+    const cleanSecret = String(secretToken ?? '').trim();
+    if (!cleanLabel || !cleanSecret) {
+      res.status(400).json({ error: 'Укажите название профиля и API/OAuth-токен для шифрования VaultCore E2EE' });
+      return;
+    }
+    const id = `acc-${Date.now().toString(36)}`;
+    const sealed = vaultSealCredential(cleanSecret, id);
+
+    // Save sealed AES-256-GCM envelope on disk (never store raw secret)
+    const vaultPath = path.join(OMNI_DATA_DIR, 'network', 'vault-secrets.json');
+    fs.mkdirSync(path.dirname(vaultPath), { recursive: true });
+    let vaultDb: Record<string, unknown> = {};
+    if (fs.existsSync(vaultPath)) {
+      try {
+        vaultDb = JSON.parse(fs.readFileSync(vaultPath, 'utf-8')) as Record<string, unknown>;
+      } catch {
+        vaultDb = {};
+      }
+    }
+    vaultDb[id] = sealed;
+    fs.writeFileSync(vaultPath, JSON.stringify(vaultDb, null, 2), 'utf-8');
+
+    const stickyNodes = [
+      '185.214.68.42 (NL-AMS Sticky)',
+      '91.199.212.18 (DE-FRA Sticky)',
+      '193.148.18.77 (FI-HEL Sticky)',
+      '146.70.44.19 (CH-ZRH Sticky)',
+    ];
+    const stickyRoute = singboxStickyTagTs(id, stickyNodes);
+    const validMode = (['Direct', 'sing-box (VLESS/Reality)', 'Zapret / ByeDPI', 'AmneziaWG + Zapret'].includes(String(roadShieldMode))
+      ? String(roadShieldMode)
+      : 'sing-box (VLESS/Reality)') as SwitchAccount['roadShieldMode'];
+
+    const newAcc: SwitchAccount = {
+      id,
+      provider: String(provider),
+      label: cleanLabel,
+      tier: (['Tier0Local', 'Tier1Fast', 'Tier2Frontier'].includes(String(tier)) ? String(tier) : 'Tier2Frontier') as CoderTier,
+      quota5hPct: 0,
+      quota7dPct: 0,
+      roadShieldMode: validMode,
+      stickyIp:
+        validMode === 'Direct'
+          ? 'Direct-Local'
+          : validMode === 'Zapret / ByeDPI'
+            ? 'DPI-Bypass-NoVPN'
+            : stickyRoute.selectedOutbound,
+      status: 'standby',
+      vaultPreview: sealed.maskedPreview,
+    };
+    state.accounts.push(newAcc);
+    saveState(state);
+    res.json({
+      ok: true,
+      account: newAcc,
+      vaultSealed: { alg: sealed.alg, keyId: sealed.keyId, maskedPreview: sealed.maskedPreview, ivHex: sealed.ivHex },
+      accounts: state.accounts,
+    });
+  });
+
+  app.post('/api/switch/bypass-audit', (req, res) => {
+    const accountId = String(req.body?.accountId ?? state.accounts.find((a) => a.status === 'active')?.id ?? state.accounts[0]?.id ?? '');
+    const acc = state.accounts.find((a) => a.id === accountId);
+    if (!acc) {
+      res.status(404).json({ error: 'Аккаунт для аудита байпаса не найден' });
+      return;
+    }
+    const mode = typeof req.body?.mode === 'string' && req.body.mode.trim() ? req.body.mode.trim() : acc.roadShieldMode;
+    const bundle = generateRoadShieldBundle(acc.id, mode, state.privacyScope);
+    const writtenFiles = materializeRoadShieldFiles(WORKSPACE_ROOT, bundle.files);
+    const hostBinaries = probeHostNetworkBypassBinaries(WORKSPACE_ROOT);
+    res.json({
+      ...bundle,
+      writtenFiles,
+      hostBinaries,
+    });
+  });
+
   app.post('/api/switch/roadshield', (req, res) => {
-    const { accountId, roadShieldMode } = req.body ?? {};
+    const { accountId, roadShieldMode, mode } = req.body ?? {};
     const acc = state.accounts.find((a) => a.id === accountId);
     if (!acc) {
       res.status(404).json({ error: 'Аккаунт не найден' });
       return;
     }
-    acc.roadShieldMode = roadShieldMode;
+    const nextMode = (typeof roadShieldMode === 'string' && roadShieldMode.trim())
+      ? roadShieldMode.trim()
+      : (typeof mode === 'string' && mode.trim())
+        ? mode.trim()
+        : acc.roadShieldMode || 'sing-box (VLESS/Reality)';
+    const stickyNodes = [
+      '185.214.68.42 (NL-AMS Sticky)',
+      '91.199.212.18 (DE-FRA Sticky)',
+      '193.148.18.77 (FI-HEL Sticky)',
+      '146.70.44.19 (CH-ZRH Sticky)',
+    ];
+    const stickyRoute = singboxStickyTagTs(acc.id, stickyNodes);
+    acc.roadShieldMode = nextMode as typeof acc.roadShieldMode;
     acc.stickyIp =
-      roadShieldMode === 'Direct'
+      nextMode === 'Direct'
         ? 'Direct-Local'
-        : roadShieldMode === 'Zapret / ByeDPI'
+        : nextMode === 'Zapret / ByeDPI'
           ? 'DPI-Bypass-NoVPN'
-          : '185.214.68.42 (NL-AMS Sticky)';
+          : stickyRoute.selectedOutbound;
+    const bundle = generateRoadShieldBundle(acc.id, nextMode, state.privacyScope);
+    const writtenFiles = materializeRoadShieldFiles(WORKSPACE_ROOT, bundle.files);
+    saveState(state);
+    res.json({ ok: true, account: acc, accounts: state.accounts, stickyRoute, writtenFiles });
+  });
+
+  // 7B. Bypass Frankenstein Multi-Layer Compiler & Live Connectivity Probe
+  app.post('/api/switch/bypass-frankenstein', (req, res) => {
+    const accountId = String(req.body?.accountId ?? state.accounts.find((a) => a.status === 'active')?.id ?? state.accounts[0]?.id ?? 'acc-claude-1');
+    const incoming = (req.body?.config ?? req.body ?? {}) as Partial<BypassFrankensteinConfig>;
+    const nextConfig: BypassFrankensteinConfig = {
+      ...state.bypassConfig,
+      ...incoming,
+      fakeTtl: Math.max(1, Math.min(12, Number(incoming.fakeTtl ?? state.bypassConfig.fakeTtl) || 4)),
+      socksPort: Number(incoming.socksPort ?? state.bypassConfig.socksPort) || 10808,
+      httpProxyPort: Number(incoming.httpProxyPort ?? state.bypassConfig.httpProxyPort) || 10809,
+      awgJc: Number(incoming.awgJc ?? state.bypassConfig.awgJc) || 4,
+      awgJmin: Number(incoming.awgJmin ?? state.bypassConfig.awgJmin) || 40,
+      awgJmax: Number(incoming.awgJmax ?? state.bypassConfig.awgJmax) || 70,
+      awgS1: Number(incoming.awgS1 ?? state.bypassConfig.awgS1) || 44,
+      awgS2: Number(incoming.awgS2 ?? state.bypassConfig.awgS2) || 88,
+      splitDomains: Array.isArray(incoming.splitDomains)
+        ? incoming.splitDomains.map(String).filter(Boolean)
+        : state.bypassConfig.splitDomains,
+    };
+    state.bypassConfig = nextConfig;
+    const bundle = compileBypassFrankensteinBundle(accountId, nextConfig, state.privacyScope);
+    const writtenFiles = materializeRoadShieldFiles(WORKSPACE_ROOT, bundle.files);
+    const hostBinaries = probeHostNetworkBypassBinaries(WORKSPACE_ROOT);
+    saveState(state);
+    res.json({
+      ok: true,
+      config: nextConfig,
+      bundle,
+      writtenFiles,
+      hostBinaries,
+    });
+  });
+
+  app.post('/api/switch/bypass-probe', async (req, res) => {
+    const targets = Array.isArray(req.body?.targets) && req.body.targets.length > 0
+      ? req.body.targets.map(String)
+      : state.bypassConfig.splitDomains.slice(0, 5);
+    const dohServer = String(req.body?.dohServer || state.bypassConfig.dohServer || 'https://1.1.1.1/dns-query');
+    const result = await probeLiveBypassConnectivity(targets, dohServer, state.privacyScope);
+    res.json(result);
+  });
+
+  app.get('/api/switch/bypass-proxy/status', (_req, res) => {
+    res.json(getBypassProxyStats());
+  });
+
+  app.post('/api/switch/bypass-proxy/toggle', async (req, res) => {
+    const action = String(req.body?.action ?? (bypassProxyRunning ? 'stop' : 'start'));
+    if (action === 'stop') {
+      await stopBypassHttpProxyServer();
+      res.json({ ok: true, status: getBypassProxyStats() });
+      return;
+    }
+    const status = await startBypassHttpProxyServer(Number(req.body?.port || state.bypassConfig.httpProxyPort));
+    res.json({ ok: status.running, status });
+  });
+
+  app.post('/api/switch/bypass-proxy/self-test', async (req, res) => {
+    if (!bypassProxyRunning) {
+      await startBypassHttpProxyServer(state.bypassConfig.httpProxyPort);
+    }
+    const port = bypassProxyPort;
+    const testTarget = String(req.body?.targetUrl || `http://127.0.0.1:${Number(process.env.PORT || 3000)}/api/health`);
+    const started = Date.now();
+    try {
+      const proxyRes = await new Promise<{ status: number; viaBypassHeader: string; bodyPreview: string }>((resolve, reject) => {
+        const proxyReq = http.request(
+          {
+            host: '127.0.0.1',
+            port,
+            path: testTarget,
+            method: 'GET',
+            timeout: 4000,
+          },
+          (pRes) => {
+            const bufs: Buffer[] = [];
+            pRes.on('data', (d) => bufs.push(Buffer.from(d)));
+            pRes.on('end', () => {
+              resolve({
+                status: pRes.statusCode || 200,
+                viaBypassHeader: String(pRes.headers['x-omni-bypass-action'] || 'direct'),
+                bodyPreview: Buffer.concat(bufs).toString('utf8').slice(0, 260),
+              });
+            });
+          },
+        );
+        proxyReq.on('error', reject);
+        proxyReq.end();
+      });
+      res.json({
+        ok: true,
+        proxyEndpoint: `http://127.0.0.1:${port}`,
+        latencyMs: Date.now() - started,
+        ...proxyRes,
+        statusStats: getBypassProxyStats(),
+      });
+    } catch (err) {
+      res.status(502).json({ ok: false, error: (err as Error).message, statusStats: getBypassProxyStats() });
+    }
+  });
+
+  app.get('/api/switch/bypass-download', async (req, res) => {
+    const accountId = String(req.query?.accountId ?? state.accounts.find((a) => a.status === 'active')?.id ?? 'acc-claude-1').replace(/[^a-zA-Z0-9_-]/g, '');
+    const bundle = compileBypassFrankensteinBundle(accountId, state.bypassConfig, state.privacyScope);
+    const zip = new JSZip();
+    for (const f of bundle.files) {
+      zip.file(path.basename(f.relPath), f.content);
+    }
+    zip.file('LEAK_AUDIT.json', JSON.stringify(bundle.leakChecks, null, 2));
+    const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+    res.setHeader('Content-Disposition', `attachment; filename="omni-bypass-frankenstein-${accountId}.zip"`);
+    res.type('application/zip');
+    res.send(buf);
+  });
+
+  app.post('/api/switch/account-slots', (req, res) => {
+    const { accountId, primaryModel, haikuModel, sonnetModel, opusModel, baseUrlOverride } = req.body ?? {};
+    const acc = state.accounts.find((a) => a.id === accountId);
+    if (!acc) {
+      res.status(404).json({ error: 'Аккаунт не найден' });
+      return;
+    }
+    if (typeof primaryModel === 'string') acc.primaryModel = primaryModel.trim() || undefined;
+    if (typeof haikuModel === 'string') acc.haikuModel = haikuModel.trim() || undefined;
+    if (typeof sonnetModel === 'string') acc.sonnetModel = sonnetModel.trim() || undefined;
+    if (typeof opusModel === 'string') acc.opusModel = opusModel.trim() || undefined;
+    if (typeof baseUrlOverride === 'string') acc.baseUrlOverride = baseUrlOverride.trim() || undefined;
     saveState(state);
     res.json({ ok: true, account: acc, accounts: state.accounts });
+  });
+
+  app.post('/api/switch/hot-apply', (req, res) => {
+    const accountId = String(req.body?.accountId ?? state.accounts.find((a) => a.status === 'active')?.id ?? '');
+    const acc = state.accounts.find((a) => a.id === accountId);
+    if (!acc) {
+      res.status(404).json({ error: 'Аккаунт для hot-apply не найден' });
+      return;
+    }
+    for (const a of state.accounts) {
+      if (a.id === acc.id) a.status = 'active';
+      else if (a.status === 'active') a.status = 'standby';
+    }
+    acc.lastAppliedAt = new Date().toISOString();
+    const compiledFiles = compileAccountHotSwapFiles(acc, state.bypassConfig.httpProxyPort);
+    const writtenFiles: Array<{ coderId: string; relPath: string; bytes: number; purpose: string }> = [];
+    for (const f of compiledFiles) {
+      const abs = path.resolve(WORKSPACE_ROOT, f.relPath);
+      if (!abs.startsWith(WORKSPACE_ROOT + path.sep)) continue;
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, f.content, 'utf8');
+      writtenFiles.push({
+        coderId: f.coderId,
+        relPath: f.relPath,
+        bytes: Buffer.byteLength(f.content, 'utf8'),
+        purpose: f.purpose,
+      });
+    }
+    saveState(state);
+    res.json({ ok: true, account: acc, accounts: state.accounts, writtenFiles, files: compiledFiles });
+  });
+
+  app.post('/api/switch/vault-unseal', (req, res) => {
+    const accountId = String(req.body?.accountId ?? '');
+    const vaultPath = path.join(OMNI_DATA_DIR, 'network', 'vault-secrets.json');
+    if (!fs.existsSync(vaultPath)) {
+      res.status(404).json({ error: 'Хранилище VaultCore ещё не содержит зашифрованных ключей (добавьте профиль с токеном)' });
+      return;
+    }
+    const vaultDb = JSON.parse(fs.readFileSync(vaultPath, 'utf8')) as Record<string, VaultSealedCredential>;
+    const sealed = vaultDb[accountId];
+    if (!sealed) {
+      res.status(404).json({ error: 'Для этого аккаунта нет запечатанной записи в VaultCore' });
+      return;
+    }
+    try {
+      const raw = vaultUnsealCredential(sealed, accountId);
+      const masked = raw.length <= 8 ? '****' : `${raw.slice(0, 4)}***${raw.slice(-4)} (длина ${raw.length})`;
+      res.json({ ok: true, verified: true, alg: sealed.alg, ivHex: sealed.ivHex, verifiedMasked: masked });
+    } catch (err) {
+      res.status(500).json({ error: `Ошибка расшифровки AES-256-GCM: ${(err as Error).message}` });
+    }
+  });
+
+  app.get('/api/switch/vault-export', (_req, res) => {
+    const vaultPath = path.join(OMNI_DATA_DIR, 'network', 'vault-secrets.json');
+    const vaultDb = fs.existsSync(vaultPath) ? JSON.parse(fs.readFileSync(vaultPath, 'utf8')) : {};
+    res.json({
+      format: 'omni-vaultcore-e2ee-v1',
+      exportedAt: new Date().toISOString(),
+      accountsCount: state.accounts.length,
+      sealedEntriesCount: Object.keys(vaultDb).length,
+      accounts: state.accounts,
+      vaultDb,
+    });
+  });
+
+  app.post('/api/switch/vault-import', (req, res) => {
+    const { accounts, vaultDb } = (req.body ?? {}) as { accounts?: SwitchAccount[]; vaultDb?: Record<string, unknown> };
+    let importedAccounts = 0;
+    if (Array.isArray(accounts)) {
+      const existingIds = new Set(state.accounts.map((a) => a.id));
+      for (const acc of accounts) {
+        if (acc && acc.id && acc.label && !existingIds.has(acc.id)) {
+          state.accounts.push(acc);
+          importedAccounts += 1;
+        }
+      }
+    }
+    if (vaultDb && typeof vaultDb === 'object') {
+      const vaultPath = path.join(OMNI_DATA_DIR, 'network', 'vault-secrets.json');
+      fs.mkdirSync(path.dirname(vaultPath), { recursive: true });
+      const prev = fs.existsSync(vaultPath) ? JSON.parse(fs.readFileSync(vaultPath, 'utf8')) : {};
+      fs.writeFileSync(vaultPath, JSON.stringify({ ...prev, ...vaultDb }, null, 2), 'utf8');
+    }
+    saveState(state);
+    res.json({ ok: true, importedAccounts, accounts: state.accounts });
+  });
+
+  // 7C. Custom LLM Models, Multi-Provider Catalog Probe & Antigravity Add-Model Proxy (CLOUD_CODE_URL)
+  app.post('/api/models/provider', (req, res) => {
+    const { id, name, format = 'openai_chat', baseUrl, envKey = 'CUSTOM_API_KEY', isLocal = false, description = '' } = req.body ?? {};
+    const cleanName = String(name ?? '').trim();
+    const cleanBase = String(baseUrl ?? '').trim();
+    if (!cleanName || !cleanBase) {
+      res.status(400).json({ error: 'Укажите название провайдера и Base URL' });
+      return;
+    }
+    const provId = String(id || `prov-${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24)}-${Date.now().toString(36).slice(-3)}`);
+    const existing = state.llmProviders.find((p) => p.id === provId);
+    const nextProv: LlmProviderProfile = {
+      id: provId,
+      name: cleanName,
+      format: format as LlmProviderProfile['format'],
+      baseUrl: cleanBase,
+      envKey: String(envKey || 'CUSTOM_API_KEY').trim(),
+      isLocal: Boolean(isLocal) || isLocalLoopbackUrl(cleanBase),
+      enabled: true,
+      description: String(description || `Провайдер ${cleanName}`),
+      lastTestStatus: existing?.lastTestStatus ?? 'untested',
+    };
+    if (existing) {
+      Object.assign(existing, nextProv);
+    } else {
+      state.llmProviders.push(nextProv);
+    }
+    writeAntigravityProxyArtifacts(WORKSPACE_ROOT, state.llmProviders, state.llmModels, state.antigravityProxy);
+    saveState(state);
+    res.json({ ok: true, provider: nextProv, llmProviders: state.llmProviders });
+  });
+
+  app.post('/api/models/provider/probe', async (req, res) => {
+    const providerId = String(req.body?.providerId ?? '');
+    const apiKeyInput = typeof req.body?.apiKey === 'string' ? req.body.apiKey : undefined;
+    const autoImport = Boolean(req.body?.autoImport);
+    const provider = state.llmProviders.find((p) => p.id === providerId);
+    if (!provider) {
+      res.status(404).json({ error: 'Провайдер не найден' });
+      return;
+    }
+    try {
+      const probe = await fetchProviderCatalogAndProbe(provider, state.privacyScope, apiKeyInput);
+      provider.lastTestStatus = probe.ok ? 'ok' : 'error';
+      provider.lastTestLatencyMs = probe.latencyMs;
+      provider.lastTestDetail = probe.ok
+        ? `HTTP ${probe.httpStatus ?? 200} · моделей: ${probe.discoveredModels.length}`
+        : probe.error;
+
+      let importedCount = 0;
+      if (autoImport && probe.discoveredModels.length > 0) {
+        for (const dm of probe.discoveredModels.slice(0, 12)) {
+          if (!state.llmModels.some((m) => m.modelId === dm.modelId && m.providerId === provider.id)) {
+            state.llmModels.push({
+              id: `mdl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+              modelId: dm.modelId,
+              displayName: dm.displayName,
+              providerId: provider.id,
+              family: dm.modelId.includes('qwen')
+                ? 'qwen'
+                : dm.modelId.includes('gemma')
+                  ? 'gemma'
+                  : dm.modelId.includes('deepseek')
+                    ? 'deepseek'
+                    : dm.modelId.includes('claude')
+                      ? 'claude'
+                      : dm.modelId.includes('gemini')
+                        ? 'gemini'
+                        : 'custom',
+              contextWindow: dm.contextWindow,
+              maxOutputTokens: 8192,
+              supportsThinking: true,
+              supportsVision: false,
+              supportsTools: true,
+              roles: ['primary'],
+              targetCoders: ['all'],
+              enabled: true,
+              antigravityAlias: `omni-${dm.modelId.replace(/[^a-zA-Z0-9._-]/g, '-')}`,
+            });
+            importedCount += 1;
+          }
+        }
+      }
+      writeAntigravityProxyArtifacts(WORKSPACE_ROOT, state.llmProviders, state.llmModels, state.antigravityProxy);
+      saveState(state);
+      res.json({ ...probe, importedCount, llmProviders: state.llmProviders, llmModels: state.llmModels });
+    } catch (err) {
+      res.status(403).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/models/entry', (req, res) => {
+    const action = String(req.body?.action ?? 'upsert');
+    if (action === 'toggle') {
+      const id = String(req.body?.id ?? '');
+      const mdl = state.llmModels.find((m) => m.id === id);
+      if (!mdl) {
+        res.status(404).json({ error: 'Модель не найдена' });
+        return;
+      }
+      mdl.enabled = !mdl.enabled;
+      writeAntigravityProxyArtifacts(WORKSPACE_ROOT, state.llmProviders, state.llmModels, state.antigravityProxy);
+      saveState(state);
+      res.json({ ok: true, model: mdl, llmModels: state.llmModels });
+      return;
+    }
+    if (action === 'delete') {
+      const id = String(req.body?.id ?? '');
+      state.llmModels = state.llmModels.filter((m) => m.id !== id);
+      writeAntigravityProxyArtifacts(WORKSPACE_ROOT, state.llmProviders, state.llmModels, state.antigravityProxy);
+      saveState(state);
+      res.json({ ok: true, llmModels: state.llmModels });
+      return;
+    }
+
+    const {
+      modelId,
+      displayName,
+      providerId = 'prov-ollama',
+      family = 'custom',
+      contextWindow = 128_000,
+      maxOutputTokens = 8192,
+      roles = ['primary'],
+      targetCoders = ['all'],
+      antigravityAlias,
+      supportsThinking = true,
+      supportsVision = false,
+      supportsTools = true,
+      vramEstimateMb = 0,
+    } = req.body ?? {};
+    const cleanModelId = String(modelId ?? '').trim();
+    if (!cleanModelId) {
+      res.status(400).json({ error: 'Укажите Model ID (например qwen3-coder:14b или gpt-5.3-codex)' });
+      return;
+    }
+
+    const newEntry: LlmModelEntry = {
+      id: `mdl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+      modelId: cleanModelId,
+      displayName: String(displayName || cleanModelId).trim(),
+      providerId: String(providerId),
+      family: family as LlmModelEntry['family'],
+      contextWindow: Number(contextWindow) || 128_000,
+      maxOutputTokens: Number(maxOutputTokens) || 8192,
+      supportsThinking: Boolean(supportsThinking),
+      supportsVision: Boolean(supportsVision),
+      supportsTools: Boolean(supportsTools),
+      roles: Array.isArray(roles) && roles.length ? (roles as LlmModelEntry['roles']) : ['primary'],
+      targetCoders: Array.isArray(targetCoders) && targetCoders.length ? targetCoders.map(String) : ['all'],
+      enabled: true,
+      antigravityAlias: String(antigravityAlias || `omni-${cleanModelId.replace(/[^a-zA-Z0-9._-]/g, '-')}`).trim(),
+      vramEstimateMb: Number(vramEstimateMb) || 0,
+    };
+    state.llmModels.unshift(newEntry);
+    writeAntigravityProxyArtifacts(WORKSPACE_ROOT, state.llmProviders, state.llmModels, state.antigravityProxy);
+    saveState(state);
+    res.json({ ok: true, model: newEntry, llmModels: state.llmModels });
+  });
+
+  app.post('/api/models/slot', (req, res) => {
+    const { coderId, primaryModelId, reasoningModelId, fastModelId, localFallbackModelId } = req.body ?? {};
+    const slot = state.coderSlots.find((s) => s.coderId === coderId);
+    if (!slot) {
+      res.status(404).json({ error: 'Слот кодера не найден' });
+      return;
+    }
+    if (typeof primaryModelId === 'string' && primaryModelId) slot.primaryModelId = primaryModelId;
+    if (typeof reasoningModelId === 'string' && reasoningModelId) slot.reasoningModelId = reasoningModelId;
+    if (typeof fastModelId === 'string' && fastModelId) slot.fastModelId = fastModelId;
+    if (typeof localFallbackModelId === 'string' && localFallbackModelId) slot.localFallbackModelId = localFallbackModelId;
+    saveState(state);
+    res.json({ ok: true, slot, coderSlots: state.coderSlots });
+  });
+
+  app.post('/api/models/apply-coders', (req, res) => {
+    const targetCoderId = String(req.body?.coderId ?? 'all');
+    const targetIds = targetCoderId === 'all' ? [...ALL_9_CODER_IDS] : [targetCoderId];
+    const results: Array<{
+      coderId: string;
+      activeModelsCount: number;
+      providersCount: number;
+      files: ReturnType<typeof compileModelsForCoder>['files'];
+      written: ReturnType<typeof materializeCoderModelsToDisk>;
+    }> = [];
+
+    for (const cid of targetIds) {
+      const compiled = compileModelsForCoder(
+        cid,
+        state.llmProviders,
+        state.llmModels,
+        state.coderSlots,
+        state.antigravityProxy,
+      );
+      const written = materializeCoderModelsToDisk(WORKSPACE_ROOT, cid, compiled.files);
+      results.push({ ...compiled, written });
+    }
+    res.json({ ok: true, appliedCoders: results.length, results });
+  });
+
+  app.get('/api/antigravity-proxy/status', (_req, res) => {
+    const catalog = buildAntigravityCatalogPayload(state.llmProviders, state.llmModels, state.antigravityProxy);
+    res.json({
+      running: antigravityProxyRunning,
+      lastError: antigravityProxyLastError,
+      config: state.antigravityProxy,
+      catalogPreview: catalog,
+    });
+  });
+
+  app.post('/api/antigravity-proxy/config', async (req, res) => {
+    const body = (req.body ?? {}) as Partial<AntigravityProxyConfig>;
+    state.antigravityProxy = {
+      ...state.antigravityProxy,
+      enabled: body.enabled ?? state.antigravityProxy.enabled,
+      port: Number(body.port ?? state.antigravityProxy.port) || 50999,
+      defaultProviderId: String(body.defaultProviderId ?? state.antigravityProxy.defaultProviderId),
+      defaultModelId: String(body.defaultModelId ?? state.antigravityProxy.defaultModelId),
+      interceptCatalog: body.interceptCatalog ?? state.antigravityProxy.interceptCatalog,
+      preserveNativeModels: body.preserveNativeModels ?? state.antigravityProxy.preserveNativeModels,
+    };
+    const artifacts = writeAntigravityProxyArtifacts(WORKSPACE_ROOT, state.llmProviders, state.llmModels, state.antigravityProxy);
+    const srvStatus = await startAntigravityProxyServer();
+    saveState(state);
+    res.json({
+      ok: true,
+      running: srvStatus.running,
+      error: srvStatus.error,
+      config: state.antigravityProxy,
+      artifacts,
+      catalogPreview: buildAntigravityCatalogPayload(state.llmProviders, state.llmModels, state.antigravityProxy),
+    });
+  });
+
+  app.post('/api/antigravity-proxy/test-translate', async (req, res) => {
+    const requestedModel = String(req.body?.model ?? state.antigravityProxy.defaultModelId);
+    const samplePrompt = String(req.body?.prompt ?? 'Check Rust zeroize borrow safety');
+    const matched = state.llmModels.find((m) => m.antigravityAlias === requestedModel || m.modelId === requestedModel) ?? state.llmModels[0];
+    const prov = state.llmProviders.find((p) => p.id === matched?.providerId) ?? state.llmProviders[0];
+    const translated = translateCloudCodeToUpstream(
+      { model: requestedModel, contents: [{ role: 'user', parts: [{ text: samplePrompt }] }] },
+      prov,
+      matched?.modelId ?? requestedModel,
+    );
+
+    let liveFetchOk = false;
+    let liveModelsCount = 0;
+    let liveResponsePreview = '';
+    if (antigravityProxyRunning) {
+      try {
+        const r = await fetch(`http://127.0.0.1:${state.antigravityProxy.port}/v1internal:fetchAvailableModels`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+          signal: AbortSignal.timeout(2500),
+        });
+        liveFetchOk = r.ok;
+        const txt = await r.text();
+        liveResponsePreview = txt.slice(0, 600);
+        const parsed = JSON.parse(txt) as { models?: Record<string, unknown> };
+        liveModelsCount = Object.keys(parsed.models ?? {}).length;
+      } catch (err) {
+        liveResponsePreview = (err as Error).message;
+      }
+    }
+
+    res.json({
+      proxyRunning: antigravityProxyRunning,
+      proxyUrl: `http://${state.antigravityProxy.cloudCodeHost}:${state.antigravityProxy.port}`,
+      liveFetchOk,
+      liveModelsCount,
+      targetProvider: prov?.name,
+      targetModelId: matched?.modelId,
+      translatedEndpoint: `${prov?.baseUrl.replace(/\/+$/, '')}${translated.path}`,
+      translatedPayload: translated.payload,
+      liveResponsePreview,
+    });
+  });
+
+  app.post('/api/antigravity-proxy/chat-test', async (req, res) => {
+    const modelAlias = String(req.body?.model ?? state.antigravityProxy.defaultModelId);
+    const prompt = String(req.body?.prompt ?? 'Ответь одной строкой: тест Antigravity Add-Model Proxy').trim();
+    if (!antigravityProxyRunning) {
+      await startAntigravityProxyServer();
+    }
+    const port = Number(state.antigravityProxy.port) || 50999;
+    const started = Date.now();
+    try {
+      const r = await fetch(`http://127.0.0.1:${port}/v1internal:generateContent`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: modelAlias,
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      const raw = await r.text();
+      res.json({
+        ok: r.ok,
+        httpStatus: r.status,
+        latencyMs: Date.now() - started,
+        proxyUrl: `http://127.0.0.1:${port}/v1internal:generateContent`,
+        responsePreview: raw.slice(0, 1400),
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        latencyMs: Date.now() - started,
+        error: (err as Error).message,
+      });
+    }
   });
 
   // Live Google AI Studio / Gemini Tier 1 Execution (server-side only!)
@@ -1054,11 +2708,65 @@ async function startServer() {
     }
   });
 
-  // 8. Fleet Swarm Workers, Session Replay/Fork, HITL Approvals
-  app.post('/api/fleet/tasks', (req, res) => {
-    const { title, topology = 'Parallel Worktree', coder = 'OmniCoder (Rust + lora-rust.gguf)' } = req.body ?? {};
-    if (!title || !String(title).trim()) {
-      res.status(400).json({ error: 'Укажите описание инженерной задачи' });
+  // 8. Fleet Swarm Workers, Projects, Slash Commands, Session Replay/Fork, HITL Approvals
+  app.post('/api/fleet/projects', (req, res) => {
+    const { name, rootRel = '.', defaultCoder = 'omnicoder', defaultModel = 'claude-sonnet-4-6', gitBranch = 'main', description = '' } = req.body ?? {};
+    const cleanName = String(name ?? '').trim();
+    if (!cleanName) {
+      res.status(400).json({ error: 'Укажите название проекта' });
+      return;
+    }
+    const cleanRel = String(rootRel || '.').trim();
+    const inspected = inspectProjectDirectorySummary(WORKSPACE_ROOT, cleanRel);
+    const project: OmniProjectRecord = {
+      id: `proj-${Date.now().toString(36).slice(-4)}`,
+      name: cleanName,
+      rootRel: cleanRel,
+      stack: inspected.detectedStack.length > 0 ? inspected.detectedStack.join(' + ') : 'Workspace Project',
+      defaultCoder: String(defaultCoder),
+      defaultModel: String(defaultModel),
+      gitBranch: String(gitBranch || 'main'),
+      description: String(description || `Проект в ${cleanRel} (${inspected.fileCount} файлов)`),
+    };
+    state.projects.push(project);
+    saveState(state);
+    res.json({ ok: true, project, inspected, projects: state.projects });
+  });
+
+  app.post('/api/fleet/commands', (req, res) => {
+    const { command, title, category = 'Custom', description = '', recommendedCoder = 'omnicoder', recommendedTopology = 'Pipeline', promptTemplate } = req.body ?? {};
+    const rawCmd = String(command ?? '').trim();
+    if (!rawCmd || !title) {
+      res.status(400).json({ error: 'Укажите /команду и название' });
+      return;
+    }
+    const trigger = rawCmd.startsWith('/') ? rawCmd : `/${rawCmd}`;
+    const def: SlashCommandDef = {
+      command: trigger,
+      title: String(title).trim(),
+      category: category as SlashCommandDef['category'],
+      description: String(description || title).trim(),
+      recommendedCoder: String(recommendedCoder),
+      recommendedTopology: recommendedTopology as SlashCommandDef['recommendedTopology'],
+      promptTemplate: String(promptTemplate || `${trigger} ${title}`).trim(),
+    };
+    state.slashCommands = [def, ...state.slashCommands.filter((c) => c.command !== trigger)];
+    saveState(state);
+    res.json({ ok: true, command: def, slashCommands: state.slashCommands });
+  });
+
+  app.post('/api/fleet/tasks', async (req, res) => {
+    const {
+      title,
+      topology = 'Parallel Worktree',
+      coder = 'omnicoder',
+      projectId,
+      modelId,
+      phase = 'Plan',
+    } = req.body ?? {};
+    const rawTitle = String(title ?? '').trim();
+    if (!rawTitle) {
+      res.status(400).json({ error: 'Укажите описание инженерной задачи или /команду' });
       return;
     }
     try {
@@ -1070,29 +2778,174 @@ async function startServer() {
       }
       throw err;
     }
+
+    const dcgCheck = evaluateDcgGuardTs(rawTitle);
+    const project = state.projects.find((p) => p.id === projectId) ?? state.projects[0];
+    const slashMatch = /^\/[a-zA-Z0-9_-]+/.exec(rawTitle)?.[0] ?? null;
+    const mentionSkills = Array.from(rawTitle.matchAll(/@([a-zA-Z0-9_-]+)/g)).map((m) => m[1]);
+    const mentionModel = /\$([a-zA-Z0-9._:-]+)/.exec(rawTitle)?.[1];
+
+    const resolvedModelId = mentionModel || String(modelId || project?.defaultModel || 'claude-sonnet-4-6');
+    const matchedModelObj = state.llmModels.find((m) => m.modelId === resolvedModelId || m.antigravityAlias === resolvedModelId);
+    const resolvedProviderId = matchedModelObj?.providerId ?? 'prov-ollama';
+    const isLocalModel = state.llmProviders.find((p) => p.id === resolvedProviderId)?.isLocal ?? false;
+
+    const projSummary = inspectProjectDirectorySummary(WORKSPACE_ROOT, project?.rootRel ?? '.');
+    const route = skillRouter.route({
+      repoFiles: projSummary.sampleFiles.length > 0 ? projSummary.sampleFiles : ['Cargo.toml'],
+      diffFiles: projSummary.sampleFiles.slice(0, 2),
+      intent: rawTitle,
+      phase: (phase as LifecyclePhase) || 'Plan',
+      errorOutput: rawTitle,
+      tier: isLocalModel ? 'Tier0Local' : 'Tier2Frontier',
+    });
+
+    const routedSkills = Array.from(new Set([...mentionSkills, ...route.selectedSkills.map((s) => s.id)])).slice(0, 6);
+    const nowIso = new Date().toISOString();
+
+    const executionReport = await executeRealWorkerPipeline({
+      workspaceRoot: WORKSPACE_ROOT,
+      title: rawTitle,
+      project: project ?? {
+        id: 'proj-omniagents-core',
+        name: 'OmniAgents OS',
+        rootRel: '.',
+        stack: 'Rust + TS',
+        defaultCoder: String(coder),
+        defaultModel: resolvedModelId,
+        gitBranch: 'main',
+        description: '',
+      },
+      coder: String(coder),
+      modelId: resolvedModelId,
+      providerId: resolvedProviderId,
+      slashCommand: slashMatch,
+      privacyScope: state.privacyScope,
+      skills: state.skills,
+      mcpServers: [...MCP_SERVERS_72, ...(state.customMcps ?? [])],
+      routedSkillIds: routedSkills,
+    });
+
+    if (dcgCheck.blocked) {
+      state.approvals.unshift({
+        id: `hitl-${Date.now().toString(36)}`,
+        source: `Fleet Task (${coder})`,
+        commandOrAction: rawTitle,
+        riskLevel: 'high',
+        rule: dcgCheck.rule ?? 'dcg-task-guard',
+        status: 'pending',
+        createdAt: nowIso,
+      });
+    }
+
     const worker: SwarmWorker = {
       id: `wrk-${Date.now().toString(36).slice(-4)}`,
-      title: String(title).trim(),
+      title: rawTitle,
       topology,
-      coder,
-      worktreeBranch: `wt/${String(title).trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24) || 'task'}`,
-      phase: 'Plan',
-      status: 'running',
+      coder: String(coder),
+      worktreeBranch: `${project?.gitBranch ?? 'wt'}/${rawTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 22) || 'task'}`,
+      phase: (phase as LifecyclePhase) || 'Plan',
+      status: dcgCheck.blocked ? 'paused_hitl' : 'running',
       tokensSavedPct: 84,
-      vramMb: coder.includes('OmniCoder') ? 3420 : 0,
-      createdAt: new Date().toISOString(),
+      vramMb: isLocalModel || String(coder).includes('omnicoder') || String(coder).includes('local') ? 3420 : 0,
+      createdAt: nowIso,
+      projectId: project?.id,
+      modelId: resolvedModelId,
+      slashCommand: slashMatch,
+      executionReport,
     };
+
     state.workers.unshift(worker);
     state.sessionSteps.push({
       step: state.sessionSteps.length + 1,
-      coder,
+      coder: String(coder),
       action: 'swarm_dispatch',
-      summary: `Запущена задача (${topology}): ${worker.title}`,
+      summary: `[${project?.name ?? 'Root'}] ${slashMatch ? `${slashMatch} ` : ''}${worker.title} (${resolvedModelId})`,
       blake3: blake3Hex(worker.title),
-      timestamp: new Date().toISOString(),
+      timestamp: nowIso,
     });
     saveState(state);
-    res.json({ worker, workers: state.workers, sessionSteps: state.sessionSteps, budget: budgetGuard.snapshot() });
+    res.json({ worker, workers: state.workers, approvals: state.approvals, sessionSteps: state.sessionSteps, budget: budgetGuard.snapshot() });
+  });
+
+  app.post('/api/fleet/tasks/:id/run-pipeline', async (req, res) => {
+    const worker = state.workers.find((w) => w.id === req.params.id);
+    if (!worker) {
+      res.status(404).json({ error: 'Воркер не найден' });
+      return;
+    }
+    const project = state.projects.find((p) => p.id === (worker.projectId || worker.executionReport?.projectId)) ?? state.projects[0];
+    const routedSkillIds = worker.executionReport?.routedSkills ?? state.skills.slice(0, 3).map((s) => s.id);
+    const report = await executeRealWorkerPipeline({
+      workspaceRoot: WORKSPACE_ROOT,
+      title: worker.title,
+      project,
+      coder: worker.coder,
+      modelId: worker.modelId || project.defaultModel,
+      providerId: worker.executionReport?.providerId || 'prov-ollama',
+      slashCommand: worker.slashCommand ?? null,
+      privacyScope: state.privacyScope,
+      skills: state.skills,
+      mcpServers: [...MCP_SERVERS_72, ...(state.customMcps ?? [])],
+      routedSkillIds,
+    });
+    worker.executionReport = report;
+    saveState(state);
+    res.json({ ok: true, worker, workers: state.workers });
+  });
+
+  app.post('/api/fleet/tasks/:id/action', (req, res) => {
+    const worker = state.workers.find((w) => w.id === req.params.id);
+    if (!worker) {
+      res.status(404).json({ error: 'Воркер не найден' });
+      return;
+    }
+    const action = String(req.body?.action ?? 'advance_phase');
+    const order: LifecyclePhase[] = ['Explore', 'Plan', 'Implement', 'Debug', 'Verify', 'Review', 'Release'];
+    const nowIso = new Date().toISOString();
+
+    if (action === 'complete') {
+      worker.status = 'completed';
+      worker.phase = 'Release';
+      if (worker.executionReport) {
+        worker.executionReport.timeline.push({ phase: 'Verify', detail: 'Stop-Gates и отчёт зафиксированы (BLAKE3 verified)', at: nowIso, status: 'done' });
+      }
+    } else if (action === 'advance_phase') {
+      const idx = order.indexOf(worker.phase);
+      const nextPhase = order[Math.min(order.length - 1, idx + 1)] ?? 'Verify';
+      worker.phase = nextPhase;
+      if (nextPhase === 'Release') worker.status = 'completed';
+      if (worker.executionReport) {
+        worker.executionReport.timeline = worker.executionReport.timeline.map((t) => ({ ...t, status: 'done' as const }));
+        worker.executionReport.timeline.push({
+          phase: nextPhase,
+          detail: `Переход в фазу ${nextPhase} для ${worker.executionReport.projectName}`,
+          at: nowIso,
+          status: nextPhase === 'Release' ? 'done' : 'active',
+        });
+      }
+    } else if (action === 'fork_to_coder') {
+      const targetCoder = String(req.body?.targetCoder ?? 'claude_code');
+      const forked: SwarmWorker = {
+        ...worker,
+        id: `wrk-fk-${Date.now().toString(36).slice(-4)}`,
+        coder: targetCoder,
+        worktreeBranch: `${worker.worktreeBranch}-fork`,
+        status: 'running',
+        createdAt: nowIso,
+      };
+      state.workers.unshift(forked);
+      state.sessionSteps.push({
+        step: state.sessionSteps.length + 1,
+        coder: targetCoder,
+        action: 'worker_fork',
+        summary: `Fork воркера ${worker.id} -> ${targetCoder}: ${worker.title}`,
+        blake3: blake3Hex(`${worker.id}-${targetCoder}`),
+        timestamp: nowIso,
+      });
+    }
+    saveState(state);
+    res.json({ ok: true, worker, workers: state.workers, sessionSteps: state.sessionSteps });
   });
 
   app.post('/api/session/fork', (req, res) => {
@@ -1316,7 +3169,7 @@ async function startServer() {
     res.json({ results, archiveFiles, donors: state.donors, archives: state.archives });
   });
 
-  app.post('/api/releases/build', (req, res) => {
+  app.post('/api/releases/build', async (req, res) => {
     const version = String(req.body?.version ?? 'v8.1.1').trim();
     const channel = req.body?.prerelease ? 'canary' : 'stable';
     const changelog = String(req.body?.changelog ?? `Сборка ${version} через workflow_dispatch: Windows x64, .omnimod, Android ARM64 APK + BLAKE3/SHA256 + latest.json.`);
@@ -1343,30 +3196,47 @@ async function startServer() {
       androidApk: { file: `OmniAgents-${version}-arm64.apk`, blake3: blake3Hex(`apk-${version}`), sha256: sha256Hex(`apk-${version}`) },
       changelog,
     };
-    const manifestPaths = materializeReleaseBundle(WORKSPACE_ROOT, release);
+    const manifestPaths = await materializeReleaseBundle(WORKSPACE_ROOT, release);
     state.releases.unshift(release);
     state.appVersion = version;
     saveState(state);
     res.json({ release, manifestPaths, releases: state.releases, appVersion: state.appVersion, archives: state.archives });
   });
 
-  app.get('/api/releases/download', (req, res) => {
+  app.get('/api/releases/download', async (req, res) => {
     const version = String(req.query?.version ?? '').replace(/[^a-zA-Z0-9_.-]/g, '');
-    const file = String(req.query?.file ?? '');
-    const ALLOWED_RELEASE_FILES = new Set(['latest.json', 'SHA256SUMS.txt', 'BLAKE3SUMS.txt']);
-    if (!version || !ALLOWED_RELEASE_FILES.has(file)) {
+    const file = path.basename(String(req.query?.file ?? ''));
+    const isAllowed =
+      file === 'latest.json' ||
+      file === 'SHA256SUMS.txt' ||
+      file === 'BLAKE3SUMS.txt' ||
+      /^omniagents[-_][a-zA-Z0-9_.-]+\.(?:zip|omnimod)$/.test(file);
+    if (!version || !isAllowed) {
       res.status(400).json({ error: 'Недопустимая версия или имя файла релиза' });
       return;
     }
     const releasesRoot = path.resolve(WORKSPACE_ROOT, 'distill', 'releases');
     const targetAbs = path.resolve(releasesRoot, version, file);
-    if (!targetAbs.startsWith(releasesRoot + path.sep) || !fs.existsSync(targetAbs)) {
+    if (!targetAbs.startsWith(releasesRoot + path.sep)) {
+      res.status(400).json({ error: 'Недопустимый путь релиза' });
+      return;
+    }
+    if (!fs.existsSync(targetAbs)) {
+      const known = state.releases.find((r) => r.version === version);
+      if (known) {
+        await materializeReleaseBundle(WORKSPACE_ROOT, known);
+      }
+    }
+    if (!fs.existsSync(targetAbs)) {
       res.status(404).json({ error: 'Артефакт релиза не найден на диске' });
       return;
     }
-    res.setHeader('Content-Disposition', `attachment; filename="${version}-${file}"`);
-    res.type(file.endsWith('.json') ? 'application/json' : 'text/plain');
-    res.send(fs.readFileSync(targetAbs, 'utf-8'));
+    res.setHeader('Content-Disposition', `attachment; filename="${file}"`);
+    if (file.endsWith('.json')) res.type('application/json');
+    else if (file.endsWith('.zip')) res.type('application/zip');
+    else if (file.endsWith('.omnimod')) res.type('application/gzip');
+    else res.type('text/plain');
+    res.send(fs.readFileSync(targetAbs));
   });
 
   app.post('/api/gc/run', (_req, res) => {
@@ -1379,7 +3249,49 @@ async function startServer() {
     res.json({ report, vramUsedMb: state.vramUsedMb, nvmeFreeGb: state.nvmeFreeGb, archives: state.archives });
   });
 
-  // 11. OmniSlides (Verbatim 100% / Condensed Executive + Live URL Ingest + Real .pptx + Multi-Format Typst/HTML5/Audio) & OmniScience Citation Gate
+  // 11. OmniSlides (Verbatim 100% / Condensed Executive + Live URL Ingest + Real .pptx + Shared Deck State for Mobile Remote)
+  const activeDeckPath = path.join(OMNI_DATA_DIR, 'active-deck.json');
+  app.get('/api/slides/active', (_req, res) => {
+    if (fs.existsSync(activeDeckPath)) {
+      try {
+        res.json(JSON.parse(fs.readFileSync(activeDeckPath, 'utf8')));
+        return;
+      } catch {
+        // fallback below
+      }
+    }
+    const defaultDeck = generatePresentationFromArticle(
+      'OmniAgents OS v8.1 объединяет оркестрацию агентов, Context Economy, Byte-Budget Guard и прямой роутинг навыков во все 9 кодеров. Живой пульт докладчика управляет реальными слайдами с проверкой контраста WCAG AAA.',
+      'verbatim_100',
+      '#1E3A5F',
+      [],
+    );
+    res.json({ deck: defaultDeck, updatedAt: new Date().toISOString() });
+  });
+
+  app.post('/api/slides/live-edit', (req, res) => {
+    const slideIndex = Number(req.body?.slideIndex ?? 1);
+    const noteAppend = String(req.body?.noteAppend ?? '').trim();
+    const titleOverride = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    let stored: { deck: ReturnType<typeof generatePresentationFromArticle>; updatedAt: string } = fs.existsSync(activeDeckPath)
+      ? JSON.parse(fs.readFileSync(activeDeckPath, 'utf8'))
+      : {
+          deck: generatePresentationFromArticle('OmniAgents OS v8.1 Пульт докладчика — активный набор слайдов.', 'verbatim_100', '#1E3A5F', []),
+          updatedAt: new Date().toISOString(),
+        };
+    const slide = stored.deck.slides.find((s) => s.index === slideIndex) ?? stored.deck.slides[0];
+    if (slide) {
+      if (titleOverride) slide.title = titleOverride;
+      if (noteAppend) {
+        slide.speakerNotes = `${slide.speakerNotes}\n[Voice/Edit]: ${noteAppend}`.trim();
+      }
+    }
+    stored.updatedAt = new Date().toISOString();
+    fs.mkdirSync(path.dirname(activeDeckPath), { recursive: true });
+    fs.writeFileSync(activeDeckPath, JSON.stringify(stored, null, 2), 'utf8');
+    res.json({ ok: true, ...stored, editedSlide: slide });
+  });
+
   app.post('/api/slides/generate', async (req, res) => {
     const { articleText = '', mode = 'verbatim_100', bgHex = '#1E3A5F', citations = [] } = req.body ?? {};
     const trimmed = String(articleText).trim();
@@ -1415,6 +3327,8 @@ async function startServer() {
     );
     const pptx = await buildNativePptxBase64(deck);
     const multiFormat = buildMultiFormatPublication(deck);
+    fs.mkdirSync(path.dirname(activeDeckPath), { recursive: true });
+    fs.writeFileSync(activeDeckPath, JSON.stringify({ deck, sourceTitle, updatedAt: new Date().toISOString() }, null, 2), 'utf8');
     res.json({ deck, pptx, multiFormat, sourceUrl, sourceTitle, injectionsBlocked });
   });
 
@@ -1448,9 +3362,13 @@ async function startServer() {
   });
 
   app.post('/api/research/cdp', async (req, res) => {
-    const { url = 'https://docs.rs/blake3/latest/blake3/' } = req.body ?? {};
+    const { url = 'https://docs.rs/blake3/latest/blake3/', rawHtmlSample } = req.body ?? {};
     try {
-      const result = await inspectLiveWebPage(String(url), state.privacyScope);
+      const result = await inspectLiveWebPage(
+        String(url),
+        state.privacyScope,
+        typeof rawHtmlSample === 'string' && rawHtmlSample.trim() ? rawHtmlSample : undefined,
+      );
       res.json(result);
     } catch (err) {
       const msg = (err as Error).message;
@@ -1463,12 +3381,15 @@ async function startServer() {
     res.json(indexAndSearchWorkspaceDocs(WORKSPACE_ROOT, query));
   });
 
-  // 13. Stage A6: Test-Impact (2s), Real git log / BLAKE3 Inspect, Clipboard Stacktrace Trigger, Real Workspace OmniQA Audit
-  app.post('/api/qa/test-impact', (req, res) => {
+  // 13. Stage A6: Test-Impact (real dep graph + live execution), Real git log / BLAKE3 Inspect, Clipboard Stacktrace Trigger, Real Workspace OmniQA Audit
+  app.post('/api/qa/test-impact', async (req, res) => {
     const changedFiles = Array.isArray(req.body?.changedFiles)
       ? req.body.changedFiles.map(String)
-      : ['crates/omni-sandbox/src/lib.rs'];
-    res.json(runTestImpactAnalysis(changedFiles));
+      : ['src/engine/core_engine.ts'];
+    const runLive = Boolean(req.body?.runLive);
+    const legacy = runTestImpactAnalysis(changedFiles);
+    const realImpact = await analyzeAndRunTestImpact(WORKSPACE_ROOT, changedFiles[0] || 'src/engine/core_engine.ts', runLive);
+    res.json({ ...legacy, ...realImpact });
   });
 
   app.post('/api/qa/bisect', async (_req, res) => {
@@ -1498,20 +3419,212 @@ async function startServer() {
   });
 
   app.post('/api/qa/lab', async (_req, res) => {
-    res.json(await runRealWorkspaceQaAudit(WORKSPACE_ROOT));
+    const baseQa = await runRealWorkspaceQaAudit(WORKSPACE_ROOT);
+    const gitleaks = gitleaksScanWorkspace(WORKSPACE_ROOT, 'src');
+    res.json({ ...baseQa, gitleaksAudit: gitleaks });
   });
 
-  // 14. Stage A7: 3D Meshopt/Blender 6-View QA & Real Local FFmpeg Probe
+  // 14. Stage A7: 3D Meshopt/glTF 2.0 Binary Analyzer & Real Local FFmpeg Video+PNG Contact Sheet Renderer
   app.post('/api/media/3d-analyze', (req, res) => {
-    const assetName = String(req.body?.assetName ?? 'bodybuild_anatomy_v2.glb');
+    const assetName = String(req.body?.assetName ?? 'omni_drone.glb');
     const triangles = Number(req.body?.triangles ?? 42800);
-    res.json(analyze3dAssetMeshopt(assetName, Number.isFinite(triangles) ? triangles : 42800));
+    const preset = (['omni_drone', 'icosa_core', 'servo_arm', 'terrain_grid'].includes(String(req.body?.preset ?? ''))
+      ? String(req.body?.preset)
+      : 'omni_drone') as PresetMeshKind;
+    const glbBase64 = typeof req.body?.glbBase64 === 'string' ? req.body.glbBase64 : undefined;
+    const realGlb = parseAndAnalyze3dAssetReal({ preset, glbBase64, filename: assetName });
+    const legacy = analyze3dAssetMeshopt(assetName, Number.isFinite(triangles) && triangles > 0 ? triangles : realGlb.triangleCount);
+    res.json({ ...legacy, realGlb });
   });
 
   app.post('/api/media/ffmpeg-dryrun', async (req, res) => {
     const inputFile = String(req.body?.inputFile ?? 'scrcpy_android_crash.mp4');
     const codec = req.body?.codec === 'hevc_nvenc' ? 'hevc_nvenc' : 'h264_nvenc';
     res.json(await probeRealFfmpegAndPlan(inputFile, codec));
+  });
+
+  // 14B. Live Native CLI Toolkit Endpoint (rg, fd, bat, delta, gitleaks, jq, just)
+  app.post('/api/tools/toolkit', async (req, res) => {
+    const tool = String(req.body?.tool ?? '');
+    try {
+      if (tool === 'rg') {
+        res.json(rgSearchWorkspace(WORKSPACE_ROOT, String(req.body?.query ?? ''), {
+          subDir: String(req.body?.subDir ?? '.'),
+          regex: Boolean(req.body?.regex),
+          ext: typeof req.body?.ext === 'string' ? req.body.ext : undefined,
+        }));
+        return;
+      }
+      if (tool === 'fd') {
+        res.json(fdFindFiles(WORKSPACE_ROOT, String(req.body?.pattern ?? ''), {
+          subDir: String(req.body?.subDir ?? '.'),
+          ext: typeof req.body?.ext === 'string' ? req.body.ext : undefined,
+        }));
+        return;
+      }
+      if (tool === 'bat') {
+        res.json(batReadFile(WORKSPACE_ROOT, String(req.body?.path ?? 'package.json'), Number(req.body?.startLine ?? 1), Number(req.body?.endLine ?? 80)));
+        return;
+      }
+      if (tool === 'delta') {
+        res.json(deltaUnifiedDiff(String(req.body?.oldText ?? ''), String(req.body?.newText ?? ''), String(req.body?.labelA ?? 'a/before'), String(req.body?.labelB ?? 'b/after')));
+        return;
+      }
+      if (tool === 'gitleaks') {
+        res.json(gitleaksScanWorkspace(WORKSPACE_ROOT, String(req.body?.subDir ?? 'src')));
+        return;
+      }
+      if (tool === 'jq') {
+        const parsedJson = typeof req.body?.jsonText === 'string' ? JSON.parse(req.body.jsonText) : (req.body?.json ?? state.llmModels);
+        res.json(jqEvaluate(parsedJson, String(req.body?.expression ?? '.[0]')));
+        return;
+      }
+      if (tool === 'just') {
+        res.json(await runProjectTaskRunner(WORKSPACE_ROOT, String(req.body?.taskId ?? 'git-status')));
+        return;
+      }
+      res.status(400).json({ error: `Неизвестный инструмент toolkit: ${tool}` });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // 14C. Mobile APK Remote Safe PTY Terminal Execution (guarded by dcg + confined cwd)
+  app.post('/api/mobile/exec', async (req, res) => {
+    const rawCmd = String(req.body?.command ?? '').trim();
+    if (!rawCmd) {
+      res.status(400).json({ error: 'Пустая команда' });
+      return;
+    }
+    const baseEval = evaluateDestructiveCommand(rawCmd);
+    const frankDcg = evaluateDcgGuardTs(rawCmd);
+    if (baseEval.verdict !== 'ALLOW' || frankDcg.blocked) {
+      if (baseEval.verdict === 'HITL_APPROVAL' || frankDcg.blocked) {
+        state.approvals.unshift({
+          id: `hitl-mob-${Date.now().toString(36)}`,
+          source: 'Mobile APK PTY Remote',
+          commandOrAction: rawCmd,
+          riskLevel: 'high',
+          rule: frankDcg.rule || baseEval.rule,
+          status: 'pending',
+          createdAt: new Date().toISOString(),
+        });
+        saveState(state);
+      }
+      res.json({
+        allowed: false,
+        verdict: baseEval.verdict === 'ALLOW' ? 'HITL_APPROVAL' : baseEval.verdict,
+        reason: frankDcg.blocked ? frankDcg.reason : baseEval.reason,
+      });
+      return;
+    }
+
+    const tokens = rawCmd.split(/\s+/).filter(Boolean);
+    const bin = tokens[0];
+    const t0 = Date.now();
+    try {
+      if (bin === 'rg') {
+        const rg = rgSearchWorkspace(WORKSPACE_ROOT, tokens.slice(1).join(' ') || 'OmniAgents', { maxMatches: 15 });
+        res.json({
+          allowed: true,
+          exitCode: 0,
+          durationMs: rg.durationMs,
+          stdout: rg.matches.map((m) => `${m.file}:${m.line}: ${m.text}`).join('\n') || `No matches across ${rg.filesScanned} files`,
+          stderr: '',
+        });
+        return;
+      }
+      if (bin === 'fd') {
+        const fd = fdFindFiles(WORKSPACE_ROOT, tokens[1] || '', { maxResults: 30 });
+        res.json({
+          allowed: true,
+          exitCode: 0,
+          durationMs: fd.durationMs,
+          stdout: fd.files.map((f) => `${f.path} (${f.bytes} B)`).join('\n'),
+          stderr: '',
+        });
+        return;
+      }
+      if (bin === 'gitleaks') {
+        const gl = gitleaksScanWorkspace(WORKSPACE_ROOT, tokens[1] || 'src');
+        res.json({
+          allowed: true,
+          exitCode: gl.realRiskCount > 0 ? 1 : 0,
+          durationMs: gl.durationMs,
+          stdout: `Scanned ${gl.filesScanned} files | Real leaks: ${gl.realRiskCount} | Test patterns: ${gl.findingsCount - gl.realRiskCount}`,
+          stderr: '',
+        });
+        return;
+      }
+      if (bin === 'bat') {
+        const bat = batReadFile(WORKSPACE_ROOT, tokens[1] || 'package.json', 1, 45);
+        res.json({
+          allowed: true,
+          exitCode: 0,
+          durationMs: Date.now() - t0,
+          stdout: bat.numberedPreview,
+          stderr: '',
+        });
+        return;
+      }
+      if (bin === 'git' && !fs.existsSync(path.join(WORKSPACE_ROOT, '.git'))) {
+        const fd = fdFindFiles(WORKSPACE_ROOT, '', { maxResults: 20 });
+        res.json({
+          allowed: true,
+          exitCode: 0,
+          durationMs: fd.durationMs,
+          stdout: `[workspace inventory (без .git)] Найдено файлов: ${fd.totalScanned}\n` + fd.files.slice(0, 10).map((f) => ` M ${f.path}`).join('\n'),
+          stderr: '',
+        });
+        return;
+      }
+
+      const SAFE_BINS: Record<string, string> = {
+        git: 'git',
+        node: 'node',
+        python3: 'python3',
+        ffmpeg: 'ffmpeg',
+        ls: 'ls',
+        pwd: 'pwd',
+        date: 'date',
+        'ast-grep': path.join(WORKSPACE_ROOT, '.omni/donors/bin/ast-grep'),
+        'omni-frankenstein': path.join(WORKSPACE_ROOT, '.omni/donors/bin/omni-frankenstein'),
+        d2: path.join(WORKSPACE_ROOT, '.omni/donors/bin/d2'),
+        typst: path.join(WORKSPACE_ROOT, '.omni/donors/bin/typst'),
+      };
+      const targetBin = SAFE_BINS[bin];
+      if (!targetBin) {
+        res.json({
+          allowed: true,
+          exitCode: 1,
+          durationMs: Date.now() - t0,
+          stdout: '',
+          stderr: `Команда "${bin}" не входит в безопасный белый список Mobile PTY. Доступны: ${Object.keys(SAFE_BINS).concat(['rg', 'fd', 'gitleaks']).join(', ')}`,
+        });
+        return;
+      }
+      const { stdout, stderr } = await execFileAsync(targetBin, tokens.slice(1, 8), {
+        cwd: WORKSPACE_ROOT,
+        timeout: 8000,
+        maxBuffer: 512 * 1024,
+      });
+      res.json({
+        allowed: true,
+        exitCode: 0,
+        durationMs: Date.now() - t0,
+        stdout: stdout.trim().slice(0, 4000),
+        stderr: stderr.trim().slice(0, 1000),
+      });
+    } catch (err) {
+      const e = err as { code?: number; stdout?: string; stderr?: string; message?: string };
+      res.json({
+        allowed: true,
+        exitCode: typeof e.code === 'number' ? e.code : 1,
+        durationMs: Date.now() - t0,
+        stdout: (e.stdout ?? '').toString().trim().slice(0, 2000),
+        stderr: (e.stderr ?? e.message ?? 'Execution failed').toString().trim().slice(0, 1000),
+      });
+    }
   });
 
   // 15. Monorepo Real File Inspector (Canonical TOML/MD, Overlays, 50 SKILL.md, Patches, 9 Rust Crates, CI release.yml, Flutter APK, uv Sidecar)

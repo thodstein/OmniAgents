@@ -1,0 +1,29 @@
+# Native Model Router Config (local_omnimodels)
+
+primary_model = "qwen2.5-coder:7b-instruct-q4_K_M"
+
+reasoning_model = "gemma3:4b-it-q4_K_M"
+
+fast_model = "gemma3:4b-it-q4_K_M"
+
+vram_cap_mb = 5200
+
+
+
+[[models]]
+id = "qwen2.5-coder:7b-instruct-q4_K_M"
+display = "Qwen2.5-Coder 7B Q4_K_M (Local)"
+provider = "prov-llamacpp"
+base_url = "http://127.0.0.1:8080/v1"
+format = "openai_chat"
+context_window = 32768
+vram_mb = 4650
+
+[[models]]
+id = "gemma3:4b-it-q4_K_M"
+display = "Gemma 3 4B IT Q4_K_M (Airgap)"
+provider = "prov-ollama"
+base_url = "http://127.0.0.1:11434"
+format = "ollama_chat"
+context_window = 32768
+vram_mb = 3100

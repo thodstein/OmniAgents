@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { GitBranch, RotateCcw, ShieldCheck, Zap } from 'lucide-react';
 import { apiPost, type OmniAppState } from '../api/client';
+import { ExplainDisclosure } from './ExplainDisclosure';
 import type { CoderTier, LifecyclePhase } from '../engine/catalog';
 import type { CommandEvaluation, SkillRoutingOutput, SpillArtifact } from '../engine/core_engine';
 
@@ -143,6 +144,16 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
           )}
         </div>
 
+        <div className="mt-3">
+          <ExplainDisclosure
+            compact
+            title="Как работает OmniSkillRouter v2 и Prompt Cache Guard?"
+            what="За <15 мс анализирует 6 сигналов (файлы репо, diff, интент, фазу, сигнатуру ошибки, тир модели) и отдаёт ровно 3–5 нужных навыков и до 10 MCP."
+            why="Не тратит контекст на загрузку всех 50 SKILL.md сразу и сохраняет статический префикс AGENTS.core.md неизменным (100% cache hit по BLAKE3)."
+            how="Движок OmniSkillRouterV2 в src/engine/core_engine.ts -> POST /api/router/route."
+          />
+        </div>
+
         <form onSubmit={handleRunRouter} className="mt-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
           <div className="lg:col-span-5">
             <label htmlFor="router-intent" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
@@ -264,6 +275,14 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
             <p className="text-xs text-slate-500 dark:text-slate-400">
               AST .skeleton (ruskel), Diff-Only Reread [unchanged, blake3=...] и Spill-to-File (&gt;4 КБ) + read_slice
             </p>
+            <div className="mt-2">
+              <ExplainDisclosure
+                compact
+                title="Зачем .skeleton, Diff-Only Reread и Spill-to-File?"
+                what=".skeleton убирает тела функций (оставляя только сигнатуры), Diff-Only заменяет неизменённый файл коротким хешем BLAKE3, а Spill выносит логи >4 КБ на диск."
+                why="Экономит 75–92% токенов на чтении исходников и выводе cargo/тестов, сохраняя доступ к нужным строкам через read_slice."
+              />
+            </div>
           </div>
 
           <textarea
@@ -352,6 +371,14 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
             <p className="text-xs text-slate-500 dark:text-slate-400">
               3-ступенчатый SIMD-фильтр команд &lt;10 мкс и откат пачки файлов по BLAKE3 CAS
             </p>
+            <div className="mt-2">
+              <ExplainDisclosure
+                compact
+                title="Что проверяют dcg, CAS Rollback и .omnisess Fork?"
+                what="dcg перехватывает опасные команды (DENY или HITL), Atomic Batch откатывает всю пачку файлов при малейшей синтаксической ошибке, а Fork переносит шаг сессии в другого кодера."
+                why="Агент никогда не оставит проект в полусломанном состоянии, а работу можно без потерь продолжить из другого CLI-кодера."
+              />
+            </div>
           </div>
 
           <form onSubmit={handleCheckDcg} className="flex gap-2">

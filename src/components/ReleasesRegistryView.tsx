@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Archive, CheckCircle2, FileCode2, Package, RefreshCw, RotateCcw, Terminal, Trash2 } from 'lucide-react';
 import { apiGet, apiPost, type OmniAppState } from '../api/client';
 import type { DonorUpdateResult } from '../engine/distill_slides_science';
+import { ExplainDisclosure } from './ExplainDisclosure';
 import { FrankensteinWorkbench } from './FrankensteinWorkbench';
 
 interface Props {
@@ -56,6 +57,8 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
     totalDonorBytes: number;
     rustCratesCompiled: number;
     sourceBuiltCount?: number;
+    installedCount?: number;
+    missingCount?: number;
     patchAudit?: {
       patches: Array<{
         file: string;
@@ -96,6 +99,17 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
     setInstalledData((prev) => (prev ? { ...prev, patchAudit: audit } : prev));
     setNotice(
       `Аудит patches/*.patch: реальных проверенных git diff — ${audit.verifiedCount}, архитектурных шаблонов — ${audit.blueprintCount}.`,
+    );
+  };
+
+  const handleSyncManifest = async () => {
+    const res = await apiPost<{ kept: number; removedMissing: string[]; discovered: string[]; totalOnDisk: number }>(
+      '/api/donors/sync-manifest',
+      {},
+    );
+    loadInstalledData();
+    setNotice(
+      `Синхронизация installed.json с диском: актуальных ${res.totalOnDisk}, убрано отсутствующих ${res.removedMissing.length}, найдено новых ${res.discovered.length}.`,
     );
   };
 
@@ -243,14 +257,33 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
               <Terminal className="w-4 h-4 text-emerald-600" />
               <div>
                 <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                  Установленные компиляторы и реальные бинари доноров ({installedData.donors.length} шт. · {(installedData.totalDonorBytes / (1024 * 1024)).toFixed(1)} МБ на диске)
+                  Установленные компиляторы и реальные бинари доноров ({installedData.installedCount ?? installedData.donors.length} на диске · {(installedData.totalDonorBytes / (1024 * 1024)).toFixed(1)} МБ)
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Реальные исполняемые файлы в <span className="font-mono">.omni/donors/bin/</span> с проверкой SHA-256 и живым запуском <span className="font-mono">--version</span> · Собрано Rust-крейтов в target/: {installedData.rustCratesCompiled}
+                  Реальные исполняемые файлы в <span className="font-mono">.omni/donors/bin/</span> с проверкой SHA-256 и живым запуском <span className="font-mono">--version</span>
+                  {(installedData.missingCount ?? 0) > 0 && (
+                    <span className="ml-2 text-amber-500 font-medium">
+                      · отсутствуют на диске: {installedData.missingCount}
+                    </span>
+                  )}
                 </p>
               </div>
             </div>
+            <button
+              type="button"
+              onClick={handleSyncManifest}
+              className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+            >
+              Синхронизировать с диском
+            </button>
           </div>
+
+          <ExplainDisclosure
+            compact
+            title="Что такое установленные компиляторы, доноры и Patch-Overlay?"
+            what="Показывает реально найденные в контейнере тулчейны (rustc, cargo, node, python3, ffmpeg) и исполняемые бинари в .omni/donors/bin/ с проверкой SHA-256 и --version."
+            why="Гарантирует, что компиляторы и склеенные инструменты действительно присутствуют на диске и проходят реальный запуск, а не имитируются."
+          />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
             {installedData.toolchains.map((tc) => (
@@ -288,7 +321,11 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
                         <span className="ml-1.5 text-emerald-600 dark:text-emerald-400">{d.tag}</span>
                       </td>
                       <td className="py-2 px-3 whitespace-nowrap font-sans text-[11px]">
-                        {d.buildOrigin === 'source_patched' ? (
+                        {d.existsOnDisk === false ? (
+                          <span className="text-amber-500 font-medium">
+                            Нет на диске (в CI)
+                          </span>
+                        ) : d.buildOrigin === 'source_patched' ? (
                           <span className="text-emerald-600 dark:text-emerald-400 font-semibold" title={d.compilerVersion || ''}>
                             Франкенштейн · 20+3 движка
                           </span>
@@ -422,6 +459,13 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
             </div>
           </div>
 
+          <ExplainDisclosure
+            compact
+            title="Зачем GitHub Release Factory и Self-Updater?"
+            what="Формирует реальные файлы релиза (.omni/releases/<ver>/latest.json, SHA256SUMS.txt, BLAKE3SUMS.txt) для Windows x64, .omnimod и Android ARM64 APK."
+            why="Позволяет в 1 клик собирать консистентные релизные манифесты с криптографическими контрольными суммами и откатом."
+          />
+
           <form onSubmit={handleBuildRelease} className="flex flex-wrap items-center gap-2.5">
             <input
               aria-label="Версия нового релиза"
@@ -461,11 +505,15 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
                   WIN: {rel.windowsZip.file} ({rel.windowsZip.blake3.slice(0, 10)}…) · APK: {rel.androidApk.file}
                 </div>
                 <div className="flex flex-wrap gap-2 pt-0.5 font-mono text-[11px]">
-                  {['latest.json', 'SHA256SUMS.txt', 'BLAKE3SUMS.txt'].map((file) => (
+                  {[rel.windowsZip.file, rel.omnimod.file, 'latest.json', 'SHA256SUMS.txt', 'BLAKE3SUMS.txt'].map((file) => (
                     <a
                       key={file}
                       href={`/api/releases/download?version=${encodeURIComponent(rel.version)}&file=${encodeURIComponent(file)}`}
-                      className="text-blue-600 dark:text-blue-400 hover:underline"
+                      className={
+                        file.endsWith('.zip') || file.endsWith('.omnimod')
+                          ? 'px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 hover:underline'
+                          : 'text-blue-600 dark:text-blue-400 hover:underline'
+                      }
                     >
                       {file}
                     </a>
@@ -498,6 +546,13 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
               Очистить сейчас
             </button>
           </div>
+
+          <ExplainDisclosure
+            compact
+            title="Что чистит демон гигиены OmniGC и Автоархив?"
+            what="Удаляет временные файлы .omni/tmp/, подсчитывает свободное место NVMe, проверяет Rust-крейты на AI Slop (unwrap/expect/dbg!) и ведёт архив откатов."
+            why="Не даёт логам, старым артефактам и остаткам экспериментов забивать диск и видеопамять."
+          />
 
           <div className="divide-y divide-slate-200 dark:divide-slate-800 max-h-60 overflow-y-auto">
             {state.archives.map((arch) => (
@@ -568,6 +623,15 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
               Обновить всех доноров ({updatesPendingCount})
             </button>
           </div>
+        </div>
+
+        <div className="px-5 pt-3">
+          <ExplainDisclosure
+            compact
+            title="Как устроена матрица 74 open-source доноров?"
+            what="Сверяет версии pinned в canonical/tools.lock.toml с живым GitHub Releases API, архивирует предыдущую версию, накатывает патчи из patches/*.patch и откатывается при сбое Canary."
+            why="Обеспечивает контролируемое обновление open-source инструментов с возможностью «Теста отката» без поломки рабочей среды."
+          />
         </div>
 
         {upstreamResults.length > 0 && (
@@ -713,6 +777,13 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
             </button>
           </div>
         </div>
+
+        <ExplainDisclosure
+          compact
+          title="Зачем инспектор монорепозитория?"
+          what="Читает реальные файлы из crates/, skills/, patches/, canonical/, sidecar/, mobile/ прямо с диска с вычислением хеша BLAKE3."
+          why="Позволяет мгновенно проинспектировать любой конфиг, патч или исходник без выхода из панели."
+        />
 
         {fileContent && (
           <div className="space-y-1.5">

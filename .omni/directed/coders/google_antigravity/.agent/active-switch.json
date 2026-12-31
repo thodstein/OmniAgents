@@ -1,0 +1,8 @@
+{
+  "accountId": "acc-claude-1",
+  "label": "Anthropic Pro #1",
+  "roadShieldMode": "sing-box (VLESS/Reality)",
+  "stickyIp": "91.199.212.18 (DE-FRA Sticky)",
+  "cloudCodeUrl": "http://127.0.0.1:50999",
+  "activeModel": "omni-claude-sonnet-4.6"
+}

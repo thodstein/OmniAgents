@@ -1,0 +1,15 @@
+{
+  "ccSwitchProfile": "acc-claude-1",
+  "label": "Anthropic Pro #1",
+  "stickyIp": "91.199.212.18 (DE-FRA Sticky)",
+  "roadShieldMode": "sing-box (VLESS/Reality)",
+  "env": {
+    "ANTHROPIC_BASE_URL": "https://api.anthropic.com",
+    "ANTHROPIC_MODEL": "claude-sonnet-4-6",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-haiku-4-5",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-4-6",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-4-6",
+    "HTTP_PROXY": "http://127.0.0.1:10809",
+    "HTTPS_PROXY": "http://127.0.0.1:10809"
+  }
+}

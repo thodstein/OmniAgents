@@ -1,0 +1,93 @@
+{
+  "coder": "google_ai_studio",
+  "primaryModel": "gemini-2.5-pro",
+  "fastModel": "gemini-2.5-flash",
+  "localFallback": "gemma3:4b-it-q4_K_M",
+  "endpoints": [
+    {
+      "id": "prov-anthropic",
+      "name": "Anthropic API (Claude)",
+      "baseUrl": "https://api.anthropic.com",
+      "format": "anthropic_messages"
+    },
+    {
+      "id": "prov-openai",
+      "name": "OpenAI / Codex API",
+      "baseUrl": "https://api.openai.com/v1",
+      "format": "openai_responses"
+    },
+    {
+      "id": "prov-gemini",
+      "name": "Google AI Studio / Gemini",
+      "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
+      "format": "gemini_native"
+    },
+    {
+      "id": "prov-antigravity-proxy",
+      "name": "Antigravity Add-Model Proxy (CLOUD_CODE_URL)",
+      "baseUrl": "http://127.0.0.1:50999",
+      "format": "openai_chat"
+    },
+    {
+      "id": "prov-ollama",
+      "name": "Ollama Local Server",
+      "baseUrl": "http://127.0.0.1:11434",
+      "format": "ollama_chat"
+    },
+    {
+      "id": "prov-llamacpp",
+      "name": "llama.cpp RTX 3060 (5.2 ГБ cap)",
+      "baseUrl": "http://127.0.0.1:8080/v1",
+      "format": "openai_chat"
+    },
+    {
+      "id": "prov-openrouter",
+      "name": "OpenRouter Multi-Model",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "format": "openai_chat"
+    },
+    {
+      "id": "prov-deepseek",
+      "name": "DeepSeek Direct API",
+      "baseUrl": "https://api.deepseek.com/v1",
+      "format": "openai_chat"
+    }
+  ],
+  "models": [
+    {
+      "modelId": "claude-sonnet-4-6",
+      "displayName": "Claude Sonnet 4.6",
+      "contextWindow": 200000,
+      "maxOutputTokens": 16384,
+      "thinking": true
+    },
+    {
+      "modelId": "gemini-2.5-pro",
+      "displayName": "Gemini 2.5 Pro",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "thinking": true
+    },
+    {
+      "modelId": "gemini-2.5-flash",
+      "displayName": "Gemini 2.5 Flash (Tier 1)",
+      "contextWindow": 1048576,
+      "maxOutputTokens": 32768,
+      "thinking": true
+    },
+    {
+      "modelId": "qwen2.5-coder:7b-instruct-q4_K_M",
+      "displayName": "Qwen2.5-Coder 7B Q4_K_M (Local)",
+      "contextWindow": 32768,
+      "maxOutputTokens": 4096,
+      "thinking": false
+    },
+    {
+      "modelId": "gemma3:4b-it-q4_K_M",
+      "displayName": "Gemma 3 4B IT Q4_K_M (Airgap)",
+      "contextWindow": 32768,
+      "maxOutputTokens": 4096,
+      "thinking": false
+    }
+  ]
+}

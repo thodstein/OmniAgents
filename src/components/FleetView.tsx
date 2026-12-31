@@ -1,6 +1,23 @@
-import React, { useState } from 'react';
-import { Check, Play, ShieldAlert, Trash2, X } from 'lucide-react';
-import { apiPost, type OmniAppState } from '../api/client';
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  ArrowRight,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  FolderGit2,
+  GitBranch,
+  Play,
+  Plus,
+  RefreshCw,
+  ShieldAlert,
+  TerminalSquare,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { apiPost, type OmniAppState, type SlashCommandDef, type SwarmWorker } from '../api/client';
+import type { LifecyclePhase } from '../engine/catalog';
+import { ExplainDisclosure } from './ExplainDisclosure';
 
 interface Props {
   state: OmniAppState;
@@ -8,41 +25,344 @@ interface Props {
   onNavigateTab: (tab: string) => void;
 }
 
+type PopupTriggerKind = 'command' | 'skill' | 'mcp' | 'model';
+
+interface PopupOption {
+  id: string;
+  insertText: string;
+  title: string;
+  subtitle: string;
+  badge: string;
+  commandDef?: SlashCommandDef;
+  modelId?: string;
+}
+
 export const FleetView: React.FC<Props> = ({ state, onRefresh, onNavigateTab }) => {
+  const [selectedProjectId, setSelectedProjectId] = useState<string>(state.projects[0]?.id ?? 'proj-omniagents-core');
   const [taskTitle, setTaskTitle] = useState('');
   const [topology, setTopology] = useState<'Parallel Worktree' | 'Pipeline' | 'Competitive Best-of-N' | 'Red-Team'>('Parallel Worktree');
-  const [coder, setCoder] = useState('OmniCoder (Rust + lora-rust.gguf)');
+  const [coder, setCoder] = useState<string>(state.projects[0]?.defaultCoder ?? 'omnicoder');
+  const [modelId, setModelId] = useState<string>(state.projects[0]?.defaultModel ?? 'claude-sonnet-4-6');
+  const [phase, setPhase] = useState<LifecyclePhase>('Plan');
+
+  // Popup palette state
+  const [popupOpen, setPopupOpen] = useState(false);
+  const [popupKind, setPopupKind] = useState<PopupTriggerKind>('command');
+  const [popupFilter, setPopupFilter] = useState('');
+  const [popupActiveIdx, setPopupActiveIdx] = useState(0);
+  const taskInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Project registration & new slash command inline forms
+  const [showNewProject, setShowNewProject] = useState(false);
+  const [projName, setProjName] = useState('');
+  const [projRoot, setProjRoot] = useState('crates');
+  const [projBranch, setProjBranch] = useState('wt/custom');
+
+  const [showNewCmd, setShowNewCmd] = useState(false);
+  const [cmdTrigger, setCmdTrigger] = useState('');
+  const [cmdTitle, setCmdTitle] = useState('');
+  const [cmdPrompt, setCmdPrompt] = useState('');
+
+  // Worker drawer & actions
+  const [expandedWorkerId, setExpandedWorkerId] = useState<string | null>(state.workers[0]?.id ?? null);
   const [featureFilter, setFeatureFilter] = useState('Все');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const selectedProject = state.projects.find((p) => p.id === selectedProjectId) ?? state.projects[0];
   const pendingApprovals = state.approvals.filter((a) => a.status === 'pending');
+  const activeAccount = state.accounts.find((a) => a.status === 'active') ?? state.accounts[0];
+
+  const runningWorkersCount = state.workers.filter((w) => w.status === 'running').length;
+  const completedWorkersCount = state.workers.filter((w) => w.status === 'completed').length;
+  const enabledModelsCount = state.llmModels.filter((m) => m.enabled).length;
+
+  const bypassActiveLayers = useMemo(() => {
+    const layers: string[] = [];
+    if (state.bypassConfig?.enableSingbox) layers.push('sing-box');
+    if (state.bypassConfig?.enableZapret) layers.push('Zapret');
+    if (state.bypassConfig?.enableByedpi) layers.push('ByeDPI');
+    if (state.bypassConfig?.enableAmneziaWg) layers.push('AWG');
+    return layers;
+  }, [state.bypassConfig]);
+
   const featureGroups = ['Все', ...Array.from(new Set(state.autonomyFeatures.map((f) => f.group)))];
   const visibleFeatures =
     featureFilter === 'Все'
       ? state.autonomyFeatures
       : state.autonomyFeatures.filter((f) => f.group === featureFilter);
 
+  const popupOptions: PopupOption[] = useMemo(() => {
+    const q = popupFilter.toLowerCase();
+    if (popupKind === 'command') {
+      return state.slashCommands
+        .filter((c) => !q || c.command.toLowerCase().includes(q) || c.title.toLowerCase().includes(q) || c.description.toLowerCase().includes(q))
+        .slice(0, 12)
+        .map((c) => ({
+          id: `cmd-${c.command}`,
+          insertText: c.promptTemplate || `${c.command} `,
+          title: c.command,
+          subtitle: `${c.title} — ${c.description}`,
+          badge: `${c.category} · ${c.recommendedCoder}`,
+          commandDef: c,
+        }));
+    }
+    if (popupKind === 'skill') {
+      return state.skills
+        .filter((s) => !q || s.id.toLowerCase().includes(q) || s.title.toLowerCase().includes(q))
+        .slice(0, 12)
+        .map((s) => ({
+          id: `skill-${s.id}`,
+          insertText: `@${s.id}`,
+          title: `@${s.id}`,
+          subtitle: s.title,
+          badge: s.category,
+        }));
+    }
+    if (popupKind === 'mcp') {
+      return state.mcpServers
+        .filter((m) => !q || m.id.toLowerCase().includes(q) || m.capabilities.toLowerCase().includes(q))
+        .slice(0, 12)
+        .map((m) => ({
+          id: `mcp-${m.id}`,
+          insertText: `#${m.id}`,
+          title: `#${m.id}`,
+          subtitle: m.capabilities,
+          badge: m.domainName,
+        }));
+    }
+    return state.llmModels
+      .filter((m) => m.enabled && (!q || m.modelId.toLowerCase().includes(q) || m.displayName.toLowerCase().includes(q)))
+      .slice(0, 12)
+      .map((m) => ({
+        id: `mdl-${m.id}`,
+        insertText: `$${m.modelId}`,
+        title: `${m.displayName} (${m.modelId})`,
+        subtitle: `Контекст: ${Math.round(m.contextWindow / 1000)}k · Alias: ${m.antigravityAlias || m.modelId}`,
+        badge: m.providerId,
+        modelId: m.modelId,
+      }));
+  }, [popupKind, popupFilter, state.slashCommands, state.skills, state.mcpServers, state.llmModels]);
+
+  const handleProjectSelect = (projId: string) => {
+    setSelectedProjectId(projId);
+    const proj = state.projects.find((p) => p.id === projId);
+    if (proj) {
+      setCoder(proj.defaultCoder);
+      setModelId(proj.defaultModel);
+    }
+  };
+
+  const handleTaskInputChange = (val: string) => {
+    setTaskTitle(val);
+    const lastToken = val.split(/\s+/).pop() ?? '';
+    if (lastToken.startsWith('/')) {
+      setPopupKind('command');
+      setPopupFilter(lastToken.slice(1));
+      setPopupOpen(true);
+      setPopupActiveIdx(0);
+    } else if (lastToken.startsWith('@')) {
+      setPopupKind('skill');
+      setPopupFilter(lastToken.slice(1));
+      setPopupOpen(true);
+      setPopupActiveIdx(0);
+    } else if (lastToken.startsWith('#')) {
+      setPopupKind('mcp');
+      setPopupFilter(lastToken.slice(1));
+      setPopupOpen(true);
+      setPopupActiveIdx(0);
+    } else if (lastToken.startsWith('$')) {
+      setPopupKind('model');
+      setPopupFilter(lastToken.slice(1));
+      setPopupOpen(true);
+      setPopupActiveIdx(0);
+    } else if (!val.trim()) {
+      setPopupOpen(false);
+    }
+  };
+
+  const openTriggerPopup = (kind: PopupTriggerKind) => {
+    setPopupKind(kind);
+    setPopupFilter('');
+    setPopupOpen(true);
+    setPopupActiveIdx(0);
+    taskInputRef.current?.focus();
+  };
+
+  const applyPopupOption = (opt: PopupOption) => {
+    if (opt.commandDef) {
+      setTaskTitle(opt.insertText);
+      setCoder(opt.commandDef.recommendedCoder);
+      setTopology(opt.commandDef.recommendedTopology);
+    } else {
+      const tokens = taskTitle.split(/\s+/);
+      const last = tokens[tokens.length - 1] ?? '';
+      if (last.startsWith('/') || last.startsWith('@') || last.startsWith('#') || last.startsWith('$')) {
+        tokens[tokens.length - 1] = opt.insertText;
+        setTaskTitle(`${tokens.join(' ')} `);
+      } else {
+        setTaskTitle(`${taskTitle.trim()} ${opt.insertText} `.trimStart());
+      }
+      if (opt.modelId) {
+        setModelId(opt.modelId);
+      }
+    }
+    setPopupOpen(false);
+    taskInputRef.current?.focus();
+  };
+
+  const handleTaskKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!popupOpen || popupOptions.length === 0) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setPopupActiveIdx((prev) => (prev + 1) % popupOptions.length);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setPopupActiveIdx((prev) => (prev - 1 + popupOptions.length) % popupOptions.length);
+    } else if (e.key === 'Enter' || e.key === 'Tab') {
+      e.preventDefault();
+      const chosen = popupOptions[popupActiveIdx] ?? popupOptions[0];
+      if (chosen) applyPopupOption(chosen);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      setPopupOpen(false);
+    }
+  };
+
   const handleLaunchTask = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setNotice(null);
     if (!taskTitle.trim()) {
-      setError('Введите формулировку задачи перед запуском воркера.');
+      setError('Введите формулировку задачи или выберите /команду из всплывающей палитры.');
       return;
     }
     setBusy(true);
     try {
-      await apiPost('/api/fleet/tasks', { title: taskTitle.trim(), topology, coder });
+      const res = await apiPost<{ worker: SwarmWorker }>('/api/fleet/tasks', {
+        title: taskTitle.trim(),
+        topology,
+        coder,
+        projectId: selectedProjectId,
+        modelId,
+        phase,
+      });
       setTaskTitle('');
-      setNotice(`Задача запущена в топологии ${topology} (${coder}).`);
+      setPopupOpen(false);
+      setExpandedWorkerId(res.worker.id);
+      setNotice(
+        `Воркер ${res.worker.id} запущен для проекта "${selectedProject?.name ?? 'OmniAgents'}" (${coder} · ${res.worker.modelId ?? modelId}) — развёрнут отчёт выполнения.`,
+      );
       await onRefresh();
     } catch (err) {
       setError((err as Error).message);
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleRegisterProject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      const res = await apiPost<{ project: { id: string; name: string; stack: string } }>('/api/fleet/projects', {
+        name: projName,
+        rootRel: projRoot,
+        defaultCoder: coder,
+        defaultModel: modelId,
+        gitBranch: projBranch,
+      });
+      setSelectedProjectId(res.project.id);
+      setProjName('');
+      setShowNewProject(false);
+      setNotice(`Проект "${res.project.name}" (${res.project.stack}) зарегистрирован и выбран.`);
+      await onRefresh();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const handleAddCommand = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      const res = await apiPost<{ command: SlashCommandDef }>('/api/fleet/commands', {
+        command: cmdTrigger,
+        title: cmdTitle,
+        promptTemplate: cmdPrompt || `${cmdTrigger} ${cmdTitle}`,
+        recommendedCoder: coder,
+        recommendedTopology: topology,
+      });
+      setCmdTrigger('');
+      setCmdTitle('');
+      setCmdPrompt('');
+      setShowNewCmd(false);
+      setNotice(`Команда ${res.command.command} добавлена в всплывающую палитру.`);
+      await onRefresh();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const handleWorkerAction = async (workerId: string, action: 'advance_phase' | 'complete' | 'fork_to_coder', targetCoder?: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await apiPost(`/api/fleet/tasks/${workerId}/action`, { action, targetCoder });
+      setNotice(
+        action === 'complete'
+          ? `Воркер ${workerId} завершён, отчёт зафиксирован.`
+          : action === 'fork_to_coder'
+            ? `Создан форк воркера ${workerId} на кодер ${targetCoder}.`
+            : `Воркер ${workerId} переведён на следующую фазу жизненного цикла.`,
+      );
+      await onRefresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRunRealPipeline = async (workerId: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await apiPost(`/api/fleet/tasks/${workerId}/run-pipeline`, {});
+      setNotice(`Реальный инструментальный прогон (rg, gitleaks, skeleton, git) для воркера ${workerId} обновлён.`);
+      await onRefresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDownloadReport = (w: SwarmWorker) => {
+    const rep = w.executionReport;
+    const md = [
+      `# Отчёт воркера ${w.id}: ${w.title}`,
+      `- **Проект**: ${rep?.projectName ?? 'OmniAgents'} (${rep?.projectRoot ?? '.'})`,
+      `- **Кодер / Модель**: ${w.coder} / ${rep?.modelId ?? w.modelId ?? 'default'}`,
+      `- **Статус / Фаза**: ${w.status} / ${w.phase}`,
+      `- **Секрет-аудит**: ${rep?.secretFindingsCount ?? 0} реальных рисков`,
+      `- **Навыки**: ${(rep?.routedSkills ?? []).join(', ')}`,
+      `- **MCP**: ${(rep?.activatedMcps ?? []).join(', ')}`,
+      '',
+      '## Выводы инструментов',
+      ...(rep?.toolOutputs ?? []).map((t) => `### ${t.tool} (exit=${t.exitCode}, ${t.durationMs} ms)\n\`\`\`\n${t.output}\n\`\`\``),
+      '',
+      '## Совпадения файлов',
+      ...(rep?.matchedFiles ?? []).map((f) => `- ${f}`),
+    ].join('\n');
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `report-${w.id}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleDecision = async (id: string, decision: 'approved' | 'rejected') => {
@@ -88,60 +408,79 @@ export const FleetView: React.FC<Props> = ({ state, onRefresh, onNavigateTab }) 
 
   return (
     <div className="space-y-8">
-      {/* Top KPI Summary Row */}
+      {/* Informative Executive Summary KPI Strip */}
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
-          <div className="text-xs text-slate-500 dark:text-slate-400">RTX 3060 VRAM (потолок 5200 МБ)</div>
-          <div className="mt-1.5 flex items-baseline justify-between">
-            <span className="text-2xl font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
-              {state.vramUsedMb} МБ
+          <div className="text-xs text-slate-500 dark:text-slate-400">Рой, Проекты и /Команды</div>
+          <div className="mt-1.5 flex items-baseline justify-between gap-2">
+            <span className="text-lg font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap">
+              {runningWorkersCount} акт · {completedWorkersCount} гот
             </span>
-            <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">{vramPct}%</span>
+            <span className="text-xs font-mono tabular-nums text-blue-600 dark:text-blue-400 whitespace-nowrap shrink-0">
+              {state.projects.length} пр · {state.slashCommands.length} /cmd
+            </span>
           </div>
-          <div className="mt-2.5 h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-            <div
-              className={`h-full transition-all ${vramPct > 85 ? 'bg-amber-500' : 'bg-blue-600'}`}
-              style={{ width: `${vramPct}%` }}
-            />
+          <div className="mt-2 text-xs text-slate-500 dark:text-slate-400 truncate">
+            Проект: <span className="font-medium text-slate-700 dark:text-slate-300">{selectedProject?.name}</span>
           </div>
         </div>
 
         <div className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
-          <div className="text-xs text-slate-500 dark:text-slate-400">Хост RAM / Свободно NVMe</div>
-          <div className="mt-1.5 text-2xl font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
-            {state.ramUsedGb} / 32 ГБ
+          <div className="text-xs text-slate-500 dark:text-slate-400">Модели и Antigravity CLOUD_CODE_URL</div>
+          <div className="mt-1.5 flex items-baseline justify-between gap-2">
+            <span className="text-lg font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap">
+              {enabledModelsCount}/{state.llmModels.length} LLM
+            </span>
+            <span className={`text-xs font-mono tabular-nums whitespace-nowrap shrink-0 ${state.antigravityProxyRunning ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
+              :{state.antigravityProxy.port} {state.antigravityProxyRunning ? 'LIVE' : 'OFF'}
+            </span>
           </div>
           <div className="mt-2 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <span className="font-mono tabular-nums">NVMe: {state.nvmeFreeGb} ГБ</span>
+            <span className="truncate">{state.llmProviders.length} провайдеров · 9 кодеров</span>
             <button
               type="button"
-              onClick={handleQuickGc}
-              disabled={busy}
-              className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0"
+              onClick={() => onNavigateTab('sync')}
+              className="text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0"
             >
-              <Trash2 className="w-3.5 h-3.5" />
-              Очистить OmniGC
+              Настроить
             </button>
           </div>
         </div>
 
         <div className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
-          <div className="text-xs text-slate-500 dark:text-slate-400">Арсенал в монорепозитории</div>
-          <div className="mt-1.5 text-2xl font-semibold font-mono tabular-nums whitespace-nowrap text-slate-900 dark:text-slate-100">
-            {state.mcpServers.length} MCP · {state.skills.length} SKILL
+          <div className="text-xs text-slate-500 dark:text-slate-400">Свитчер и Байпас Франкенштейн</div>
+          <div className="mt-1.5 text-lg font-semibold text-slate-900 dark:text-slate-100 truncate">
+            {activeAccount?.label ?? 'Нет профиля'}
           </div>
-          <div className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-            10 доменов · 9 Rust крейтов · 48 фич
+          <div className="mt-2 flex items-center justify-between gap-2 text-xs font-mono text-slate-500 dark:text-slate-400">
+            <span className="truncate">{activeAccount?.stickyIp}</span>
+            <span className="text-emerald-600 dark:text-emerald-400 whitespace-nowrap shrink-0">{bypassActiveLayers.length} слоя</span>
           </div>
         </div>
 
         <div className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
-          <div className="text-xs text-slate-500 dark:text-slate-400">OmniDistill и Релизы</div>
-          <div className="mt-1.5 text-2xl font-semibold font-mono tabular-nums whitespace-nowrap text-slate-900 dark:text-slate-100">
-            {state.distillTraces.length} трасс · {state.appVersion}
+          <div className="text-xs text-slate-500 dark:text-slate-400">RTX 3060 VRAM и Арсенал</div>
+          <div className="mt-1.5 flex items-baseline justify-between gap-2">
+            <span className="text-lg font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap">
+              {state.vramUsedMb} МБ ({vramPct}%)
+            </span>
+            <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+              {state.skills.length} SK · {state.mcpServers.length} MCP
+            </span>
           </div>
-          <div className="mt-2 text-xs text-slate-500 dark:text-slate-400 truncate">
-            LoRA активна: {state.loras.find((l) => l.active)?.filename ?? 'нет'}
+          <div className="mt-2 flex items-center justify-between gap-2">
+            <div className="flex-1 h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+              <div className={`h-full ${vramPct > 85 ? 'bg-amber-500' : 'bg-blue-600'}`} style={{ width: `${vramPct}%` }} />
+            </div>
+            <button
+              type="button"
+              onClick={handleQuickGc}
+              disabled={busy}
+              className="inline-flex items-center gap-1 text-xs text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0"
+            >
+              <Trash2 className="w-3 h-3" />
+              OmniGC
+            </button>
           </div>
         </div>
       </section>
@@ -157,41 +496,269 @@ export const FleetView: React.FC<Props> = ({ state, onRefresh, onNavigateTab }) 
         </div>
       )}
 
-      {/* PrivacyGate + Autonomy Profile + New Swarm Task Launcher */}
+      {/* Task Composer with Project Registry, Popup Slash Commands (/ @ # $), Model & Coder Routing */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-7 p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
-          <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-            Запуск инженерной задачи в OmniSwarm
-          </h2>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Каждая задача изолируется в отдельный git worktree с Pre-Tool BLAKE3 CAS-снапшотом и 8-уровневой экономией контекста.
-          </p>
-
-          <form onSubmit={handleLaunchTask} className="mt-4 space-y-4">
+        <div className="lg:col-span-8 p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <label htmlFor="swarm-task-title" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                Инженерная задача
-              </label>
-              <input
-                id="swarm-task-title"
-                type="text"
-                value={taskTitle}
-                onChange={(e) => setTaskTitle(e.target.value)}
-                placeholder="Например: Устранить E0597 в omni-sandbox и обновить тесты cargo-nextest"
-                className="w-full px-3 py-2 text-sm rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                Постановка задач агентам: Проект · /Команды · Модели · Кодер
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                Выберите проект, введите «/» для команд, «@» для навыков, «#» для MCP или «$» для LLM-модели. После запуска формируется детальный отчёт.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowNewProject((v) => !v)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+              >
+                <FolderGit2 className="w-3.5 h-3.5" />
+                Новый проект
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowNewCmd((v) => !v)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Новая /команда
+              </button>
+            </div>
+          </div>
+
+          <ExplainDisclosure
+            compact
+            title="Что такое всплывающие /команды, @навыки, #MCP и $модели при постановке задачи?"
+            what="Умный диспетчер привязывает задачу к конкретному проекту (с инспекцией его файлов и стека), парсит /команды, подбирает навыки через SkillRouter v2 (<15 мс) и направляет задачу выбранному кодеру и LLM-модели."
+            why="Исключает безымянные «пустые» воркеры: сразу видно, по какой папке проекта работает агент, какие SKILL.md и MCP активированы, какую модель вызывает и сколько токенов сэкономил."
+            how="POST /api/fleet/tasks выполняет инспекцию файлов проекта, dcg-проверку безопасности, роутинг навыков и строит Execution Report с пошаговым таймлайном."
+          />
+
+          {showNewProject && (
+            <form onSubmit={handleRegisterProject} className="p-3.5 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-12 gap-2.5 text-xs">
+              <div className="sm:col-span-4">
+                <label className="block text-[11px] text-slate-500 mb-1">Название проекта</label>
+                <input
+                  type="text"
+                  value={projName}
+                  onChange={(e) => setProjName(e.target.value)}
+                  placeholder="Например: OmniSandbox Core"
+                  className="w-full px-2.5 py-1.5 rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700"
+                />
+              </div>
+              <div className="sm:col-span-4">
+                <label className="block text-[11px] text-slate-500 mb-1">Путь в workspace</label>
+                <input
+                  type="text"
+                  value={projRoot}
+                  onChange={(e) => setProjRoot(e.target.value)}
+                  placeholder="crates или src"
+                  className="w-full px-2.5 py-1.5 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] text-slate-500 mb-1">Ветка</label>
+                <input
+                  type="text"
+                  value={projBranch}
+                  onChange={(e) => setProjBranch(e.target.value)}
+                  className="w-full px-2.5 py-1.5 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700"
+                />
+              </div>
+              <div className="sm:col-span-2 flex items-end">
+                <button type="submit" className="w-full px-3 py-1.5 rounded bg-blue-600 text-white font-medium hover:bg-blue-700">
+                  Добавить
+                </button>
+              </div>
+            </form>
+          )}
+
+          {showNewCmd && (
+            <form onSubmit={handleAddCommand} className="p-3.5 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-12 gap-2.5 text-xs">
+              <div className="sm:col-span-3">
+                <label className="block text-[11px] text-slate-500 mb-1">/Триггер</label>
+                <input
+                  type="text"
+                  value={cmdTrigger}
+                  onChange={(e) => setCmdTrigger(e.target.value)}
+                  placeholder="/bench-vram"
+                  className="w-full px-2.5 py-1.5 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700"
+                />
+              </div>
+              <div className="sm:col-span-4">
+                <label className="block text-[11px] text-slate-500 mb-1">Заголовок команды</label>
+                <input
+                  type="text"
+                  value={cmdTitle}
+                  onChange={(e) => setCmdTitle(e.target.value)}
+                  placeholder="Аудит потолка 5.2 ГБ VRAM"
+                  className="w-full px-2.5 py-1.5 rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <label className="block text-[11px] text-slate-500 mb-1">Шаблон промпта</label>
+                <input
+                  type="text"
+                  value={cmdPrompt}
+                  onChange={(e) => setCmdPrompt(e.target.value)}
+                  placeholder="/bench-vram Проверить VRAM..."
+                  className="w-full px-2.5 py-1.5 rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700"
+                />
+              </div>
+              <div className="sm:col-span-2 flex items-end">
+                <button type="submit" className="w-full px-3 py-1.5 rounded bg-blue-600 text-white font-medium hover:bg-blue-700">
+                  Сохранить
+                </button>
+              </div>
+            </form>
+          )}
+
+          <form onSubmit={handleLaunchTask} className="space-y-4">
+            {/* Project Selector */}
+            <div className="p-3 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+              <div className="md:col-span-5">
+                <label htmlFor="fleet-project-select" className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Целевой проект
+                </label>
+                <select
+                  id="fleet-project-select"
+                  value={selectedProjectId}
+                  onChange={(e) => handleProjectSelect(e.target.value)}
+                  className="w-full px-2.5 py-1.5 text-xs rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                >
+                  {state.projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.rootRel})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {selectedProject && (
+                <div className="md:col-span-7 text-xs space-y-0.5">
+                  <div className="font-mono text-[11px] text-slate-700 dark:text-slate-300">
+                    Стек: <span className="font-semibold">{selectedProject.stack}</span> · Ветка: {selectedProject.gitBranch}
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    {selectedProject.description}
+                  </div>
+                </div>
+              )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {/* Interactive Prompt Input + Trigger Buttons + Popup Listbox */}
+            <div className="relative">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                <label htmlFor="swarm-task-title" className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Формулировка задачи или всплывающая команда
+                </label>
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => openTriggerPopup('command')}
+                    className="px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 font-mono text-blue-600 dark:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    / Команды ({state.slashCommands.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openTriggerPopup('skill')}
+                    className="px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 font-mono text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    @ Навыки
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openTriggerPopup('mcp')}
+                    className="px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 font-mono text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    # MCP
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openTriggerPopup('model')}
+                    className="px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 font-mono text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    $ Модель
+                  </button>
+                </div>
+              </div>
+
+              <input
+                ref={taskInputRef}
+                id="swarm-task-title"
+                type="text"
+                role="combobox"
+                aria-expanded={popupOpen}
+                aria-controls="fleet-command-popup"
+                value={taskTitle}
+                onChange={(e) => handleTaskInputChange(e.target.value)}
+                onKeyDown={handleTaskKeyDown}
+                placeholder="Наберите / для команд, @ для навыка, # для MCP или $ для модели..."
+                className="w-full px-3 py-2.5 text-sm rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+
+              {/* Floating Popup Command / Skill / MCP / Model Palette */}
+              {popupOpen && (
+                <div
+                  id="fleet-command-popup"
+                  role="listbox"
+                  aria-label="Всплывающая палитра команд и контекста"
+                  className="absolute z-30 left-0 right-0 mt-1 rounded-md bg-white dark:bg-[#0E131F] border border-slate-300 dark:border-slate-700 shadow-xl max-h-72 overflow-y-auto"
+                >
+                  <div className="px-3 py-1.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-500">
+                    <span className="font-mono">
+                      {popupKind === 'command'
+                        ? 'Палитра /команд (↑↓ выбрать, Enter вставить)'
+                        : popupKind === 'skill'
+                          ? 'Навыки @SKILL.md'
+                          : popupKind === 'mcp'
+                            ? 'Серверы #MCP'
+                            : 'Модели $LLM'}
+                    </span>
+                    <button type="button" onClick={() => setPopupOpen(false)} className="hover:text-slate-900 dark:hover:text-slate-200">
+                      Esc
+                    </button>
+                  </div>
+                  {popupOptions.length === 0 ? (
+                    <div className="p-3 text-xs text-slate-500">Ничего не найдено по фильтру «{popupFilter}».</div>
+                  ) : (
+                    popupOptions.map((opt, idx) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="option"
+                        aria-selected={idx === popupActiveIdx}
+                        onClick={() => applyPopupOption(opt)}
+                        className={`w-full text-left px-3 py-2 flex items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800/70 last:border-b-0 ${
+                          idx === popupActiveIdx
+                            ? 'bg-blue-50 dark:bg-blue-950/50'
+                            : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-mono font-semibold text-blue-600 dark:text-blue-400">{opt.title}</div>
+                          <div className="text-xs text-slate-600 dark:text-slate-400 truncate">{opt.subtitle}</div>
+                        </div>
+                        <span className="text-[11px] font-mono text-slate-500 whitespace-nowrap shrink-0">{opt.badge}</span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div>
-                <label htmlFor="swarm-topology" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                  Топология OmniSwarm
+                <label htmlFor="swarm-topology" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Топология
                 </label>
                 <select
                   id="swarm-topology"
                   value={topology}
                   onChange={(e) => setTopology(e.target.value as typeof topology)}
-                  className="w-full px-3 py-2 text-sm rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                  className="w-full px-2.5 py-2 text-xs rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
                 >
                   <option value="Parallel Worktree">Parallel Worktree</option>
                   <option value="Pipeline">Pipeline (Explore → Verify)</option>
@@ -201,28 +768,57 @@ export const FleetView: React.FC<Props> = ({ state, onRefresh, onNavigateTab }) 
               </div>
 
               <div>
-                <label htmlFor="swarm-coder" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                  Кодер / Модель
+                <label htmlFor="swarm-coder" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Кодер (9 платформ)
                 </label>
                 <select
                   id="swarm-coder"
                   value={coder}
                   onChange={(e) => setCoder(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                  className="w-full px-2.5 py-2 text-xs rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
                 >
-                  <option value="OmniCoder (Rust + lora-rust.gguf)">OmniCoder (Rust + lora-rust.gguf)</option>
-                  <option value="Claude Code (ACP Tier 2)">Claude Code (ACP Tier 2)</option>
-                  <option value="OpenAI Codex (codex-acp)">OpenAI Codex (codex-acp)</option>
-                  <option value="Google Antigravity (agy)">Google Antigravity (agy)</option>
-                  <option value="Google AI Studio (Tier 1)">Google AI Studio (Tier 1)</option>
-                  <option value="OpenCode (HTTP/SSE)">OpenCode (HTTP/SSE)</option>
+                  {state.coderPlatforms.map((cp) => (
+                    <option key={cp.id} value={cp.id}>{cp.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="swarm-model" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  LLM Модель
+                </label>
+                <select
+                  id="swarm-model"
+                  value={modelId}
+                  onChange={(e) => setModelId(e.target.value)}
+                  className="w-full px-2.5 py-2 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                >
+                  {state.llmModels.filter((m) => m.enabled).map((m) => (
+                    <option key={m.id} value={m.modelId}>{m.displayName}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="swarm-phase" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Начальная фаза
+                </label>
+                <select
+                  id="swarm-phase"
+                  value={phase}
+                  onChange={(e) => setPhase(e.target.value as LifecyclePhase)}
+                  className="w-full px-2.5 py-2 text-xs rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                >
+                  {(['Explore', 'Plan', 'Implement', 'Debug', 'Verify', 'Review', 'Release'] as LifecyclePhase[]).map((ph) => (
+                    <option key={ph} value={ph}>{ph}</option>
+                  ))}
                 </select>
               </div>
             </div>
 
-            <div className="flex items-center justify-between pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <span className="text-xs text-slate-500 dark:text-slate-400">
-                Budget Guard: <span className="font-mono tabular-nums">{state.budget.usedSteps}/{state.budget.maxSteps}</span> шагов
+                Budget Guard: <span className="font-mono tabular-nums">{state.budget.usedSteps}/{state.budget.maxSteps}</span> шагов · Контур: <span className="font-mono">{state.privacyScope}</span>
               </span>
               <button
                 type="submit"
@@ -230,19 +826,27 @@ export const FleetView: React.FC<Props> = ({ state, onRefresh, onNavigateTab }) 
                 className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
               >
                 <Play className="w-4 h-4" />
-                Запустить воркер
+                Запустить воркер в проекте
               </button>
             </div>
           </form>
         </div>
 
         {/* PrivacyGate & Autonomy Controls + Pending HITL */}
-        <div className="lg:col-span-5 p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-5">
+        <div className="lg:col-span-4 p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-5">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
               Контур приватности и автономность
             </h2>
-            <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="mt-2">
+              <ExplainDisclosure
+                compact
+                title="Зачем PrivacyGate, профиль автономности и HITL?"
+                what="Управляет выходом данных в облако (AIRGAPPED блокирует сеть на 100%) и очередью ручного подтверждения опасных действий (HITL)."
+                why="Исключает случайную отправку закрытого кода или удаление системных служб без подтверждения человеком (в том числе с Android APK)."
+              />
+            </div>
+            <div className="mt-3 grid grid-cols-1 gap-3">
               <div>
                 <label htmlFor="privacy-gate-select" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                   PrivacyGate
@@ -332,50 +936,217 @@ export const FleetView: React.FC<Props> = ({ state, onRefresh, onNavigateTab }) 
         </div>
       </section>
 
-      {/* Active Swarm Workers Table */}
+      {/* Active Swarm Workers Table + Expandable Execution Report Drawer */}
       <section className="rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Активные воркеры и git worktree ({state.workers.length})
+              Сводка выполнения, воркеры и git worktree ({state.workers.length})
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Изолированные рабочие деревья и замер экономии контекста по каждому агенту
+              Нажмите «Отчёт» у любого воркера, чтобы увидеть проект, подобранные навыки, MCP, модель и пошаговый таймлайн
             </p>
           </div>
+          <div className="max-w-md">
+            <ExplainDisclosure
+              compact
+              title="Что внутри сводки и отчёта каждого воркера?"
+              what="Показывает привязанный проект, проинспектированные файлы, активированные SKILL.md и MCP, выбранную модель/провайдер, вердикт PrivacyGate и кнопки управления фазами."
+              why="Превращает таблицу из сухого списка строк в прозрачную панель контроля выполнения задач."
+            />
+          </div>
         </div>
+
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-sm">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
-                <th className="py-2.5 px-5 font-medium">Задача / Worktree</th>
+                <th className="py-2.5 px-5 font-medium">Задача / Проект / Worktree</th>
                 <th className="py-2.5 px-4 font-medium">Топология</th>
-                <th className="py-2.5 px-4 font-medium">Кодер</th>
+                <th className="py-2.5 px-4 font-medium">Кодер · Модель</th>
                 <th className="py-2.5 px-4 font-medium">Фаза</th>
                 <th className="py-2.5 px-4 font-medium text-right">Экономия</th>
-                <th className="py-2.5 px-5 font-medium text-right">Статус</th>
+                <th className="py-2.5 px-4 font-medium">Статус</th>
+                <th className="py-2.5 px-5 font-medium text-right">Сводка / Действия</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-              {state.workers.map((w) => (
-                <tr key={w.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
-                  <td className="py-3 px-5">
-                    <div className="font-medium text-slate-900 dark:text-slate-100">{w.title}</div>
-                    <div className="text-xs font-mono text-slate-500 dark:text-slate-400">{w.worktreeBranch}</div>
-                  </td>
-                  <td className="py-3 px-4 text-xs text-slate-700 dark:text-slate-300 whitespace-nowrap">{w.topology}</td>
-                  <td className="py-3 px-4 text-xs text-slate-700 dark:text-slate-300">{w.coder}</td>
-                  <td className="py-3 px-4 text-xs font-mono text-slate-600 dark:text-slate-400">{w.phase}</td>
-                  <td className="py-3 px-4 text-xs font-mono tabular-nums text-right text-emerald-700 dark:text-emerald-400">
-                    -{w.tokensSavedPct}%
-                  </td>
-                  <td className="py-3 px-5 text-xs text-right whitespace-nowrap">
-                    <span className={w.status === 'completed' ? 'text-emerald-700 dark:text-emerald-400 font-medium' : 'text-blue-600 dark:text-blue-400 font-medium'}>
-                      {w.status === 'completed' ? 'Завершён' : w.status === 'running' ? 'В работе' : w.status}
-                    </span>
-                  </td>
-                </tr>
-              ))}
+              {state.workers.map((w) => {
+                const isExpanded = expandedWorkerId === w.id;
+                const rep = w.executionReport;
+                return (
+                  <React.Fragment key={w.id}>
+                    <tr className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
+                      <td className="py-3 px-5">
+                        <div className="font-medium text-slate-900 dark:text-slate-100">{w.title}</div>
+                        <div className="text-xs font-mono text-slate-500 dark:text-slate-400">
+                          {rep ? `${rep.projectName} (${rep.projectRoot}) · ` : ''}
+                          {w.worktreeBranch}
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 text-xs text-slate-700 dark:text-slate-300 whitespace-nowrap">{w.topology}</td>
+                      <td className="py-3 px-4 text-xs">
+                        <div className="font-medium text-slate-800 dark:text-slate-200">{w.coder}</div>
+                        <div className="font-mono text-[11px] text-slate-500">{w.modelId || rep?.modelId || 'default'}</div>
+                      </td>
+                      <td className="py-3 px-4 text-xs font-mono text-slate-600 dark:text-slate-400">{w.phase}</td>
+                      <td className="py-3 px-4 text-xs font-mono tabular-nums text-right text-emerald-700 dark:text-emerald-400">
+                        -{w.tokensSavedPct}%
+                      </td>
+                      <td className="py-3 px-4 text-xs whitespace-nowrap">
+                        <span
+                          className={
+                            w.status === 'completed'
+                              ? 'text-emerald-700 dark:text-emerald-400 font-medium'
+                              : w.status === 'paused_hitl'
+                                ? 'text-amber-600 dark:text-amber-400 font-medium'
+                                : 'text-blue-600 dark:text-blue-400 font-medium'
+                          }
+                        >
+                          {w.status === 'completed'
+                            ? 'Завершён'
+                            : w.status === 'paused_hitl'
+                              ? 'Пауза HITL'
+                              : 'В работе'}
+                        </span>
+                      </td>
+                      <td className="py-3 px-5 text-xs text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setExpandedWorkerId(isExpanded ? null : w.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                          >
+                            <TerminalSquare className="w-3 h-3" />
+                            Отчёт
+                            {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                          </button>
+                          {w.status !== 'completed' && (
+                            <button
+                              type="button"
+                              onClick={() => handleWorkerAction(w.id, 'advance_phase')}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-blue-300 dark:border-blue-800 text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950"
+                            >
+                              <ArrowRight className="w-3 h-3" />
+                              Фаза
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+
+                    {isExpanded && (
+                      <tr className="bg-slate-50/80 dark:bg-[#0B0F17]">
+                        <td colSpan={7} className="px-5 py-4">
+                          {rep ? (
+                            <div className="space-y-3 text-xs">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <p className="text-slate-800 dark:text-slate-200 font-medium">{rep.summaryText}</p>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => handleRunRealPipeline(w.id)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-blue-400 dark:border-blue-800 text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950 whitespace-nowrap"
+                                  >
+                                    <RefreshCw className="w-3 h-3" />
+                                    Повторить прогон
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDownloadReport(w)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                                  >
+                                    <Download className="w-3 h-3" />
+                                    Скачать .md
+                                  </button>
+                                  {w.status !== 'completed' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleWorkerAction(w.id, 'complete')}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 text-white hover:bg-emerald-700 whitespace-nowrap"
+                                    >
+                                      <Check className="w-3 h-3" />
+                                      Завершить отчёт
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleWorkerAction(w.id, 'fork_to_coder', 'claude_code')}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                                  >
+                                    <GitBranch className="w-3 h-3" />
+                                    Fork → Claude Code
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                                <div className="p-2.5 rounded bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+                                  <div className="text-[11px] text-slate-500 mb-1">Навыки (SkillRouter v2)</div>
+                                  <div className="font-mono text-blue-600 dark:text-blue-400">
+                                    {rep.routedSkills.join(', ') || 'авто'}
+                                  </div>
+                                </div>
+                                <div className="p-2.5 rounded bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+                                  <div className="text-[11px] text-slate-500 mb-1">Активированные MCP</div>
+                                  <div className="font-mono text-slate-800 dark:text-slate-200">
+                                    {rep.activatedMcps.join(', ') || 'omni-ast-mcp'}
+                                  </div>
+                                </div>
+                                <div className="p-2.5 rounded bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+                                  <div className="text-[11px] text-slate-500 mb-1">Файлы ({rep.matchedFiles?.length ?? rep.inspectedFiles.length}) · Риски секретов: {rep.secretFindingsCount ?? 0}</div>
+                                  <div className="font-mono text-slate-600 dark:text-slate-400 truncate">
+                                    {(rep.matchedFiles && rep.matchedFiles.length > 0 ? rep.matchedFiles : rep.inspectedFiles).slice(0, 3).join(', ') || rep.projectRoot}
+                                  </div>
+                                </div>
+                                <div className="p-2.5 rounded bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+                                  <div className="text-[11px] text-slate-500 mb-1">PrivacyGate & Экономия</div>
+                                  <div className="font-mono text-emerald-700 dark:text-emerald-400">
+                                    {rep.privacyVerdict} · ~{rep.tokensSavedEst} ток.
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap gap-2">
+                                {rep.timeline.map((step, i) => (
+                                  <div
+                                    key={`${step.phase}-${i}`}
+                                    className="px-2.5 py-1.5 rounded bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 flex items-center gap-2"
+                                  >
+                                    <span className={`font-mono font-semibold ${step.status === 'done' ? 'text-emerald-600 dark:text-emerald-400' : 'text-blue-600 dark:text-blue-400'}`}>
+                                      {step.phase}
+                                    </span>
+                                    <span className="text-slate-600 dark:text-slate-400">{step.detail}</span>
+                                  </div>
+                                ))}
+                              </div>
+
+                              {rep.toolOutputs && rep.toolOutputs.length > 0 && (
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                                  {rep.toolOutputs.map((to, idx) => (
+                                    <div key={`${to.tool}-${idx}`} className="p-2.5 rounded bg-slate-950 border border-slate-800 font-mono text-[11px] text-slate-200 space-y-1">
+                                      <div className="flex items-center justify-between text-emerald-400">
+                                        <span>{to.tool}</span>
+                                        <span className="text-slate-400">exit={to.exitCode} · {to.durationMs} мс</span>
+                                      </div>
+                                      <pre className="whitespace-pre-wrap break-words text-slate-300 max-h-28 overflow-y-auto">{to.output}</pre>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="text-xs text-slate-500">
+                              Запущен в ветке {w.worktreeBranch} (фаза {w.phase}).
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    )}
+                  </React.Fragment>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -408,6 +1179,15 @@ export const FleetView: React.FC<Props> = ({ state, onRefresh, onNavigateTab }) 
               </button>
             ))}
           </div>
+        </div>
+
+        <div className="mt-3">
+          <ExplainDisclosure
+            compact
+            title="Что это за матрица 48 фич?"
+            what="Полный реестр инженерных подсистем из ТЗ v8.1 §9: от маршрутизации навыков и песочницы до дистилляции и мобильного пульта."
+            why="Нажмите на любую карточку, чтобы сразу перейти в рабочий экран соответствующей подсистемы."
+          />
         </div>
 
         <div className="mt-4 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-x-6 gap-y-3">

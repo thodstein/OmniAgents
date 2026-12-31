@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Download, Layers, PauseCircle, Play, Plus, RefreshCw, ShieldAlert } from 'lucide-react';
 import { apiPost, type OmniAppState } from '../api/client';
+import { ExplainDisclosure } from './ExplainDisclosure';
 import type { PortableDistillPackage, ShadowExamResult, TargetModelFamily } from '../engine/distill_slides_science';
 
 interface Props {
@@ -214,6 +215,13 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
           </div>
         </div>
 
+        <ExplainDisclosure
+          compact
+          title="Зачем Model-Swap Re-Compile, Shadow Exam и Preemption <3 с?"
+          what="Хранит обучающие трассы без привязки к токенизатору, перекомпилирует их под Qwen3 / Gemma 3 / Llama 3.2 (с Replay Buffer 25%), гоняет Python trainer.py и проверяет качество через Shadow Exam."
+          why="При выходе новой локальной модели накопленный опыт не сгорает, потолок RTX 3060 (5.2 ГБ VRAM) не превышается, а слабый адаптер отклоняется автоматически."
+        />
+
         {/* Compiled preview & Shadow Exam result */}
         {compiledResult && (
           <div className="space-y-3">
@@ -322,6 +330,14 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
               Тест утечки AIRGAPPED
             </button>
           </div>
+          <div className="mb-3">
+            <ExplainDisclosure
+              compact
+              title="Как работает сборщик трасс и тест утечки AIRGAPPED?"
+              what="Сохраняет пары (запрос, верный ответ Tier 2, ошибка локальной модели) в SFT/ORPO, автоматически маскирует ключи (gitleaks) и блокирует экспорт записей с меткой AIRGAPPED."
+              why="Локальные модели учатся только на проверенных решениях без утечки паролей или секретных проектов."
+            />
+          </div>
           <form onSubmit={handleCollectTrace} className="space-y-3">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <select
@@ -419,6 +435,14 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
               <Layers className="w-3.5 h-3.5" />
               {state.loras.length} адаптеров
             </span>
+          </div>
+          <div className="mb-3">
+            <ExplainDisclosure
+              compact
+              title="Зачем доменные LoRA (--lora) и Android OTA?"
+              what="Позволяет мгновенно переключать специализированные адаптеры (rust_core, flutter_ui, mcp_toolcall) в llama.cpp без перезапуска сервера и помечать готовые для доставки на смартфон."
+              why="Одна базовая Q4_K_M модель в пределах 5.2 ГБ VRAM получает профильную экспертизу под текущий стек."
+            />
           </div>
           <div className="divide-y divide-slate-200 dark:divide-slate-800">
             {state.loras.map((lora) => (

@@ -39,6 +39,15 @@ import {
   sanitizeHtmlToMarkdown,
   searchOfflineContext7Docs,
 } from './research_qa_media';
+import {
+  astGrepRustFallback,
+  beadsDagToposortTs,
+  evaluateDcgGuardTs,
+  renderD2SvgFallback,
+  runFrankensteinTs,
+  runSelfTestTs,
+  singboxStickyTagTs,
+} from './frankenstein_ts';
 import os from 'node:os';
 import {
   assertSafePublicUrl,
@@ -46,11 +55,14 @@ import {
   getRealHostPairingInfo,
   indexAndSearchWorkspaceDocs,
   listSyncedFiles,
+  materializeDirectedBundle,
   materializeOmniSyncFiles,
   materializeReleaseBundle,
+  materializeRoadShieldFiles,
   probeRealFfmpegAndPlan,
   readConfinedSyncedFile,
   readRealSpillSlice,
+  runMcpStdioHandshakeProbe,
   runRealGitHistoryInspect,
   runRealOmniGcSweep,
   runRealPythonSidecarCompile,
@@ -60,6 +72,44 @@ import {
   writeRealPortableDistillBundle,
   writeRealSpillFile,
 } from './live_runtime';
+import {
+  AVAILABLE_PLUGINS,
+  DEFAULT_BYPASS_FRANKENSTEIN,
+  DEFAULT_PROJECTS,
+  compileAccountHotSwapFiles,
+  compileAndVerifyCapabilityInjection,
+  compileBypassFrankensteinBundle,
+  discoverProjectAndCoderAssets,
+  generateRoadShieldBundle,
+  inspectProjectDirectorySummary,
+  selectAccountByStrategy,
+  vaultSealCredential,
+  vaultUnsealCredential,
+  type SwitchPoolAccount,
+} from './director_and_bypass';
+import {
+  analyzeAndRunTestImpact,
+  batReadFile,
+  deltaUnifiedDiff,
+  executeRealWorkerPipeline,
+  fdFindFiles,
+  gitleaksScanWorkspace,
+  jqEvaluate,
+  parseAndAnalyze3dAssetReal,
+  rgSearchWorkspace,
+} from './native_toolkit';
+import {
+  ALL_9_CODER_IDS,
+  DEFAULT_ANTIGRAVITY_PROXY,
+  DEFAULT_CODER_SLOTS,
+  DEFAULT_MODELS,
+  DEFAULT_PROVIDERS,
+  buildAntigravityCatalogPayload,
+  compileModelsForCoder,
+  materializeCoderModelsToDisk,
+  translateCloudCodeToUpstream,
+  writeAntigravityProxyArtifacts,
+} from './models_and_registry';
 
 test('Catalog completeness: 50 skills, 70+ MCP servers across 10 domains, 48 autonomy features, all 74 donors across 8 domains', () => {
   assert.equal(CORE_SKILLS_50.length, 50);
@@ -445,7 +495,7 @@ test('Live Runtime: workspace BM25 Context7, real ffmpeg probe, python3 sidecar 
     );
     assert.ok(arch && arch.bytes > 0);
 
-    const rel = materializeReleaseBundle(tmpDir, {
+    const rel = await materializeReleaseBundle(tmpDir, {
       version: 'v8.1.9',
       channel: 'canary',
       publishedAt: new Date().toISOString(),
@@ -455,6 +505,10 @@ test('Live Runtime: workspace BM25 Context7, real ffmpeg probe, python3 sidecar 
       changelog: 'test release',
     });
     assert.equal(fs.existsSync(path.join(tmpDir, rel.latestJsonPath)), true);
+    assert.ok(rel.zipBytes > 0);
+    assert.ok(rel.omnimodBytes > 0);
+    assert.equal(fs.existsSync(path.join(tmpDir, 'distill/releases/v8.1.9/w.zip')), true);
+    assert.equal(fs.existsSync(path.join(tmpDir, 'distill/releases/v8.1.9/m.omnimod')), true);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -547,5 +601,380 @@ test('Live Runtime v2: compareSemver, Python trainer.py gzip compile + hygiene, 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Frankenstein TS Parity: all 23/23 engines, 4 chained pipelines, D2 SVG & ast-grep in-code fallbacks', () => {
+  const report = runSelfTestTs();
+  assert.equal(report.allPassed, true);
+  assert.equal(report.passedCount, 23);
+  assert.equal(report.totalCount, 23);
+  assert.equal(report.patchEnginesCovered, '20/20');
+
+  for (const p of ['safety-audit', 'web-rag-clean', 'gpu-pack', 'sync-pack']) {
+    const res = runFrankensteinTs('pipeline', JSON.stringify({ text: 'sk-1234567890abcdefXYZ' }), [p]);
+    assert.equal(res.exitCode, 0);
+    const parsed = JSON.parse(res.output) as { steps?: unknown[] };
+    assert.ok(Array.isArray(parsed.steps) && parsed.steps.length >= 3);
+  }
+
+  // Session 0 & local baseline protection
+  assert.equal(evaluateDcgGuardTs('sc delete OmniCoreHostService').blocked, true);
+  assert.equal(evaluateDcgGuardTs('rm -rf .omni/donors').blocked, true);
+  assert.equal(evaluateDcgGuardTs('cargo check --workspace').blocked, false);
+
+  // Cycle detection in beads-dag
+  const cyclic = beadsDagToposortTs({
+    tasks: [
+      { id: 'a', dependsOn: ['b'] },
+      { id: 'b', dependsOn: ['a'] },
+    ],
+  });
+  assert.equal(cyclic.hasCycle, true);
+
+  // Deterministic FNV-1a 32-bit sticky routing
+  const r1 = singboxStickyTagTs('claude-pro-1', ['nl', 'de', 'fi']);
+  const r2 = singboxStickyTagTs('claude-pro-1', ['nl', 'de', 'fi']);
+  assert.equal(r1.selectedOutbound, r2.selectedOutbound);
+  assert.equal(r1.fnv1a32, r2.fnv1a32);
+
+  // In-code D2 SVG renderer & Rust AST scanner
+  const svg = renderD2SvgFallback('direction: right\nUI -> API: "REST"\nAPI -> Rust: "exec"');
+  assert.equal(svg.startsWith('<svg'), true);
+  assert.equal(svg.includes('UI') && svg.includes('Rust'), true);
+
+  const hits = astGrepRustFallback(process.cwd(), 'pub fn $NAME($$$) -> $RET { $$$ }');
+  assert.ok(hits.length >= 10);
+});
+
+test('Direct Capability Injection: all & selected across project + all 9 coders, acceptance checks 6/6, live stdio MCP probe', async () => {
+  const coders = [
+    'claude_code',
+    'openai_codex',
+    'google_antigravity',
+    'gemini_cli',
+    'opencode',
+    'cursor_windsurf',
+    'omnicoder',
+    'google_ai_studio',
+    'local_omnimodels',
+  ];
+
+  // 1. Project mode (ALL skills + MCP + plugins)
+  const projAll = compileAndVerifyCapabilityInjection(
+    {
+      targetMode: 'project',
+      targetCoder: 'omnicoder',
+      projectSubdir: 'my-test-project',
+      selectionMode: 'all',
+      rulesSource: '# Canonical AGENTS.core.md\nZero unwrap in Rust.\n',
+    },
+    CORE_SKILLS_50,
+    MCP_SERVERS_72,
+  );
+  assert.equal(projAll.accepted, true);
+  assert.ok(projAll.acceptanceChecks.every((c) => c.passed));
+  assert.equal(projAll.selectionSummary.skillsCount, 50);
+  assert.equal(projAll.selectionSummary.mcpServersCount, MCP_SERVERS_72.length);
+  assert.equal(projAll.selectionSummary.pluginsCount, AVAILABLE_PLUGINS.length);
+
+  // 2. Every individual coder accepts selected subset cleanly
+  for (const targetCoder of coders) {
+    const res = compileAndVerifyCapabilityInjection(
+      {
+        targetMode: 'coder',
+        targetCoder,
+        selectionMode: 'selected',
+        selectedSkillIds: ['rust-systems-strict', 'security-redteam-audit'],
+        selectedMcpIds: ['omni-guard-mcp', 'omni-ast-mcp'],
+        selectedPluginIds: ['omni-frankenstein', 'dcg-pretool-hook'],
+        rulesSource: '# Strict Rules\nUse Result everywhere.\n',
+      },
+      CORE_SKILLS_50,
+      MCP_SERVERS_72,
+    );
+    assert.equal(res.accepted, true, `Coder ${targetCoder} failed acceptance`);
+    assert.ok(res.acceptanceChecks.every((c) => c.passed), `Check failed for ${targetCoder}`);
+    assert.equal(res.selectionSummary.skillsCount, 2);
+    assert.equal(res.selectionSummary.mcpServersCount, 2);
+    assert.equal(res.selectionSummary.pluginsCount, 2);
+  }
+
+  // 3. Live stdio JSON-RPC 2.0 MCP handshake probe against scripts/omni-mcp-stdio.mjs
+  const probe = await runMcpStdioHandshakeProbe(process.cwd(), [
+    '--target=openai_codex',
+    '--skills=rust-systems-strict',
+  ]);
+  assert.equal(probe.ok, true, probe.error);
+  assert.ok(probe.toolsCount >= 3);
+  assert.ok(probe.toolNames.includes('omni_discover_tools'));
+  assert.ok(probe.discoverSample !== undefined);
+
+  // 4. Real disk materialization under isolated temp directory
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-direct-test-'));
+  try {
+    const mat = materializeDirectedBundle(tmpDir, projAll.outputBaseRel, projAll.files, false);
+    assert.ok(mat.writtenPaths.length >= 10);
+    assert.equal(fs.existsSync(path.join(tmpDir, mat.writtenPaths[0])), true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('VaultCore E2EE seal, Smart Account Switcher strategies, and RoadShield bypass configs + leak audit', () => {
+  // 1. VaultCore E2EE AES-256-GCM + HKDF-SHA256
+  const secret = 'sk-testsecret-9876543210';
+  const sealed = vaultSealCredential(secret, 'acc-1');
+  assert.equal(sealed.alg, 'AES-256-GCM+HKDF-SHA256');
+  assert.equal(sealed.ivHex.length, 24);
+  assert.equal(sealed.tagHex.length, 32);
+  assert.equal(sealed.ciphertextHex.includes(secret), false);
+  assert.equal(sealed.maskedPreview.includes('9876543210'), false);
+
+  // 2. Account Switching strategies
+  const pool: SwitchPoolAccount[] = [
+    {
+      id: 'acc-1',
+      provider: 'Anthropic',
+      label: 'Claude #1',
+      tier: 'Max',
+      quota5hPct: 45,
+      quota7dPct: 20,
+      roadShieldMode: 'sing-box (VLESS/Reality)',
+      stickyIp: '185.214.68.42',
+      status: 'active',
+    },
+    {
+      id: 'acc-2',
+      provider: 'Anthropic',
+      label: 'Claude #2',
+      tier: 'Pro',
+      quota5hPct: 10,
+      quota7dPct: 5,
+      roadShieldMode: 'AmneziaWG + Zapret',
+      stickyIp: '91.199.212.18',
+      status: 'standby',
+    },
+  ];
+  assert.equal(selectAccountByStrategy(pool, 'Fill-First (90%)', 'acc-1').selected?.id, 'acc-1');
+  const poolHot = pool.map((a) => (a.id === 'acc-1' ? { ...a, quota5hPct: 92 } : a));
+  assert.equal(selectAccountByStrategy(poolHot, 'Fill-First (90%)', 'acc-1').selected?.id, 'acc-2');
+  assert.equal(selectAccountByStrategy(pool, 'Round-Robin', 'acc-1').selected?.id, 'acc-2');
+  assert.equal(selectAccountByStrategy(pool, 'Manual', 'acc-1').selected?.id, 'acc-1');
+  const pool429 = pool.map((a) => (a.id === 'acc-1' ? { ...a, quota5hPct: 100 } : a));
+  assert.equal(selectAccountByStrategy(pool429, 'Auto-Failover', 'acc-1').selected?.id, 'acc-2');
+
+  // 3. RoadShield bypass configs + 4-point leak audit + materialization
+  const bundle = generateRoadShieldBundle('acc-1', 'sing-box (VLESS/Reality)', 'STANDARD_CLOUD_ALLOWED');
+  assert.equal(bundle.leakChecks.length, 4);
+  assert.ok(bundle.leakChecks.every((c) => c.passed));
+  const singboxFile = bundle.files.find((f) => f.relPath.includes('sing-box'));
+  const awgFile = bundle.files.find((f) => f.relPath.includes('amneziawg'));
+  assert.ok(singboxFile && singboxFile.content.includes('https://1.1.1.1/dns-query'));
+  assert.ok(singboxFile.content.includes('"ipv4_only"'));
+  assert.ok(singboxFile.content.includes('443'));
+  assert.ok(awgFile && awgFile.content.includes('Jc = 4'));
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-roadshield-test-'));
+  try {
+    const written = materializeRoadShieldFiles(tmpDir, bundle.files);
+    assert.equal(written.length, 3);
+    assert.equal(fs.existsSync(path.join(tmpDir, written[0].relPath)), true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Models Registry & Antigravity CLOUD_CODE_URL Proxy: all 9 coders, catalog, OpenAI/Anthropic/Ollama/Gemini translation & disk artifacts', () => {
+  assert.equal(ALL_9_CODER_IDS.length, 9);
+
+  // 1. Antigravity catalog payload
+  const cat = buildAntigravityCatalogPayload(DEFAULT_PROVIDERS, DEFAULT_MODELS, DEFAULT_ANTIGRAVITY_PROXY);
+  const agyEligibleCount = DEFAULT_MODELS.filter(
+    (m) => m.enabled && (m.targetCoders.includes('all') || m.targetCoders.includes('google_antigravity')),
+  ).length;
+  assert.ok(Object.keys(cat.cloudCodeFetchAvailableModels.models).length >= agyEligibleCount);
+  assert.equal(cat.openAiModelsList.data.length, agyEligibleCount);
+  assert.ok('omni-local-qwen2.5-coder-7b' in cat.cloudCodeFetchAvailableModels.models);
+
+  // 2. Request translation across all 4 upstream formats
+  const anthropicProv = DEFAULT_PROVIDERS.find((p) => p.format === 'anthropic_messages')!;
+  const ollamaProv = DEFAULT_PROVIDERS.find((p) => p.format === 'ollama_chat')!;
+  const geminiProv = DEFAULT_PROVIDERS.find((p) => p.format === 'gemini_native')!;
+  const openaiProv = DEFAULT_PROVIDERS.find((p) => p.format === 'openai_responses')!;
+
+  const cloudCodeReq = {
+    systemInstruction: { parts: [{ text: 'Strict Rust mode' }] },
+    contents: [{ role: 'user', parts: [{ text: 'Check borrow checker' }] }],
+  };
+  const trAnt = translateCloudCodeToUpstream(cloudCodeReq, anthropicProv, 'claude-sonnet-4-6');
+  assert.equal(trAnt.path, '/v1/messages');
+  assert.equal(trAnt.payload.system, 'Strict Rust mode');
+
+  const trOll = translateCloudCodeToUpstream(cloudCodeReq, ollamaProv, 'qwen2.5-coder:7b-instruct-q4_K_M');
+  assert.equal(trOll.path, '/api/chat');
+  assert.equal(trOll.payload.stream, false);
+
+  const trGem = translateCloudCodeToUpstream(cloudCodeReq, geminiProv, 'gemini-2.5-pro');
+  assert.ok(trGem.path.includes('gemini-2.5-pro:generateContent'));
+
+  const trOai = translateCloudCodeToUpstream(cloudCodeReq, openaiProv, 'gpt-5.3-codex');
+  assert.equal(trOai.path, '/responses');
+
+  // 3. Compile & materialize models for ALL 9 coders in isolated tmp dir
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-models-9coders-'));
+  try {
+    for (const coderId of ALL_9_CODER_IDS) {
+      const compiled = compileModelsForCoder(coderId, DEFAULT_PROVIDERS, DEFAULT_MODELS, DEFAULT_CODER_SLOTS, DEFAULT_ANTIGRAVITY_PROXY);
+      assert.ok(compiled.files.length >= 1, `Expected model files for ${coderId}`);
+      const written = materializeCoderModelsToDisk(tmpDir, coderId, compiled.files);
+      assert.equal(written.length, compiled.files.length);
+      assert.equal(fs.existsSync(path.join(tmpDir, written[0].relPath)), true);
+    }
+
+    const proxyArtifacts = writeAntigravityProxyArtifacts(tmpDir, DEFAULT_PROVIDERS, DEFAULT_MODELS, DEFAULT_ANTIGRAVITY_PROXY);
+    assert.equal(fs.existsSync(path.join(tmpDir, proxyArtifacts.catalogPath)), true);
+    assert.equal(fs.existsSync(path.join(tmpDir, proxyArtifacts.scriptPath)), true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Frankenstein Bypass + VaultCore E2EE Unseal + cc-switch Hot-Apply + Bidirectional Asset Discovery', () => {
+  // 1. Vault E2EE seal + unseal roundtrip & wrong-profile rejection
+  const secretToken = 'sk-ant-api03-frankenstein-998877';
+  const sealed = vaultSealCredential(secretToken, 'acc-claude-1');
+  assert.equal(vaultUnsealCredential(sealed, 'acc-claude-1'), secretToken);
+  assert.throws(() => vaultUnsealCredential(sealed, 'acc-other-profile'));
+
+  // 2. cc-switch Hot-Apply files across coders
+  const hotFiles = compileAccountHotSwapFiles({
+    id: 'acc-claude-1',
+    provider: 'Anthropic Claude',
+    label: 'Claude Max #1',
+    tier: 'Tier2Frontier',
+    quota5hPct: 24,
+    quota7dPct: 12,
+    roadShieldMode: 'sing-box (VLESS/Reality)',
+    stickyIp: '185.214.68.42',
+    status: 'active',
+    haikuModel: 'claude-haiku-4-5',
+    sonnetModel: 'claude-sonnet-4-6',
+    opusModel: 'claude-opus-4-6',
+    primaryModel: 'claude-sonnet-4-6',
+    baseUrlOverride: 'https://proxy.example.internal',
+  });
+  assert.equal(hotFiles.length, 4);
+  const claudeHot = hotFiles.find((f) => f.coderId === 'claude_code');
+  assert.ok(claudeHot && claudeHot.content.includes('https://proxy.example.internal'));
+
+  // 3. Bypass Frankenstein multi-layer bundle & 5-point leak audit
+  const bypass = compileBypassFrankensteinBundle(
+    'acc-claude-1',
+    DEFAULT_BYPASS_FRANKENSTEIN,
+    'STANDARD_CLOUD_ALLOWED',
+  );
+  assert.equal(bypass.files.length, 5);
+  assert.equal(bypass.leakChecks.length, 5);
+  assert.ok(bypass.leakChecks.every((c) => c.passed));
+  assert.ok(bypass.activeLayers.some((l) => l.includes('sing-box')));
+  assert.ok(bypass.activeLayers.some((l) => l.includes('Zapret')));
+
+  // 4. Bidirectional Discovery from project & coder configs + Project summary
+  const root = process.cwd();
+  const discovered = discoverProjectAndCoderAssets(root, '.', new Set(), new Set(), new Set());
+  assert.ok(discovered.assets.length >= 50);
+  assert.ok(discovered.assets.some((a) => a.kind === 'skill'));
+  assert.ok(discovered.assets.some((a) => a.kind === 'command'));
+
+  const summary = inspectProjectDirectorySummary(root, 'crates');
+  assert.equal(summary.exists, true);
+  assert.ok(summary.fileCount >= 5);
+  assert.ok(summary.detectedStack.includes('Rust'));
+});
+
+test('Native Working Toolkit (rg, fd, bat, delta, gitleaks, jq), Real GLB 3D Parser, Test-Impact Graph & Worker Execution Pipeline', async () => {
+  const root = process.cwd();
+
+  // 1. rg / fd / bat / gitleaks
+  const rg = rgSearchWorkspace(root, 'executeRealWorkerPipeline', { subDir: 'src/engine', maxMatches: 15 });
+  assert.equal(rg.engine, 'omni-rg-native');
+  assert.ok(rg.matchCount >= 1);
+
+  const fd = fdFindFiles(root, 'native_toolkit', { subDir: 'src', ext: 'ts' });
+  assert.equal(fd.engine, 'omni-fd-native');
+  assert.ok(fd.files.some((f) => f.path.includes('native_toolkit.ts')));
+
+  const bat = batReadFile(root, 'src/engine/native_toolkit.ts', 1, 20);
+  assert.equal(bat.engine, 'omni-bat-native');
+  assert.ok(bat.numberedPreview.includes('│'));
+  assert.ok(bat.totalLines > 500);
+
+  const leaks = gitleaksScanWorkspace(root, 'src/engine');
+  assert.equal(leaks.engine, 'omni-gitleaks-native');
+  assert.ok(leaks.filesScanned >= 5);
+
+  // 2. delta unified diff + jq evaluator
+  const diff = deltaUnifiedDiff('alpha\nbeta\ngamma', 'alpha\nbeta_updated\ngamma\ndelta');
+  assert.equal(diff.engine, 'omni-delta-native');
+  assert.ok(diff.addedLines >= 2);
+  assert.ok(diff.removedLines >= 1);
+  assert.ok(diff.unifiedDiff.includes('+beta_updated'));
+
+  const jqRes = jqEvaluate(
+    { models: [{ id: 'a', ok: true }, { id: 'b', ok: false }] },
+    '.models | select(.ok == true) | map(.id)',
+  );
+  assert.deepEqual(jqRes.result, ['a']);
+
+  // 3. Real GLB binary generator + re-parser
+  for (const preset of ['omni_drone', 'servo_arm', 'terrain_grid'] as const) {
+    const parsed = parseAndAnalyze3dAssetReal({ preset });
+    assert.equal(parsed.format, 'glTF-Binary-v2');
+    assert.ok(parsed.rawBytes > 100);
+    assert.ok(parsed.vertexCount >= 10);
+    assert.ok(parsed.triangleCount >= 10);
+    assert.ok(parsed.projectionEdges.length >= 10);
+
+    // Re-parse uploaded base64 bytes directly
+    const reparsed = parseAndAnalyze3dAssetReal({ glbBase64: parsed.glbBase64, filename: `${preset}.glb` });
+    assert.equal(reparsed.vertexCount, parsed.vertexCount);
+    assert.equal(reparsed.triangleCount, parsed.triangleCount);
+  }
+
+  // 4. Test-Impact dependency graph
+  const impact = await analyzeAndRunTestImpact(root, 'src/engine/core_engine.ts', false);
+  assert.ok(impact.graphNodesScanned >= 8);
+  assert.ok(impact.directDependents.length >= 2);
+  assert.ok(impact.affectedTestFiles.includes('src/engine/omni_engines.test.ts'));
+
+  // 5. Real FFmpeg PNG thumbnails verification
+  const ff = await probeRealFfmpegAndPlan('verify_clip.mp4', 'h264_nvenc');
+  assert.equal(ff.contactSheetFrames.length, 4);
+  if (ff.renderedClipBytes > 0) {
+    assert.ok(ff.contactSheetFrames[0].pngDataUrl?.startsWith('data:image/png;base64,'));
+  }
+
+  // 6. Real Worker Pipeline Executor
+  const report = await executeRealWorkerPipeline({
+    workspaceRoot: root,
+    title: '/audit-security Проверить #omni-ast-mcp и #omni-rg-native',
+    project: DEFAULT_PROJECTS[0],
+    coder: 'claude_code',
+    modelId: 'claude-sonnet-4-6',
+    providerId: 'anthropic_direct',
+    slashCommand: '/audit-security',
+    privacyScope: 'STANDARD_CLOUD_ALLOWED',
+    skills: CORE_SKILLS_50.slice(0, 6),
+    mcpServers: MCP_SERVERS_72.slice(0, 6),
+    routedSkillIds: CORE_SKILLS_50.slice(0, 2).map((s) => s.id),
+  });
+  assert.equal(report.projectId, DEFAULT_PROJECTS[0].id);
+  assert.ok((report.toolOutputs ?? []).length >= 3);
+  assert.ok((report.matchedFiles ?? []).length >= 1);
+  assert.equal(report.timeline.length, 4);
+  assert.ok(report.summaryText.includes(DEFAULT_PROJECTS[0].name));
+});
+
+
+
 
 

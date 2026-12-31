@@ -1,0 +1,2 @@
+619496261f44320f2c91c6e6ccb43b19bf31aa95aaa6f899af0e4e1a2a0b4b45  omniagents-v8.1.0-windows-x64.zip
+bc7ea9f6f46ba82d92816f3cb9d8f3aef386c06a6890b50a2980c088db11d063  OmniAgents-v8.1.0-arm64.apk

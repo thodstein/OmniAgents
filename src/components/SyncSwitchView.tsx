@@ -1,21 +1,162 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, Cpu, FileCode2, Network, Send } from 'lucide-react';
-import { apiGet, apiPost, type OmniAppState } from '../api/client';
+import {
+  Activity,
+  AlertTriangle,
+  CheckCircle2,
+  Cpu,
+  Download,
+  FileCode2,
+  KeyRound,
+  Layers,
+  Network,
+  Play,
+  Plus,
+  RefreshCw,
+  Send,
+  Server,
+  ShieldCheck,
+  Sliders,
+  Trash2,
+  Upload,
+  XCircle,
+} from 'lucide-react';
+import {
+  apiGet,
+  apiPost,
+  type BypassFrankensteinConfig,
+  type LlmModelEntry,
+  type OmniAppState,
+  type RoadShieldMode,
+  type SwitchAccount,
+} from '../api/client';
 import type { CompiledCoderOutput } from '../engine/core_engine';
+import { ExplainDisclosure } from './ExplainDisclosure';
 
 interface Props {
   state: OmniAppState;
   onRefresh: () => Promise<void>;
 }
 
+interface BypassFrankensteinResult {
+  config: BypassFrankensteinConfig;
+  bundle: {
+    accountId: string;
+    preset: string;
+    activeLayers: string[];
+    stickyIp: string;
+    fnv1a32: string;
+    files: Array<{ relPath: string; format: string; content: string }>;
+    leakChecks: Array<{ check: string; passed: boolean; detail: string }>;
+  };
+  writtenFiles: Array<{ relPath: string; bytes: number; blake3: string }>;
+  hostBinaries: Array<{ id: string; available: boolean; layer: string; detail: string }>;
+}
+
+interface BypassProbeResult {
+  privacyBlocked: boolean;
+  dohOk: boolean;
+  dohLatencyMs: number;
+  dohAnswer?: string;
+  targetProbes: Array<{ target: string; ok: boolean; status?: number; latencyMs: number; error?: string }>;
+}
+
+interface DirectAllResult {
+  targetCoder: string;
+  outputBaseRel: string;
+  accepted: boolean;
+  selectionSummary: { skillsCount: number; mcpServersCount: number; pluginsCount: number };
+  acceptanceChecks: Array<{ rule: string; passed: boolean; detail: string }>;
+  stdioProbe: { ok: boolean; toolsCount: number; elapsedMs: number; error?: string };
+}
+
+interface AntigravityTestResult {
+  proxyRunning: boolean;
+  proxyUrl: string;
+  liveFetchOk: boolean;
+  liveModelsCount: number;
+  targetProvider: string;
+  targetModelId: string;
+  translatedEndpoint: string;
+  translatedPayload: Record<string, unknown>;
+  liveResponsePreview: string;
+}
+
 export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
+  // 1. OmniSync state
   const [selectedCoder, setSelectedCoder] = useState('google_antigravity');
   const [simulateOversize, setSimulateOversize] = useState(true);
   const [compiled, setCompiled] = useState<(CompiledCoderOutput & { writtenFiles?: Array<{ path: string; bytes: number; blake3: string }> }) | null>(null);
+  const [directAllRes, setDirectAllRes] = useState<DirectAllResult | null>(null);
   const [syncedFiles, setSyncedFiles] = useState<string[]>([]);
   const [selectedSynced, setSelectedSynced] = useState<string>('');
   const [syncedContent, setSyncedContent] = useState<{ path: string; content: string; bytes: number; blake3: string } | null>(null);
+
+  // 2. Models & Providers & Antigravity Proxy Frankenstein state
+  const [modelTab, setModelTab] = useState<'antigravity' | 'providers' | 'models' | 'slots'>('antigravity');
+  const [modelMsg, setModelMsg] = useState<string | null>(null);
+  const [modelErr, setModelErr] = useState<string | null>(null);
+  const [agyPort, setAgyPort] = useState<number>(state.antigravityProxy?.port ?? 50999);
+  const [agyEnabled, setAgyEnabled] = useState<boolean>(state.antigravityProxy?.enabled ?? true);
+  const [agyDefaultModel, setAgyDefaultModel] = useState<string>(state.antigravityProxy?.defaultModelId ?? 'omni-claude-sonnet-4.6');
+  const [agyTestResult, setAgyTestResult] = useState<AntigravityTestResult | null>(null);
+  const [agyChatPrompt, setAgyChatPrompt] = useState('Ответь кратко: подтверди готовность маршрутизации через Antigravity Proxy');
+  const [agyChatResult, setAgyChatResult] = useState<{ ok: boolean; httpStatus?: number; latencyMs: number; proxyUrl?: string; responsePreview?: string; error?: string } | null>(null);
+
+  // New provider form
+  const [showNewProvider, setShowNewProvider] = useState(false);
+  const [provName, setProvName] = useState('');
+  const [provFormat, setProvFormat] = useState<'openai_chat' | 'openai_responses' | 'anthropic_messages' | 'gemini_native' | 'ollama_chat'>('openai_chat');
+  const [provBaseUrl, setProvBaseUrl] = useState('http://127.0.0.1:11434');
+  const [provEnvKey, setProvEnvKey] = useState('CUSTOM_API_KEY');
+  const [probeKeyInput, setProbeKeyInput] = useState('');
+  const [probeAutoImport, setProbeAutoImport] = useState(true);
+
+  // New custom LLM model form
+  const [showNewModel, setShowNewModel] = useState(false);
+  const [mdlId, setMdlId] = useState('');
+  const [mdlName, setMdlName] = useState('');
+  const [mdlProvId, setMdlProvId] = useState(state.llmProviders[0]?.id ?? 'prov-ollama');
+  const [mdlFamily, setMdlFamily] = useState<LlmModelEntry['family']>('qwen');
+  const [mdlCtx, setMdlCtx] = useState(128000);
+  const [mdlAlias, setMdlAlias] = useState('');
+  const [mdlTargetMode, setMdlTargetMode] = useState<'all' | 'custom'>('all');
+  const [mdlTargetCoders, setMdlTargetCoders] = useState<string[]>(['google_antigravity', 'claude_code', 'opencode']);
+  const [applyCodersResult, setApplyCodersResult] = useState<{ appliedCoders: number; sampleFiles: Array<{ relPath: string; content: string }> } | null>(null);
+
+  // 3. Switcher & VaultCore state
   const [switchMsg, setSwitchMsg] = useState<string | null>(null);
+  const [switchErr, setSwitchErr] = useState<string | null>(null);
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [newProvider, setNewProvider] = useState('Claude Code');
+  const [newLabel, setNewLabel] = useState('');
+  const [newTier, setNewTier] = useState<'Tier0Local' | 'Tier1Fast' | 'Tier2Frontier'>('Tier2Frontier');
+  const [newMode, setNewMode] = useState<RoadShieldMode>('sing-box (VLESS/Reality)');
+  const [newSecret, setNewSecret] = useState('');
+  const [editingSlotAccountId, setEditingSlotAccountId] = useState<string | null>(null);
+  const [slotPrimary, setSlotPrimary] = useState('');
+  const [slotHaiku, setSlotHaiku] = useState('');
+  const [slotSonnet, setSlotSonnet] = useState('');
+  const [slotOpus, setSlotOpus] = useState('');
+  const [slotBaseUrl, setSlotBaseUrl] = useState('');
+  const [hotApplyFiles, setHotApplyFiles] = useState<Array<{ coderId: string; relPath: string; bytes: number; purpose: string }>>([]);
+  const [showVaultImport, setShowVaultImport] = useState(false);
+  const [vaultImportJson, setVaultImportJson] = useState('');
+
+  // 4. Bypass Frankenstein state
+  const [bypassCfg, setBypassCfg] = useState<BypassFrankensteinConfig>(state.bypassConfig);
+  const [splitDomainsText, setSplitDomainsText] = useState((state.bypassConfig?.splitDomains ?? []).join(', '));
+  const [bypassResult, setBypassResult] = useState<BypassFrankensteinResult | null>(null);
+  const [selectedBypassFile, setSelectedBypassFile] = useState<string>('');
+  const [bypassProbe, setBypassProbe] = useState<BypassProbeResult | null>(null);
+  const [bypassProbeLoading, setBypassProbeLoading] = useState(false);
+  const [bypassProxyBusy, setBypassProxyBusy] = useState(false);
+  const [bypassSelfTestRes, setBypassSelfTestRes] = useState<{ ok: boolean; proxyEndpoint?: string; latencyMs?: number; status?: number; viaBypassHeader?: string; bodyPreview?: string; error?: string } | null>(null);
+
+  // 5. Gemini Tier 1 state
+  const [geminiPrompt, setGeminiPrompt] = useState('Составь краткий чек-лист проверки PrivacyGate и zeroize перед релизом OmniAgents v8.1.');
+  const [geminiReply, setGeminiReply] = useState<string | null>(null);
+  const [geminiErr, setGeminiErr] = useState<string | null>(null);
+  const [geminiLoading, setGeminiLoading] = useState(false);
 
   const loadSyncedFiles = async () => {
     try {
@@ -33,6 +174,13 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
     void loadSyncedFiles();
   }, []);
 
+  useEffect(() => {
+    if (state.bypassConfig) {
+      setBypassCfg(state.bypassConfig);
+      setSplitDomainsText(state.bypassConfig.splitDomains.join(', '));
+    }
+  }, [state.bypassConfig]);
+
   const handleOpenSyncedFile = async (relPath: string) => {
     if (!relPath) return;
     setSelectedSynced(relPath);
@@ -41,12 +189,6 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
     );
     setSyncedContent(data);
   };
-
-  // Live Google AI Studio / Gemini Tier 1 console
-  const [geminiPrompt, setGeminiPrompt] = useState('Составь краткий чек-лист проверки PrivacyGate и zeroize перед релизом OmniAgents v8.1.');
-  const [geminiReply, setGeminiReply] = useState<string | null>(null);
-  const [geminiErr, setGeminiErr] = useState<string | null>(null);
-  const [geminiLoading, setGeminiLoading] = useState(false);
 
   const handleCompile = async () => {
     const res = await apiPost<CompiledCoderOutput & { writtenFiles?: Array<{ path: string; bytes: number; blake3: string }> }>('/api/sync/compile', {
@@ -57,16 +199,416 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
     await loadSyncedFiles();
   };
 
+  const handleInjectAllToCoder = async () => {
+    const res = await apiPost<DirectAllResult>('/api/direct/inject', {
+      targetMode: 'coder',
+      targetCoder: selectedCoder,
+      selectionMode: 'all',
+      applyToWorkspace: false,
+      includeCustomModels: true,
+    });
+    setDirectAllRes(res);
+  };
+
+  // --- Antigravity Add-Model Proxy & Models/Providers Handlers ---
+  const handleSaveAntigravityProxy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setModelErr(null);
+    setModelMsg(null);
+    try {
+      const res = await apiPost<{
+        running: boolean;
+        error?: string;
+        artifacts: { scriptPath: string; catalogPath: string; catalogHash: string };
+      }>('/api/antigravity-proxy/config', {
+        enabled: agyEnabled,
+        port: agyPort,
+        defaultModelId: agyDefaultModel,
+      });
+      setModelMsg(
+        res.running
+          ? `Antigravity CLOUD_CODE_URL Proxy запущен на http://127.0.0.1:${agyPort}. Каталог: ${res.artifacts.catalogPath} (#${res.artifacts.catalogHash}).`
+          : `Antigravity Proxy остановлен${res.error ? `: ${res.error}` : '.'}`,
+      );
+      await onRefresh();
+    } catch (err) {
+      setModelErr((err as Error).message);
+    }
+  };
+
+  const handleTestAntigravityProxy = async () => {
+    setModelErr(null);
+    try {
+      const res = await apiPost<AntigravityTestResult>('/api/antigravity-proxy/test-translate', {
+        model: agyDefaultModel,
+        prompt: 'Verify OmniAgents Rust zeroize module',
+      });
+      setAgyTestResult(res);
+      setModelMsg(
+        `Antigravity Proxy тест: ${res.liveFetchOk ? `живой fetchAvailableModels OK (${res.liveModelsCount} моделей)` : 'локальная трансляция проверена'} -> ${res.translatedEndpoint}.`,
+      );
+    } catch (err) {
+      setModelErr((err as Error).message);
+    }
+  };
+
+  const handleChatTestAntigravityProxy = async () => {
+    setModelErr(null);
+    setAgyChatResult(null);
+    try {
+      const res = await apiPost<{ ok: boolean; httpStatus?: number; latencyMs: number; proxyUrl?: string; responsePreview?: string; error?: string }>(
+        '/api/antigravity-proxy/chat-test',
+        { model: agyDefaultModel, prompt: agyChatPrompt },
+      );
+      setAgyChatResult(res);
+      await onRefresh();
+    } catch (err) {
+      setModelErr((err as Error).message);
+    }
+  };
+
+  const handleAddProvider = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setModelErr(null);
+    try {
+      const res = await apiPost<{ provider: { id: string; name: string } }>('/api/models/provider', {
+        name: provName,
+        format: provFormat,
+        baseUrl: provBaseUrl,
+        envKey: provEnvKey,
+      });
+      setProvName('');
+      setShowNewProvider(false);
+      setModelMsg(`Провайдер "${res.provider.name}" сохранён и добавлен в Antigravity Proxy и конфиги 9 кодеров.`);
+      await onRefresh();
+    } catch (err) {
+      setModelErr((err as Error).message);
+    }
+  };
+
+  const handleProbeProvider = async (providerId: string) => {
+    setModelErr(null);
+    setModelMsg(null);
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        latencyMs: number;
+        discoveredModels: Array<{ modelId: string }>;
+        importedCount: number;
+        error?: string;
+      }>('/api/models/provider/probe', {
+        providerId,
+        apiKey: probeKeyInput || undefined,
+        autoImport: probeAutoImport,
+      });
+      setModelMsg(
+        res.ok
+          ? `Probe OK (${res.latencyMs} мс): найдено ${res.discoveredModels.length} моделей, импортировано новых: ${res.importedCount}.`
+          : `Probe ответ (${res.latencyMs} мс): ${res.error || 'провайдер недоступен с хоста (проверьте ключ/сервис)'}.`,
+      );
+      await onRefresh();
+    } catch (err) {
+      setModelErr((err as Error).message);
+    }
+  };
+
+  const handleAddModel = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setModelErr(null);
+    try {
+      const res = await apiPost<{ model: LlmModelEntry }>('/api/models/entry', {
+        action: 'upsert',
+        modelId: mdlId,
+        displayName: mdlName || mdlId,
+        providerId: mdlProvId,
+        family: mdlFamily,
+        contextWindow: mdlCtx,
+        antigravityAlias: mdlAlias || undefined,
+        targetCoders: mdlTargetMode === 'all' ? ['all'] : mdlTargetCoders,
+      });
+      setMdlId('');
+      setMdlName('');
+      setMdlAlias('');
+      setShowNewModel(false);
+      setModelMsg(`Модель "${res.model.displayName}" (${res.model.modelId}) добавлена для ${mdlTargetMode === 'all' ? 'всех 9 кодеров' : `${mdlTargetCoders.length} кодеров`} и в CLOUD_CODE_URL.`);
+      await onRefresh();
+    } catch (err) {
+      setModelErr((err as Error).message);
+    }
+  };
+
+  const handleToggleOrDeleteModel = async (id: string, action: 'toggle' | 'delete') => {
+    setModelErr(null);
+    await apiPost('/api/models/entry', { action, id });
+    await onRefresh();
+  };
+
+  const handleUpdateSlot = async (
+    coderId: string,
+    patch: { primaryModelId?: string; reasoningModelId?: string; fastModelId?: string; localFallbackModelId?: string },
+  ) => {
+    setModelErr(null);
+    await apiPost('/api/models/slot', { coderId, ...patch });
+    setModelMsg(`Слоты моделей для ${coderId} обновлены.`);
+    await onRefresh();
+  };
+
+  const handleApplyModelsAllCoders = async (coderId = 'all') => {
+    setModelErr(null);
+    const res = await apiPost<{
+      appliedCoders: number;
+      results: Array<{ coderId: string; files: Array<{ relPath: string; content: string }> }>;
+    }>('/api/models/apply-coders', { coderId });
+    setApplyCodersResult({
+      appliedCoders: res.appliedCoders,
+      sampleFiles: res.results.flatMap((r) => r.files.map((f) => ({ relPath: `${r.coderId}: ${f.relPath}`, content: f.content }))).slice(0, 6),
+    });
+    setModelMsg(`Модели и провайдеры записаны на диск для ${res.appliedCoders} кодеров (.omni/directed/coders/*/ + Antigravity CLOUD_CODE_URL).`);
+  };
+
+  // --- Account Switcher Handlers ---
+  const handleStrategyChange = async (switchStrategy: string) => {
+    setSwitchErr(null);
+    await apiPost('/api/settings', { switchStrategy });
+    setSwitchMsg(`Стратегия OmniSwitch изменена на: ${switchStrategy}.`);
+    await onRefresh();
+  };
+
+  const handleDispatchStrategy = async () => {
+    setSwitchErr(null);
+    const res = await apiPost<{ ok: boolean; reason: string }>('/api/switch/dispatch');
+    setSwitchMsg(res.reason);
+    await onRefresh();
+  };
+
+  const handleActivateAccount = async (accountId: string) => {
+    setSwitchErr(null);
+    const res = await apiPost<{ message: string }>('/api/switch/activate', { accountId });
+    setSwitchMsg(res.message);
+    await onRefresh();
+  };
+
+  const handleHotApplyAccount = async (accountId: string) => {
+    setSwitchErr(null);
+    const res = await apiPost<{ account: SwitchAccount; writtenFiles: Array<{ coderId: string; relPath: string; bytes: number; purpose: string }> }>('/api/switch/hot-apply', { accountId });
+    setHotApplyFiles(res.writtenFiles);
+    setSwitchMsg(`Hot-Apply (cc-switch parity): профиль "${res.account.label}" активирован и прописан сразу в ${res.writtenFiles.length} кодера (Claude Code, Codex, Antigravity, OpenCode).`);
+    await onRefresh();
+  };
+
+  const openSlotEditor = (acc: SwitchAccount) => {
+    if (editingSlotAccountId === acc.id) {
+      setEditingSlotAccountId(null);
+      return;
+    }
+    setEditingSlotAccountId(acc.id);
+    setSlotPrimary(acc.primaryModel || '');
+    setSlotHaiku(acc.haikuModel || '');
+    setSlotSonnet(acc.sonnetModel || '');
+    setSlotOpus(acc.opusModel || '');
+    setSlotBaseUrl(acc.baseUrlOverride || '');
+  };
+
+  const handleSaveAccountSlots = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingSlotAccountId) return;
+    await apiPost('/api/switch/account-slots', {
+      accountId: editingSlotAccountId,
+      primaryModel: slotPrimary,
+      haikuModel: slotHaiku,
+      sonnetModel: slotSonnet,
+      opusModel: slotOpus,
+      baseUrlOverride: slotBaseUrl,
+    });
+    setEditingSlotAccountId(null);
+    setSwitchMsg('Модельные слоты и Base URL override профиля сохранены.');
+    await onRefresh();
+  };
+
+  const handleVaultUnsealCheck = async (accountId: string) => {
+    setSwitchErr(null);
+    try {
+      const res = await apiPost<{ verified: boolean; alg: string; verifiedMasked: string }>('/api/switch/vault-unseal', { accountId });
+      setSwitchMsg(`VaultCore E2EE проверка (${res.alg}): расшифровка подтверждена — ${res.verifiedMasked}.`);
+    } catch (err) {
+      setSwitchErr((err as Error).message);
+    }
+  };
+
+  const handleVaultExport = async () => {
+    const data = await apiGet<Record<string, unknown>>('/api/switch/vault-export');
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `omni-vaultcore-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setSwitchMsg('Зашифрованный бандл VaultCore E2EE выгружен (без открытых секретов).');
+  };
+
+  const handleVaultImport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSwitchErr(null);
+    try {
+      const parsed = JSON.parse(vaultImportJson) as Record<string, unknown>;
+      const res = await apiPost<{ importedAccounts: number }>('/api/switch/vault-import', parsed);
+      setVaultImportJson('');
+      setShowVaultImport(false);
+      setSwitchMsg(`Импортировано профилей из VaultCore бандла: ${res.importedAccounts}.`);
+      await onRefresh();
+    } catch (err) {
+      setSwitchErr(`Ошибка импорта Vault JSON: ${(err as Error).message}`);
+    }
+  };
+
+  const handleRecover429 = async (accountId: string) => {
+    setSwitchErr(null);
+    const res = await apiPost<{ message: string }>('/api/switch/recover', { accountId });
+    setSwitchMsg(res.message);
+    await onRefresh();
+  };
+
   const handleFailover429 = async (accountId: string) => {
+    setSwitchErr(null);
     const res = await apiPost<{ message: string }>('/api/switch/failover-429', { accountId });
     setSwitchMsg(res.message);
     await onRefresh();
   };
 
   const handleRoadShieldChange = async (accountId: string, roadShieldMode: string) => {
+    setSwitchErr(null);
     await apiPost('/api/switch/roadshield', { accountId, roadShieldMode });
-    setSwitchMsg(`Маршрут RoadShield обновлён: ${roadShieldMode} (Sticky IP закреплён).`);
+    setSwitchMsg(`Маршрут RoadShield обновлён: ${roadShieldMode} — Sticky IP закреплён, конфиги .omni/network/ пересобраны.`);
     await onRefresh();
+  };
+
+  const handleAddAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSwitchErr(null);
+    try {
+      const res = await apiPost<{
+        account: { label: string; stickyIp: string };
+        vaultSealed: { alg: string; keyId: string; maskedPreview: string };
+      }>('/api/switch/add-account', {
+        provider: newProvider,
+        label: newLabel,
+        tier: newTier,
+        roadShieldMode: newMode,
+        secretToken: newSecret,
+      });
+      setNewLabel('');
+      setNewSecret('');
+      setShowAddForm(false);
+      setSwitchMsg(
+        `Профиль "${res.account.label}" зашифрован (${res.vaultSealed.alg}, превью ${res.vaultSealed.maskedPreview}, keyId ${res.vaultSealed.keyId}) и привязан к ${res.account.stickyIp}.`,
+      );
+      await onRefresh();
+    } catch (err) {
+      setSwitchErr((err as Error).message);
+    }
+  };
+
+  // --- Bypass Frankenstein Handlers ---
+  const applyBypassPreset = (preset: BypassFrankensteinConfig['preset']) => {
+    if (preset === 'ai_apis_split') {
+      setBypassCfg((c) => ({ ...c, preset, enableSingbox: true, enableZapret: true, enableByedpi: false, enableAmneziaWg: false, blockQuicUdp443: true }));
+    } else if (preset === 'stealth_awg_zapret') {
+      setBypassCfg((c) => ({ ...c, preset, enableSingbox: true, enableZapret: true, enableByedpi: true, enableAmneziaWg: true, blockQuicUdp443: true }));
+    } else if (preset === 'novpn_dpi_dual') {
+      setBypassCfg((c) => ({ ...c, preset, enableSingbox: false, enableZapret: true, enableByedpi: true, enableAmneziaWg: false, blockQuicUdp443: true }));
+    } else {
+      setBypassCfg((c) => ({ ...c, preset, enableSingbox: true, enableZapret: false, enableByedpi: false, enableAmneziaWg: false, blockQuicUdp443: true }));
+    }
+  };
+
+  const handleCompileBypassFrankenstein = async () => {
+    setSwitchErr(null);
+    const payloadConfig: BypassFrankensteinConfig = {
+      ...bypassCfg,
+      splitDomains: splitDomainsText.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean),
+    };
+    try {
+      const res = await apiPost<BypassFrankensteinResult>('/api/switch/bypass-frankenstein', {
+        config: payloadConfig,
+      });
+      setBypassResult(res);
+      if (res.bundle.files.length > 0) {
+        setSelectedBypassFile(res.bundle.files[0].relPath);
+      }
+      setSwitchMsg(
+        `Байпас Франкенштейн собран (${res.bundle.activeLayers.join(' + ')}), записано ${res.writtenFiles.length} файлов в .omni/network/, аудит утечек: ${res.bundle.leakChecks.filter((c) => c.passed).length}/${res.bundle.leakChecks.length} PASS.`,
+      );
+      await onRefresh();
+    } catch (err) {
+      setSwitchErr((err as Error).message);
+    }
+  };
+
+  const handleProbeBypassLive = async () => {
+    setBypassProbeLoading(true);
+    setSwitchErr(null);
+    try {
+      const domains = splitDomainsText.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean).slice(0, 5);
+      const res = await apiPost<BypassProbeResult>('/api/switch/bypass-probe', {
+        targets: domains,
+        dohServer: bypassCfg.dohServer,
+      });
+      setBypassProbe(res);
+    } catch (err) {
+      setSwitchErr((err as Error).message);
+    } finally {
+      setBypassProbeLoading(false);
+    }
+  };
+
+  const handleDownloadBypassFile = (relPath: string, content: string) => {
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = relPath.split('/').pop() || 'roadshield.conf';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleToggleBypassProxy = async () => {
+    setBypassProxyBusy(true);
+    setSwitchErr(null);
+    try {
+      const running = Boolean(state.bypassProxyStatus?.running);
+      const res = await apiPost<{ ok: boolean; status: { running: boolean; port: number } }>('/api/switch/bypass-proxy/toggle', {
+        action: running ? 'stop' : 'start',
+        port: bypassCfg.httpProxyPort,
+      });
+      setSwitchMsg(
+        res.status.running
+          ? `Локальный Split-Tunnel HTTP/CONNECT прокси запущен на 127.0.0.1:${res.status.port}.`
+          : 'Локальный Split-Tunnel HTTP/CONNECT прокси остановлен.',
+      );
+      await onRefresh();
+    } catch (err) {
+      setSwitchErr((err as Error).message);
+    } finally {
+      setBypassProxyBusy(false);
+    }
+  };
+
+  const handleSelfTestBypassProxy = async () => {
+    setBypassProxyBusy(true);
+    setSwitchErr(null);
+    try {
+      const res = await apiPost<{ ok: boolean; proxyEndpoint?: string; latencyMs?: number; status?: number; viaBypassHeader?: string; bodyPreview?: string; error?: string }>(
+        '/api/switch/bypass-proxy/self-test',
+        {},
+      );
+      setBypassSelfTestRes(res);
+      await onRefresh();
+    } catch (err) {
+      setSwitchErr((err as Error).message);
+    } finally {
+      setBypassProxyBusy(false);
+    }
   };
 
   const handleGeminiRun = async (e: React.FormEvent) => {
@@ -86,20 +628,23 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
     }
   };
 
+  const activeBypassFileObj =
+    bypassResult?.bundle.files.find((f) => f.relPath === selectedBypassFile) ?? bypassResult?.bundle.files[0] ?? null;
+
   return (
     <div className="space-y-8">
-      {/* 1. OmniSync 7-Coder Compiler */}
+      {/* 1. OmniSync 9-Coder Compiler */}
       <section className="p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Компилятор качества OmniSync (8 платформ из единого AGENTS.core.md)
+              Компилятор качества OmniSync (все 9 платформ из единого AGENTS.core.md)
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Авторазбиение &gt;24 КБ для Antigravity, трансляция MCP JSON → TOML для Codex, санитизация схем Gemini CLI
+              Авторазбиение &gt;24 КБ для Antigravity, TOML для Codex, санитизация схем Gemini CLI, живой Node stdio MCP мост и модели кодеров
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
               <input
                 type="checkbox"
@@ -127,66 +672,62 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
               <Cpu className="w-3.5 h-3.5" />
               Скомпилировать конфиг
             </button>
+            <button
+              type="button"
+              onClick={handleInjectAllToCoder}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-md border border-blue-300 dark:border-blue-800 text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950 whitespace-nowrap shrink-0"
+            >
+              <Send className="w-3.5 h-3.5" />
+              Направить ВСЕ навыки + MCP + модели
+            </button>
           </div>
         </div>
 
-        {/* Platforms Matrix */}
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
-                <th className="py-2 pr-4 font-medium">Платформа / Кодер</th>
-                <th className="py-2 px-3 font-medium">Режим подключения</th>
-                <th className="py-2 px-3 font-medium">Конфиги</th>
-                <th className="py-2 pl-3 font-medium">Адаптация качества</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {state.coderPlatforms.map((cp) => (
-                <tr key={cp.id} className={selectedCoder === cp.id ? 'bg-blue-50/60 dark:bg-blue-950/20' : ''}>
-                  <td className="py-2.5 pr-4 font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">{cp.name}</td>
-                  <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400">{cp.connectionMode}</td>
-                  <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-400">{cp.configFiles.join(', ')}</td>
-                  <td className="py-2.5 pl-3 text-slate-700 dark:text-slate-300">{cp.adaptationSummary}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ExplainDisclosure
+          compact
+          what="Компилирует единый источник инструкций (AGENTS.core.md), 50+ навыков SKILL.md, MCP-инструменты и кастомные LLM-модели в нативные конфиги каждого ИИ-кодера."
+          why="Каждый кодер имеет жёсткие лимиты приёмки: Codex требует TOML, Antigravity падает при >24 КБ в одном файле и >128 навыках, а Gemini CLI отклоняет схемы с $ref/oneOf/additionalProperties."
+          how="Использует реальный stdio сервер scripts/omni-mcp-stdio.mjs, проверяет 6 правил приёмки и записывает файлы в .omni/synced/ и .omni/directed/."
+        />
 
-        {compiled && (
-          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-semibold text-slate-900 dark:text-slate-100">
-                Результат компиляции: {compiled.coderId} ({compiled.files.length} файлов)
+        {directAllRes && (
+          <div className="p-3.5 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className={`inline-flex items-center gap-1.5 font-semibold ${directAllRes.accepted ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-500'}`}>
+                {directAllRes.accepted ? <CheckCircle2 className="w-4 h-4" /> : <XCircle className="w-4 h-4" />}
+                Приёмка {directAllRes.targetCoder}: {directAllRes.accepted ? 'PASSED' : 'FAIL'} ({directAllRes.selectionSummary.skillsCount} SKILL · {directAllRes.selectionSummary.mcpServersCount} MCP · {directAllRes.selectionSummary.pluginsCount} плагинов)
               </span>
-              <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
-                Token Budget Inspector: {compiled.tokenBudgetPct}% окна (&lt;=10% норма)
+              <span className="font-mono text-emerald-700 dark:text-emerald-400">
+                Stdio MCP Probe: {directAllRes.stdioProbe.ok ? `OK (${directAllRes.stdioProbe.toolsCount} tools · ${directAllRes.stdioProbe.elapsedMs} мс)` : directAllRes.stdioProbe.error}
               </span>
             </div>
-            {compiled.warnings.map((w, i) => (
-              <div key={i} className="text-xs text-amber-700 dark:text-amber-400">{w}</div>
-            ))}
-            {compiled.writtenFiles && compiled.writtenFiles.length > 0 && (
-              <div className="p-2.5 rounded bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-xs font-mono text-emerald-800 dark:text-emerald-200 space-y-0.5">
-                <div className="font-sans font-semibold">Записано на диск (.omni/synced/{compiled.coderId}/):</div>
-                {compiled.writtenFiles.map((wf) => (
-                  <div key={wf.path}>
-                    {wf.path} · {wf.bytes} Б · BLAKE3 {wf.blake3.slice(0, 12)}…
-                  </div>
-                ))}
-              </div>
-            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 font-mono text-[11px]">
+              {directAllRes.acceptanceChecks.map((chk) => (
+                <div key={chk.rule} className="flex items-center justify-between px-2.5 py-1 rounded bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+                  <span className="truncate text-slate-700 dark:text-slate-300">{chk.rule}</span>
+                  <span className={chk.passed ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-red-500 font-semibold'}>
+                    {chk.passed ? 'PASS' : 'FAIL'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {compiled && (
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2 text-xs">
+            <div className="flex flex-wrap justify-between">
+              <span className="font-semibold">Скомпилировано для {compiled.coderId}: {compiled.files.length} файлов</span>
+              <span className="font-mono text-emerald-600 dark:text-emerald-400">Token Budget: {compiled.tokenBudgetPct}%</span>
+            </div>
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
               {compiled.files.map((f) => (
                 <div key={f.path} className="rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F17] p-3">
-                  <div className="flex justify-between text-xs font-mono text-slate-500 mb-1.5">
+                  <div className="flex justify-between font-mono text-slate-500 mb-1">
                     <span className="font-semibold text-slate-800 dark:text-slate-200">{f.path}</span>
-                    <span className="tabular-nums">{f.bytes} байт</span>
+                    <span>{f.bytes} Б</span>
                   </div>
-                  <pre className="text-xs font-mono text-slate-700 dark:text-slate-300 overflow-x-auto max-h-40 whitespace-pre-wrap">
-                    {f.content.slice(0, 700)}
-                  </pre>
+                  <pre className="font-mono text-slate-700 dark:text-slate-300 overflow-x-auto max-h-36 whitespace-pre-wrap">{f.content.slice(0, 600)}</pre>
                 </div>
               ))}
             </div>
@@ -194,63 +735,617 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
         )}
 
         {syncedFiles.length > 0 && (
-          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                Сгенерированные файлы на диске (.omni/synced/: {syncedFiles.length})
-              </span>
-              <div className="flex items-center gap-2">
-                <select
-                  aria-label="Выбор сгенерированного файла OmniSync"
-                  value={selectedSynced}
-                  onChange={(e) => handleOpenSyncedFile(e.target.value)}
-                  className="px-2.5 py-1 text-xs font-mono rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 max-w-xs"
-                >
-                  {syncedFiles.map((f) => (
-                    <option key={f} value={f}>{f}</option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={() => handleOpenSyncedFile(selectedSynced)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
-                >
-                  <FileCode2 className="w-3.5 h-3.5" />
-                  Открыть
-                </button>
-              </div>
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-slate-500">Файлов в .omni/synced/: <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">{syncedFiles.length}</span></span>
+            <div className="flex items-center gap-2">
+              <select
+                aria-label="Выбор сгенерированного файла OmniSync"
+                value={selectedSynced}
+                onChange={(e) => handleOpenSyncedFile(e.target.value)}
+                className="px-2.5 py-1 font-mono rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 max-w-xs"
+              >
+                {syncedFiles.map((f) => (
+                  <option key={f} value={f}>{f}</option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => handleOpenSyncedFile(selectedSynced)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700"
+              >
+                <FileCode2 className="w-3.5 h-3.5" />
+                Открыть
+              </button>
             </div>
             {syncedContent && (
-              <div className="rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F17] p-3 space-y-1">
-                <div className="flex flex-wrap justify-between text-[11px] font-mono text-slate-500">
-                  <span>{syncedContent.path} ({syncedContent.bytes} Б)</span>
-                  <span>BLAKE3 {syncedContent.blake3.slice(0, 16)}…</span>
-                </div>
-                <pre className="text-xs font-mono text-slate-700 dark:text-slate-300 overflow-x-auto max-h-48 whitespace-pre-wrap">
-                  {syncedContent.content}
+              <pre className="w-full p-2.5 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F17] font-mono overflow-x-auto max-h-40 whitespace-pre-wrap">
+                {syncedContent.content}
+              </pre>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* 2. Models & Providers Frankenstein (ALL 9 Coders) + antigravity-add-model (CLOUD_CODE_URL) */}
+      <section className="p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+              <Server className="w-4 h-4 text-blue-600 shrink-0" />
+              Франкенштейн моделей и провайдеров (9 кодеров) + antigravity-add-model
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Локальный перехватчик CLOUD_CODE_URL (vahapogut/antigravity-add-model), живой probe каталогов OpenAI/Ollama/Anthropic/Gemini и запись слотов во все 9 кодеров
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={`px-2.5 py-1 rounded border text-xs font-mono ${state.antigravityProxyRunning ? 'border-emerald-400/60 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300' : 'border-amber-400/60 bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300'}`}>
+              CLOUD_CODE_URL :{state.antigravityProxy?.port ?? 50999} · {state.antigravityProxyRunning ? 'ACTIVE' : 'STOPPED'}
+            </span>
+            <button
+              type="button"
+              onClick={() => handleApplyModelsAllCoders('all')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 whitespace-nowrap shrink-0"
+            >
+              <Layers className="w-3.5 h-3.5" />
+              Применить модели во ВСЕ 9 кодеров
+            </button>
+          </div>
+        </div>
+
+        <ExplainDisclosure
+          compact
+          title="Как работает Франкенштейн моделей + antigravity-add-model (CLOUD_CODE_URL)?"
+          what="Поднимает реальный локальный HTTP-прокси на 127.0.0.1:50999, который перехватывает fetchAvailableModels и loadCodeAssist от Google Antigravity IDE, добавляя туда любые модели OpenAI, Claude, DeepSeek, OpenRouter, Ollama и llama.cpp."
+          why="Позволяет использовать свои локальные и кастомные модели не только в Antigravity (через CLOUD_CODE_URL), но и синхронно записывать их в .claude/settings.models.json, .codex/models.toml, opencode.models.json, .gemini/models.json и .cursor/custom-models.json."
+          how="Живой Node HTTP-сервер в server.ts + автономный скрипт scripts/antigravity-add-model-proxy.mjs + каталог .omni/antigravity-proxy-catalog.json."
+        />
+
+        {/* Subtabs */}
+        <div className="flex flex-wrap gap-1 p-1 bg-slate-100 dark:bg-[#0B0F17] rounded-md w-fit text-xs">
+          {[
+            { id: 'antigravity', label: 'Antigravity Proxy (CLOUD_CODE_URL)' },
+            { id: 'providers', label: `Провайдеры (${state.llmProviders.length})` },
+            { id: 'models', label: `Модели LLM (${state.llmModels.length})` },
+            { id: 'slots', label: 'Матрица 9 кодеров' },
+          ].map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setModelTab(t.id as typeof modelTab)}
+              className={`px-3 py-1.5 rounded font-medium transition-colors whitespace-nowrap shrink-0 ${
+                modelTab === t.id
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {modelMsg && (
+          <div role="status" className="px-3.5 py-2.5 rounded-md bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-900 dark:text-emerald-200">
+            {modelMsg}
+          </div>
+        )}
+        {modelErr && (
+          <div role="alert" className="px-3.5 py-2.5 rounded-md bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-800 dark:text-red-200">
+            {modelErr}
+          </div>
+        )}
+
+        {modelTab === 'antigravity' && (
+          <div className="space-y-4">
+            <form onSubmit={handleSaveAntigravityProxy} className="p-4 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-12 gap-3 text-xs items-end">
+              <div className="md:col-span-2">
+                <label className="inline-flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200">
+                  <input type="checkbox" checked={agyEnabled} onChange={(e) => setAgyEnabled(e.target.checked)} className="rounded" />
+                  Proxy включён
+                </label>
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-[11px] text-slate-500 mb-1">Порт 127.0.0.1</label>
+                <input
+                  type="number"
+                  value={agyPort}
+                  onChange={(e) => setAgyPort(Number(e.target.value))}
+                  className="w-full px-2.5 py-1.5 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700"
+                />
+              </div>
+              <div className="md:col-span-4">
+                <label className="block text-[11px] text-slate-500 mb-1">Модель по умолчанию в Antigravity</label>
+                <select
+                  value={agyDefaultModel}
+                  onChange={(e) => setAgyDefaultModel(e.target.value)}
+                  className="w-full px-2.5 py-1.5 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700"
+                >
+                  {state.llmModels.filter((m) => m.enabled).map((m) => (
+                    <option key={m.id} value={m.antigravityAlias || m.modelId}>
+                      {m.antigravityAlias || m.modelId} → {m.modelId}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="md:col-span-4 flex flex-wrap gap-2">
+                <button type="submit" className="px-3 py-1.5 rounded bg-blue-600 text-white font-medium hover:bg-blue-700 whitespace-nowrap">
+                  Сохранить и перезапустить Proxy
+                </button>
+                <button
+                  type="button"
+                  onClick={handleTestAntigravityProxy}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  <Activity className="w-3.5 h-3.5" />
+                  Тест fetchAvailableModels
+                </button>
+              </div>
+            </form>
+
+            <div className="p-3 rounded bg-slate-950 text-emerald-300 font-mono text-xs space-y-1">
+              <div className="text-slate-400"># Запуск Google Antigravity с кастомными моделями (Windows PowerShell / Linux Bash):</div>
+              <div>CLOUD_CODE_URL=http://127.0.0.1:{agyPort} antigravity .</div>
+              <div className="text-slate-400"># Автономный прокси-скрипт: node scripts/antigravity-add-model-proxy.mjs | Запросов обработано: {state.antigravityProxy?.requestsServed ?? 0}</div>
+            </div>
+
+            <div className="p-3.5 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
+              <div className="font-semibold text-slate-800 dark:text-slate-200">
+                Живой тест POST /v1internal:generateContent через 127.0.0.1:{agyPort}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  aria-label="Промпт для теста Antigravity Proxy"
+                  type="text"
+                  value={agyChatPrompt}
+                  onChange={(e) => setAgyChatPrompt(e.target.value)}
+                  className="flex-1 min-w-[220px] px-2.5 py-1.5 rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700"
+                />
+                <button
+                  type="button"
+                  onClick={handleChatTestAntigravityProxy}
+                  className="px-3 py-1.5 rounded bg-emerald-600 text-white font-medium hover:bg-emerald-700 whitespace-nowrap"
+                >
+                  Тест generateContent (live)
+                </button>
+              </div>
+              {agyChatResult && (
+                <pre className="p-2.5 rounded bg-slate-950 text-emerald-300 font-mono text-[11px] overflow-x-auto max-h-36 whitespace-pre-wrap">
+{`HTTP ${agyChatResult.httpStatus ?? 0} · ${agyChatResult.latencyMs} мс · ${agyChatResult.proxyUrl ?? ''}
+${agyChatResult.responsePreview || agyChatResult.error || ''}`}
                 </pre>
+              )}
+            </div>
+
+            {agyTestResult && (
+              <div className="p-3.5 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
+                <div className="flex flex-wrap justify-between font-mono">
+                  <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                    {agyTestResult.liveFetchOk ? `HTTP 200 OK · Моделей в каталоге: ${agyTestResult.liveModelsCount}` : 'Локальная трансляция проверена'}
+                  </span>
+                  <span className="text-slate-500">Upstream: {agyTestResult.translatedEndpoint}</span>
+                </div>
+                <pre className="p-2.5 rounded bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 font-mono overflow-x-auto max-h-48 whitespace-pre-wrap">
+                  {agyTestResult.liveResponsePreview || JSON.stringify(agyTestResult.translatedPayload, null, 2)}
+                </pre>
+              </div>
+            )}
+          </div>
+        )}
+
+        {modelTab === 'providers' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="password"
+                  value={probeKeyInput}
+                  onChange={(e) => setProbeKeyInput(e.target.value)}
+                  placeholder="Опционально: API-ключ для живого probe /models"
+                  className="px-2.5 py-1.5 w-64 font-mono rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700"
+                />
+                <label className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-400">
+                  <input type="checkbox" checked={probeAutoImport} onChange={(e) => setProbeAutoImport(e.target.checked)} className="rounded" />
+                  Автоимпорт найденных моделей
+                </label>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowNewProvider((v) => !v)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Добавить провайдера
+              </button>
+            </div>
+
+            {showNewProvider && (
+              <form onSubmit={handleAddProvider} className="p-3.5 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-12 gap-2.5 text-xs items-end">
+                <div className="md:col-span-3">
+                  <label className="block text-[11px] text-slate-500 mb-1">Название провайдера</label>
+                  <input type="text" value={provName} onChange={(e) => setProvName(e.target.value)} placeholder="My vLLM / Groq" className="w-full px-2.5 py-1.5 rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700" />
+                </div>
+                <div className="md:col-span-2">
+                  <label className="block text-[11px] text-slate-500 mb-1">Формат API</label>
+                  <select value={provFormat} onChange={(e) => setProvFormat(e.target.value as typeof provFormat)} className="w-full px-2.5 py-1.5 rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700">
+                    <option value="openai_chat">OpenAI Chat</option>
+                    <option value="openai_responses">OpenAI Responses</option>
+                    <option value="anthropic_messages">Anthropic</option>
+                    <option value="gemini_native">Gemini Native</option>
+                    <option value="ollama_chat">Ollama</option>
+                  </select>
+                </div>
+                <div className="md:col-span-4">
+                  <label className="block text-[11px] text-slate-500 mb-1">Base URL</label>
+                  <input type="text" value={provBaseUrl} onChange={(e) => setProvBaseUrl(e.target.value)} className="w-full px-2.5 py-1.5 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700" />
+                </div>
+                <div className="md:col-span-2">
+                  <label className="block text-[11px] text-slate-500 mb-1">ENV ключ</label>
+                  <input type="text" value={provEnvKey} onChange={(e) => setProvEnvKey(e.target.value)} className="w-full px-2.5 py-1.5 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700" />
+                </div>
+                <div className="md:col-span-1">
+                  <button type="submit" className="w-full px-2.5 py-1.5 rounded bg-blue-600 text-white font-medium hover:bg-blue-700">OK</button>
+                </div>
+              </form>
+            )}
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                    <th className="py-2 pr-3 font-medium">Провайдер</th>
+                    <th className="py-2 px-3 font-medium">Формат · ENV</th>
+                    <th className="py-2 px-3 font-medium">Base URL</th>
+                    <th className="py-2 px-3 font-medium">Статус Probe</th>
+                    <th className="py-2 pl-3 font-medium text-right">Действие</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {state.llmProviders.map((p) => (
+                    <tr key={p.id}>
+                      <td className="py-2.5 pr-3">
+                        <div className="font-semibold text-slate-900 dark:text-slate-100">{p.name}</div>
+                        <div className="text-[11px] text-slate-500">{p.isLocal ? 'Local / Loopback (доступен в Airgap)' : 'Cloud API'}</div>
+                      </td>
+                      <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-400">
+                        {p.format} · {p.envKey}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono text-slate-700 dark:text-slate-300">{p.baseUrl}</td>
+                      <td className="py-2.5 px-3 font-mono">
+                        {p.lastTestStatus === 'ok' ? (
+                          <span className="text-emerald-600 dark:text-emerald-400">{p.lastTestDetail} ({p.lastTestLatencyMs} мс)</span>
+                        ) : p.lastTestStatus === 'error' ? (
+                          <span className="text-amber-600 dark:text-amber-400">{p.lastTestDetail}</span>
+                        ) : (
+                          <span className="text-slate-400">не проверялся</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 pl-3 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => handleProbeProvider(p.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        >
+                          <Activity className="w-3 h-3" />
+                          Тест + Каталог
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {modelTab === 'models' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-slate-500">Добавляйте любые кастомные LLM модели для отдельных кодеров или сразу всех 9 платформ</span>
+              <button
+                type="button"
+                onClick={() => setShowNewModel((v) => !v)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 font-medium"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Добавить кастомную LLM модель
+              </button>
+            </div>
+
+            {showNewModel && (
+              <form onSubmit={handleAddModel} className="p-4 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-3 text-xs">
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
+                  <div className="md:col-span-3">
+                    <label className="block text-[11px] text-slate-500 mb-1">Model ID</label>
+                    <input type="text" value={mdlId} onChange={(e) => setMdlId(e.target.value)} placeholder="qwen3-coder:14b" className="w-full px-2.5 py-1.5 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700" />
+                  </div>
+                  <div className="md:col-span-3">
+                    <label className="block text-[11px] text-slate-500 mb-1">Отображаемое имя</label>
+                    <input type="text" value={mdlName} onChange={(e) => setMdlName(e.target.value)} placeholder="Qwen3 Coder 14B Custom" className="w-full px-2.5 py-1.5 rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700" />
+                  </div>
+                  <div className="md:col-span-3">
+                    <label className="block text-[11px] text-slate-500 mb-1">Провайдер</label>
+                    <select value={mdlProvId} onChange={(e) => setMdlProvId(e.target.value)} className="w-full px-2.5 py-1.5 rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700">
+                      {state.llmProviders.map((p) => (
+                        <option key={p.id} value={p.id}>{p.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="md:col-span-3">
+                    <label className="block text-[11px] text-slate-500 mb-1">Antigravity Alias</label>
+                    <input type="text" value={mdlAlias} onChange={(e) => setMdlAlias(e.target.value)} placeholder="omni-qwen3-coder" className="w-full px-2.5 py-1.5 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700" />
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
+                  <div className="md:col-span-2">
+                    <label className="block text-[11px] text-slate-500 mb-1">Семейство</label>
+                    <select value={mdlFamily} onChange={(e) => setMdlFamily(e.target.value as LlmModelEntry['family'])} className="w-full px-2.5 py-1.5 rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700">
+                      {['qwen', 'claude', 'openai', 'gemini', 'deepseek', 'gemma', 'llama', 'custom'].map((fam) => (
+                        <option key={fam} value={fam}>{fam}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="md:col-span-2">
+                    <label className="block text-[11px] text-slate-500 mb-1">Context Window</label>
+                    <input type="number" value={mdlCtx} onChange={(e) => setMdlCtx(Number(e.target.value))} className="w-full px-2.5 py-1.5 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700" />
+                  </div>
+                  <div className="md:col-span-6 flex flex-wrap items-center gap-2 pt-3">
+                    <label className="inline-flex items-center gap-1.5">
+                      <input type="radio" checked={mdlTargetMode === 'all'} onChange={() => setMdlTargetMode('all')} />
+                      Все 9 кодеров
+                    </label>
+                    <label className="inline-flex items-center gap-1.5">
+                      <input type="radio" checked={mdlTargetMode === 'custom'} onChange={() => setMdlTargetMode('custom')} />
+                      Выборочно:
+                    </label>
+                    {mdlTargetMode === 'custom' &&
+                      state.coderPlatforms.map((cp) => (
+                        <label key={cp.id} className="inline-flex items-center gap-1 text-[11px]">
+                          <input
+                            type="checkbox"
+                            checked={mdlTargetCoders.includes(cp.id)}
+                            onChange={() =>
+                              setMdlTargetCoders((prev) => (prev.includes(cp.id) ? prev.filter((x) => x !== cp.id) : [...prev, cp.id]))
+                            }
+                          />
+                          {cp.id}
+                        </label>
+                      ))}
+                  </div>
+                  <div className="md:col-span-2 flex justify-end pt-3">
+                    <button type="submit" className="w-full px-3 py-1.5 rounded bg-blue-600 text-white font-medium hover:bg-blue-700">
+                      Сохранить модель
+                    </button>
+                  </div>
+                </div>
+              </form>
+            )}
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                    <th className="py-2 pr-3 font-medium">Модель / Alias</th>
+                    <th className="py-2 px-3 font-medium">Провайдер</th>
+                    <th className="py-2 px-3 font-medium">Кодеры</th>
+                    <th className="py-2 px-3 font-medium text-right">Контекст</th>
+                    <th className="py-2 pl-3 font-medium text-right">Управление</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {state.llmModels.map((m) => (
+                    <tr key={m.id} className={!m.enabled ? 'opacity-50' : ''}>
+                      <td className="py-2 pr-3">
+                        <div className="font-semibold text-slate-900 dark:text-slate-100">{m.displayName}</div>
+                        <div className="font-mono text-[11px] text-slate-500">{m.modelId} · AGY: {m.antigravityAlias || m.modelId}</div>
+                      </td>
+                      <td className="py-2 px-3 font-mono text-slate-600 dark:text-slate-400">{m.providerId}</td>
+                      <td className="py-2 px-3 font-mono text-[11px] text-slate-600 dark:text-slate-400">
+                        {m.targetCoders.includes('all') ? 'Все 9 кодеров' : m.targetCoders.join(', ')}
+                      </td>
+                      <td className="py-2 px-3 font-mono tabular-nums text-right">{Math.round(m.contextWindow / 1000)}K</td>
+                      <td className="py-2 pl-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleOrDeleteModel(m.id, 'toggle')}
+                            className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700"
+                          >
+                            {m.enabled ? 'Выкл' : 'Вкл'}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Удалить ${m.modelId}`}
+                            onClick={() => handleToggleOrDeleteModel(m.id, 'delete')}
+                            className="p-1 rounded border border-red-300 dark:border-red-900 text-red-600 dark:text-red-400"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {modelTab === 'slots' && (
+          <div className="space-y-4">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                    <th className="py-2 pr-3 font-medium">Кодер (9 платформ)</th>
+                    <th className="py-2 px-2 font-medium">Primary модель</th>
+                    <th className="py-2 px-2 font-medium">Reasoning</th>
+                    <th className="py-2 px-2 font-medium">Fast / Small</th>
+                    <th className="py-2 px-2 font-medium">Local Tier 0 Fallback</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {state.coderSlots.map((slot) => (
+                    <tr key={slot.coderId}>
+                      <td className="py-2 pr-3 font-semibold whitespace-nowrap text-slate-900 dark:text-slate-100">{slot.coderName}</td>
+                      {(['primaryModelId', 'reasoningModelId', 'fastModelId', 'localFallbackModelId'] as const).map((field) => (
+                        <td key={field} className="py-2 px-2">
+                          <select
+                            aria-label={`${slot.coderId}-${field}`}
+                            value={slot[field]}
+                            onChange={(e) => handleUpdateSlot(slot.coderId, { [field]: e.target.value })}
+                            className="w-full px-2 py-1 font-mono text-[11px] rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700"
+                          >
+                            {state.llmModels.map((m) => (
+                              <option key={m.id} value={m.modelId}>{m.displayName}</option>
+                            ))}
+                          </select>
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {applyCodersResult && (
+              <div className="p-3 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
+                <div className="font-semibold text-emerald-700 dark:text-emerald-400">
+                  Применено для {applyCodersResult.appliedCoders} кодеров — примеры сгенерированных конфигов:
+                </div>
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
+                  {applyCodersResult.sampleFiles.map((sf) => (
+                    <div key={sf.relPath} className="p-2.5 rounded bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+                      <div className="font-mono font-semibold text-slate-800 dark:text-slate-200 mb-1">{sf.relPath}</div>
+                      <pre className="font-mono text-[11px] text-slate-600 dark:text-slate-400 overflow-x-auto max-h-32 whitespace-pre-wrap">{sf.content.slice(0, 420)}</pre>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
           </div>
         )}
       </section>
 
-      {/* 2. OmniSwitch Quota Pool + RoadShield Per-Account Routing */}
+      {/* 3. Account Switcher Frankenstein (cc-switch + VaultCore E2EE + Hot-Apply) */}
       <section className="p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              OmniSwitch (VaultCore E2EE) и RoadShield Per-Account Routing
+              Свитчер аккаунтов Франкенштейн (cc-switch · VaultCore E2EE · Hot-Apply в кодеры)
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Стратегия: {state.switchStrategy} · Sticky IP per Account · Блокировка утечек DNS/WebRTC
+              Стратегия: {state.switchStrategy} · Квоты 5ч/7д · Персональные слоты Haiku/Sonnet/Opus · Sticky IP · Экспорт/импорт Vault E2EE
             </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Стратегия переключения аккаунтов OmniSwitch"
+              value={state.switchStrategy}
+              onChange={(e) => handleStrategyChange(e.target.value)}
+              className="px-2.5 py-1.5 text-xs rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700"
+            >
+              <option value="Auto-Failover">Auto-Failover</option>
+              <option value="Fill-First (90%)">Fill-First (90%)</option>
+              <option value="Round-Robin">Round-Robin</option>
+              <option value="Manual">Manual</option>
+            </select>
+            <button
+              type="button"
+              onClick={handleDispatchStrategy}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 whitespace-nowrap shrink-0"
+            >
+              <Play className="w-3.5 h-3.5" />
+              Авто-ротация
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowAddForm((v) => !v)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Добавить аккаунт
+            </button>
+            <button
+              type="button"
+              onClick={handleVaultExport}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Экспорт Vault
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowVaultImport((v) => !v)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 whitespace-nowrap shrink-0"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              Импорт Vault
+            </button>
           </div>
         </div>
 
+        <ExplainDisclosure
+          compact
+          title="Чем Свитчер аккаунтов Франкенштейн отличается от обычной таблицы?"
+          what="Объединяет логику cc-switch (горячее переключение активных конфигов для Claude Code, Codex, Antigravity и OpenCode с переопределением слотов Haiku/Sonnet/Opus и Base URL), VaultCore E2EE (AES-256-GCM + HKDF-SHA256) и Sticky IP из RoadShield."
+          why="Позволяет мгновенно переключать аккаунт, не ловя HTTP 429 и бан за смену IP, и записывать рабочий профиль прямо в конфиги кодеров по кнопке Hot-Apply."
+          how="POST /api/switch/hot-apply, /api/switch/account-slots, /api/switch/vault-unseal, /api/switch/vault-export и /api/switch/vault-import."
+        />
+
+        {showAddForm && (
+          <form onSubmit={handleAddAccount} className="p-4 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-12 gap-2.5 text-xs">
+            <div className="md:col-span-2">
+              <label className="block text-[11px] text-slate-500 mb-1">Провайдер</label>
+              <select value={newProvider} onChange={(e) => setNewProvider(e.target.value)} className="w-full px-2.5 py-1.5 rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700">
+                <option value="Claude Code">Claude Code</option>
+                <option value="OpenAI Codex">OpenAI Codex</option>
+                <option value="Google Antigravity">Google Antigravity</option>
+                <option value="Google AI Studio / Gemini">Google AI Studio / Gemini</option>
+                <option value="OpenCode">OpenCode</option>
+              </select>
+            </div>
+            <div className="md:col-span-3">
+              <label className="block text-[11px] text-slate-500 mb-1">Название профиля</label>
+              <input type="text" value={newLabel} onChange={(e) => setNewLabel(e.target.value)} placeholder="Anthropic Pro #2" className="w-full px-2.5 py-1.5 rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700" />
+            </div>
+            <div className="md:col-span-2">
+              <label className="block text-[11px] text-slate-500 mb-1">Маршрут RoadShield</label>
+              <select value={newMode} onChange={(e) => setNewMode(e.target.value as RoadShieldMode)} className="w-full px-2.5 py-1.5 rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700">
+                <option value="sing-box (VLESS/Reality)">sing-box (VLESS/Reality)</option>
+                <option value="Zapret / ByeDPI">Zapret / ByeDPI</option>
+                <option value="AmneziaWG + Zapret">AmneziaWG + Zapret</option>
+                <option value="Direct">Direct</option>
+              </select>
+            </div>
+            <div className="md:col-span-3">
+              <label className="block text-[11px] text-slate-500 mb-1">API / OAuth ключ (AES-256-GCM)</label>
+              <input type="password" value={newSecret} onChange={(e) => setNewSecret(e.target.value)} placeholder="sk-ant-... или AIza..." className="w-full px-2.5 py-1.5 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700" />
+            </div>
+            <div className="md:col-span-2 flex items-end">
+              <button type="submit" className="w-full inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded bg-blue-600 text-white font-medium hover:bg-blue-700">
+                <KeyRound className="w-3.5 h-3.5" />
+                Зашифровать
+              </button>
+            </div>
+          </form>
+        )}
+
+        {showVaultImport && (
+          <form onSubmit={handleVaultImport} className="p-3.5 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
+            <label className="block font-medium">Вставьте JSON экспорта VaultCore E2EE для импорта аккаунтов:</label>
+            <textarea rows={3} value={vaultImportJson} onChange={(e) => setVaultImportJson(e.target.value)} className="w-full p-2 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700" />
+            <button type="submit" className="px-3 py-1.5 rounded bg-blue-600 text-white font-medium">Импортировать Vault</button>
+          </form>
+        )}
+
         {switchMsg && (
-          <div className="px-3.5 py-2.5 rounded-md bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 text-xs text-blue-900 dark:text-blue-200">
+          <div role="status" className="px-3.5 py-2.5 rounded-md bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 text-xs text-blue-900 dark:text-blue-200">
             {switchMsg}
+          </div>
+        )}
+        {switchErr && (
+          <div role="alert" className="px-3.5 py-2.5 rounded-md bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-800 dark:text-red-200">
+            {switchErr}
           </div>
         )}
 
@@ -258,60 +1353,431 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
-                <th className="py-2 pr-3 font-medium">Провайдер / Профиль</th>
+                <th className="py-2 pr-3 font-medium">Провайдер / Профиль / Слоты</th>
                 <th className="py-2 px-3 font-medium text-right">Квота 5ч / 7д</th>
                 <th className="py-2 px-3 font-medium">Маршрут RoadShield</th>
                 <th className="py-2 px-3 font-medium">Sticky IP</th>
                 <th className="py-2 px-3 font-medium">Статус</th>
-                <th className="py-2 pl-3 font-medium text-right">Failover</th>
+                <th className="py-2 pl-3 font-medium text-right">Hot-Apply и Управление</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
               {state.accounts.map((acc) => (
-                <tr key={acc.id}>
-                  <td className="py-2.5 pr-3">
-                    <div className="font-semibold text-slate-900 dark:text-slate-100">{acc.provider}</div>
-                    <div className="text-slate-500 dark:text-slate-400">{acc.label} · {acc.tier}</div>
-                  </td>
-                  <td className="py-2.5 px-3 font-mono tabular-nums text-right text-slate-700 dark:text-slate-300">
-                    {acc.quota5hPct}% / {acc.quota7dPct}%
-                  </td>
-                  <td className="py-2.5 px-3">
-                    <select
-                      aria-label={`Маршрут RoadShield для ${acc.label}`}
-                      value={acc.roadShieldMode}
-                      onChange={(e) => handleRoadShieldChange(acc.id, e.target.value)}
-                      className="px-2 py-1 text-xs rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-                    >
-                      <option value="Direct">Direct</option>
-                      <option value="sing-box (VLESS/Reality)">sing-box (VLESS/Reality)</option>
-                      <option value="Zapret / ByeDPI">Zapret / ByeDPI (без VPN)</option>
-                    </select>
-                  </td>
-                  <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-400">{acc.stickyIp}</td>
-                  <td className="py-2.5 px-3 whitespace-nowrap">
-                    <span className={acc.status === 'cooldown_429' ? 'text-red-600 dark:text-red-400 font-medium' : acc.status === 'active' ? 'text-emerald-700 dark:text-emerald-400 font-medium' : 'text-slate-500'}>
-                      {acc.status === 'cooldown_429' ? '429 Cooldown' : acc.status === 'active' ? 'Активен' : 'Резерв'}
-                    </span>
-                  </td>
-                  <td className="py-2.5 pl-3 text-right whitespace-nowrap">
-                    <button
-                      type="button"
-                      onClick={() => handleFailover429(acc.id)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950"
-                    >
-                      <AlertTriangle className="w-3 h-3" />
-                      Симуляция 429
-                    </button>
-                  </td>
-                </tr>
+                <React.Fragment key={acc.id}>
+                  <tr>
+                    <td className="py-2.5 pr-3">
+                      <div className="font-semibold text-slate-900 dark:text-slate-100">{acc.provider} · {acc.label}</div>
+                      <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                        Модель: {acc.primaryModel || 'auto'} · Запр: {acc.requestsCount ?? 0}
+                        {acc.vaultPreview && <span className="ml-1.5 text-emerald-600 dark:text-emerald-400">[Vault: {acc.vaultPreview}]</span>}
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-3 font-mono tabular-nums text-right text-slate-700 dark:text-slate-300">
+                      {acc.quota5hPct}% / {acc.quota7dPct}%
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <select
+                        aria-label={`Маршрут RoadShield для ${acc.label}`}
+                        value={acc.roadShieldMode}
+                        onChange={(e) => handleRoadShieldChange(acc.id, e.target.value)}
+                        className="px-2 py-1 text-xs rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700"
+                      >
+                        <option value="Direct">Direct</option>
+                        <option value="sing-box (VLESS/Reality)">sing-box (VLESS/Reality)</option>
+                        <option value="Zapret / ByeDPI">Zapret / ByeDPI (без VPN)</option>
+                        <option value="AmneziaWG + Zapret">AmneziaWG + Zapret</option>
+                      </select>
+                    </td>
+                    <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-400">{acc.stickyIp}</td>
+                    <td className="py-2.5 px-3 whitespace-nowrap">
+                      <span className={acc.status === 'cooldown_429' ? 'text-red-600 dark:text-red-400 font-medium' : acc.status === 'active' ? 'text-emerald-700 dark:text-emerald-400 font-medium' : 'text-slate-500'}>
+                        {acc.status === 'cooldown_429' ? '429 Cooldown' : acc.status === 'active' ? 'Активен' : 'Резерв'}
+                      </span>
+                    </td>
+                    <td className="py-2.5 pl-3 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleHotApplyAccount(acc.id)}
+                          className="px-2 py-1 rounded bg-blue-600 text-white hover:bg-blue-700 font-medium"
+                        >
+                          Hot-Apply
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openSlotEditor(acc)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300 dark:border-slate-700"
+                        >
+                          <Sliders className="w-3 h-3" />
+                          Слоты
+                        </button>
+                        {acc.vaultPreview && (
+                          <button
+                            type="button"
+                            onClick={() => handleVaultUnsealCheck(acc.id)}
+                            className="px-2 py-1 rounded border border-emerald-400 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300"
+                          >
+                            Vault
+                          </button>
+                        )}
+                        {acc.status === 'cooldown_429' ? (
+                          <button
+                            type="button"
+                            onClick={() => handleRecover429(acc.id)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-emerald-400 text-emerald-700 dark:text-emerald-300"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                            Сброс 429
+                          </button>
+                        ) : acc.status !== 'active' ? (
+                          <button
+                            type="button"
+                            onClick={() => handleActivateAccount(acc.id)}
+                            className="px-2 py-1 rounded border border-blue-400 text-blue-700 dark:text-blue-300"
+                          >
+                            Акт.
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          onClick={() => handleFailover429(acc.id)}
+                          className="inline-flex items-center gap-0.5 px-2 py-1 rounded border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300"
+                        >
+                          <AlertTriangle className="w-3 h-3" />
+                          429
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+
+                  {editingSlotAccountId === acc.id && (
+                    <tr className="bg-slate-50 dark:bg-[#0B0F17]">
+                      <td colSpan={6} className="p-3">
+                        <form onSubmit={handleSaveAccountSlots} className="grid grid-cols-1 sm:grid-cols-6 gap-2 text-xs items-end">
+                          <div>
+                            <label className="block text-[10px] text-slate-500 mb-0.5">Primary</label>
+                            <input type="text" value={slotPrimary} onChange={(e) => setSlotPrimary(e.target.value)} className="w-full px-2 py-1 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700" />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-slate-500 mb-0.5">Haiku Slot</label>
+                            <input type="text" value={slotHaiku} onChange={(e) => setSlotHaiku(e.target.value)} className="w-full px-2 py-1 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700" />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-slate-500 mb-0.5">Sonnet Slot</label>
+                            <input type="text" value={slotSonnet} onChange={(e) => setSlotSonnet(e.target.value)} className="w-full px-2 py-1 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700" />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-slate-500 mb-0.5">Opus Slot</label>
+                            <input type="text" value={slotOpus} onChange={(e) => setSlotOpus(e.target.value)} className="w-full px-2 py-1 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700" />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-slate-500 mb-0.5">Base URL Override</label>
+                            <input type="text" value={slotBaseUrl} onChange={(e) => setSlotBaseUrl(e.target.value)} placeholder="http://127.0.0.1:50999" className="w-full px-2 py-1 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700" />
+                          </div>
+                          <button type="submit" className="px-3 py-1 rounded bg-blue-600 text-white font-medium">Сохранить</button>
+                        </form>
+                      </td>
+                    </tr>
+                  )}
+                </React.Fragment>
               ))}
             </tbody>
           </table>
         </div>
+
+        {hotApplyFiles.length > 0 && (
+          <div className="p-3 rounded bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-xs font-mono text-emerald-900 dark:text-emerald-200 space-y-1">
+            <div className="font-sans font-semibold">Hot-Apply записан в конфиги кодеров:</div>
+            {hotApplyFiles.map((hf) => (
+              <div key={hf.relPath}>
+                [{hf.coderId}] {hf.relPath} ({hf.bytes} Б) — {hf.purpose}
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
-      {/* 3. Live Google AI Studio / Gemini Tier 1 Server-Side Runner */}
+      {/* 4. Bypass Frankenstein (sing-box + Zapret + ByeDPI + AmneziaWG + Live DoH/Endpoint Probe) */}
+      <section className="p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+              Байпас Франкенштейн (sing-box · Zapret · ByeDPI · AmneziaWG · DoH & QUIC Guard)
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Многослойная сборка обхода DPI + VPN с тонкими параметрами desync/TTL/AWG-junk, раздельным роутингом доменов ИИ и живой проверкой DoH
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleToggleBypassProxy}
+              disabled={bypassProxyBusy}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border whitespace-nowrap shrink-0 ${
+                state.bypassProxyStatus?.running
+                  ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                  : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Network className="w-3.5 h-3.5" />
+              {state.bypassProxyStatus?.running
+                ? `Прокси :${state.bypassProxyStatus.port} ACTIVE (Стоп)`
+                : `Запустить HTTP/CONNECT :${bypassCfg.httpProxyPort}`}
+            </button>
+            <button
+              type="button"
+              onClick={handleSelfTestBypassProxy}
+              disabled={bypassProxyBusy}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-blue-400 dark:border-blue-800 text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950 whitespace-nowrap shrink-0"
+            >
+              <Activity className="w-3.5 h-3.5" />
+              Self-test прокси
+            </button>
+            <a
+              href="/api/switch/bypass-download"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Скачать ZIP
+            </a>
+            <button
+              type="button"
+              onClick={handleProbeBypassLive}
+              disabled={bypassProbeLoading}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+            >
+              <Activity className="w-3.5 h-3.5" />
+              {bypassProbeLoading ? 'Тест DoH...' : 'Тест DoH'}
+            </button>
+            <button
+              type="button"
+              onClick={handleCompileBypassFrankenstein}
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium rounded-md bg-emerald-600 text-white hover:bg-emerald-700 whitespace-nowrap shrink-0"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              Собрать Франкенштейна
+            </button>
+          </div>
+        </div>
+
+        <ExplainDisclosure
+          compact
+          title="Как комбинируются sing-box, Zapret, ByeDPI и AmneziaWG?"
+          what="Объединяет в один согласованный стек: (1) ByeDPI SOCKS5 (:1080) или Zapret WinDivert/nfqws для фрагментации TLS ClientHello без снижения скорости, (2) AmneziaWG с настраиваемым мусором Jc/Jmin/Jmax/S1/S2 против DPI WireGuard и (3) sing-box VLESS/Reality + DoH + блокировка QUIC UDP:443."
+          why="Позволяет либо обходить блокировки вообще без VPN (режим Zapret + ByeDPI), либо строить двойной скрытный туннель с жёстким Split-Tunneling только под домены ИИ и Sticky IP."
+          how="POST /api/switch/bypass-frankenstein записывает все 5 готовых конфигов и скриптов (.ps1/.sh/.json/.conf) в .omni/network/, а POST /api/switch/bypass-probe делает живой DoH и HTTPS HEAD тест."
+        />
+
+        {/* Configurator Grid */}
+        <div className="p-4 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-semibold text-slate-700 dark:text-slate-300 mr-1">Пресеты:</span>
+              {[
+                { id: 'stealth_awg_zapret', label: 'Полный Франкенштейн (Все 4 слоя)' },
+                { id: 'ai_apis_split', label: 'Split Только AI APIs' },
+                { id: 'novpn_dpi_dual', label: 'Без VPN (Zapret + ByeDPI)' },
+                { id: 'strict_singbox_doh', label: 'sing-box Reality + DoH' },
+              ].map((pr) => (
+                <button
+                  key={pr.id}
+                  type="button"
+                  onClick={() => applyBypassPreset(pr.id as BypassFrankensteinConfig['preset'])}
+                  className={`px-2.5 py-1 rounded border transition-colors ${
+                    bypassCfg.preset === pr.id
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-white dark:bg-[#111827] border-slate-300 dark:border-slate-700'
+                  }`}
+                >
+                  {pr.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap gap-3">
+              {[
+                { key: 'enableSingbox', label: 'sing-box' },
+                { key: 'enableZapret', label: 'Zapret' },
+                { key: 'enableByedpi', label: 'ByeDPI' },
+                { key: 'enableAmneziaWg', label: 'AmneziaWG' },
+                { key: 'blockQuicUdp443', label: 'Блок QUIC UDP:443' },
+              ].map((chk) => (
+                <label key={chk.key} className="inline-flex items-center gap-1.5 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(bypassCfg[chk.key as keyof BypassFrankensteinConfig])}
+                    onChange={(e) => setBypassCfg((c) => ({ ...c, [chk.key]: e.target.checked }))}
+                    className="rounded"
+                  />
+                  {chk.label}
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+            <div className="md:col-span-2">
+              <label className="block text-[11px] text-slate-500 mb-1">Zapret Desync</label>
+              <select
+                value={bypassCfg.zapretDesync}
+                onChange={(e) => setBypassCfg((c) => ({ ...c, zapretDesync: e.target.value as BypassFrankensteinConfig['zapretDesync'] }))}
+                className="w-full px-2 py-1.5 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700"
+              >
+                <option value="fake,multisplit">fake,multisplit</option>
+                <option value="disorder2">disorder2</option>
+                <option value="syndata,split2">syndata,split2</option>
+              </select>
+            </div>
+            <div className="md:col-span-1">
+              <label className="block text-[11px] text-slate-500 mb-1">Fake TTL</label>
+              <input type="number" min={1} max={12} value={bypassCfg.fakeTtl} onChange={(e) => setBypassCfg((c) => ({ ...c, fakeTtl: Number(e.target.value) }))} className="w-full px-2 py-1.5 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700" />
+            </div>
+            <div className="md:col-span-3">
+              <label className="block text-[11px] text-slate-500 mb-1">ByeDPI (ciadpi) флаги</label>
+              <input type="text" value={bypassCfg.byedpiFlags} onChange={(e) => setBypassCfg((c) => ({ ...c, byedpiFlags: e.target.value }))} className="w-full px-2 py-1.5 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700" />
+            </div>
+            <div className="md:col-span-2">
+              <label className="block text-[11px] text-slate-500 mb-1">AWG Jc / S1 / S2</label>
+              <div className="grid grid-cols-3 gap-1">
+                <input type="number" aria-label="AWG Jc" value={bypassCfg.awgJc} onChange={(e) => setBypassCfg((c) => ({ ...c, awgJc: Number(e.target.value) }))} className="px-1.5 py-1.5 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700" />
+                <input type="number" aria-label="AWG S1" value={bypassCfg.awgS1} onChange={(e) => setBypassCfg((c) => ({ ...c, awgS1: Number(e.target.value) }))} className="px-1.5 py-1.5 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700" />
+                <input type="number" aria-label="AWG S2" value={bypassCfg.awgS2} onChange={(e) => setBypassCfg((c) => ({ ...c, awgS2: Number(e.target.value) }))} className="px-1.5 py-1.5 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700" />
+              </div>
+            </div>
+            <div className="md:col-span-2">
+              <label className="block text-[11px] text-slate-500 mb-1">DoH Резолвер</label>
+              <select value={bypassCfg.dohServer} onChange={(e) => setBypassCfg((c) => ({ ...c, dohServer: e.target.value }))} className="w-full px-2 py-1.5 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700">
+                <option value="https://1.1.1.1/dns-query">1.1.1.1 (Cloudflare)</option>
+                <option value="https://dns.quad9.net/dns-query">9.9.9.9 (Quad9)</option>
+                <option value="https://dns.google/dns-query">8.8.8.8 (Google)</option>
+              </select>
+            </div>
+            <div className="md:col-span-2">
+              <label className="block text-[11px] text-slate-500 mb-1">Sticky Регион</label>
+              <select value={bypassCfg.stickyRegion} onChange={(e) => setBypassCfg((c) => ({ ...c, stickyRegion: e.target.value as BypassFrankensteinConfig['stickyRegion'] }))} className="w-full px-2 py-1.5 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700">
+                <option value="auto">Auto (FNV-1a)</option>
+                <option value="nl-ams">NL-AMS</option>
+                <option value="de-fra">DE-FRA</option>
+                <option value="fi-hel">FI-HEL</option>
+                <option value="ch-zrh">CH-ZRH</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] text-slate-500 mb-1">Split-Tunnel домены для ИИ и репозиториев (через запятую)</label>
+            <input type="text" value={splitDomainsText} onChange={(e) => setSplitDomainsText(e.target.value)} className="w-full px-2.5 py-1.5 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700" />
+          </div>
+        </div>
+
+        {bypassProbe && (
+          <div className="p-3.5 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between">
+              <span className="font-semibold">
+                {bypassProbe.privacyBlocked
+                  ? `Заблокировано PrivacyGate (${state.privacyScope})`
+                  : `DoH Probe (${bypassCfg.dohServer}): ${bypassProbe.dohOk ? `OK (${bypassProbe.dohLatencyMs} мс · ответ ${bypassProbe.dohAnswer})` : `Ошибка (${bypassProbe.dohAnswer})`}`}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 font-mono">
+              {bypassProbe.targetProbes.map((tp) => (
+                <div key={tp.target} className="p-2 rounded bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+                  <div className="truncate font-semibold">{tp.target}</div>
+                  <div className={tp.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}>
+                    {tp.ok ? `HTTP ${tp.status} (${tp.latencyMs} мс)` : tp.error || 'Timeout'}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {bypassResult && (
+          <div className="space-y-4 pt-2 border-t border-slate-200 dark:border-slate-800">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-2 text-xs">
+              {bypassResult.bundle.leakChecks.map((lc) => (
+                <div key={lc.check} className="p-2.5 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-0.5">
+                  <div className="flex items-center justify-between font-mono">
+                    <span className="font-semibold truncate">{lc.check}</span>
+                    <span className={lc.passed ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-red-500 font-semibold'}>
+                      {lc.passed ? 'PASS' : 'FAIL'}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-500 truncate">{lc.detail}</div>
+                </div>
+              ))}
+            </div>
+
+            {activeBypassFileObj && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap gap-1.5">
+                    {bypassResult.bundle.files.map((f) => (
+                      <button
+                        key={f.relPath}
+                        type="button"
+                        onClick={() => setSelectedBypassFile(f.relPath)}
+                        className={`px-2.5 py-1 text-xs font-mono rounded border ${
+                          activeBypassFileObj.relPath === f.relPath
+                            ? 'bg-blue-600 text-white border-blue-600'
+                            : 'border-slate-300 dark:border-slate-700'
+                        }`}
+                      >
+                        {f.format}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadBypassFile(activeBypassFileObj.relPath, activeBypassFileObj.content)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium rounded border border-slate-300 dark:border-slate-700"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Скачать {activeBypassFileObj.relPath.split('/').pop()}
+                  </button>
+                </div>
+                <pre className="p-3 rounded bg-slate-950 text-emerald-300 text-xs font-mono overflow-x-auto max-h-52 whitespace-pre-wrap border border-slate-800">
+                  {activeBypassFileObj.content}
+                </pre>
+              </div>
+            )}
+
+            {(bypassSelfTestRes || (state.bypassProxyStatus && state.bypassProxyStatus.recentLogs.length > 0)) && (
+              <div className="p-3.5 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 font-mono">
+                  <span className="font-semibold text-slate-800 dark:text-slate-200">
+                    Живой локальный Split-Tunnel HTTP/CONNECT прокси · Запросов: {state.bypassProxyStatus?.requestsCount ?? 0} · Блок: {state.bypassProxyStatus?.blockedCount ?? 0}
+                  </span>
+                  {bypassSelfTestRes && (
+                    <span className={bypassSelfTestRes.ok ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-red-500'}>
+                      {bypassSelfTestRes.ok
+                        ? `Self-test HTTP ${bypassSelfTestRes.status} (${bypassSelfTestRes.latencyMs} мс · x-omni-bypass-action=${bypassSelfTestRes.viaBypassHeader})`
+                        : bypassSelfTestRes.error}
+                    </span>
+                  )}
+                </div>
+                {state.bypassProxyStatus && state.bypassProxyStatus.recentLogs.length > 0 && (
+                  <div className="max-h-32 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800 font-mono text-[11px]">
+                    {state.bypassProxyStatus.recentLogs.slice(0, 8).map((lg, i) => (
+                      <div key={`${lg.at}-${i}`} className="py-1 flex items-center justify-between gap-2">
+                        <span className="truncate text-slate-700 dark:text-slate-300">
+                          {lg.method} {lg.host}
+                        </span>
+                        <span className="text-emerald-600 dark:text-emerald-400 shrink-0">
+                          {lg.action} · {lg.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* 5. Live Google AI Studio / Gemini Tier 1 Server-Side Runner */}
       <section className="p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-3">
         <div className="flex items-center justify-between">
           <div>
@@ -334,7 +1800,7 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
             type="text"
             value={geminiPrompt}
             onChange={(e) => setGeminiPrompt(e.target.value)}
-            className="flex-1 px-3 py-2 text-sm rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+            className="flex-1 px-3 py-2 text-sm rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700"
           />
           <button
             type="submit"
@@ -352,7 +1818,7 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
           </div>
         )}
         {geminiReply && (
-          <pre className="p-3 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 text-xs font-mono whitespace-pre-wrap text-slate-800 dark:text-slate-200">
+          <pre className="p-3 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 text-xs font-mono whitespace-pre-wrap">
             {geminiReply}
           </pre>
         )}

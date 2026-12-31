@@ -1,0 +1,12 @@
+# cc-switch active profile: Anthropic Pro #1 (91.199.212.18 (DE-FRA Sticky))
+model = "gpt-5.3-codex"
+model_provider = "omni_active_switch"
+
+[model_providers.omni_active_switch]
+name = "Claude Code (Anthropic Pro #1)"
+base_url = "https://api.anthropic.com"
+wire_api = "responses"
+
+[shell_environment_policy]
+# RoadShield route: sing-box (VLESS/Reality)
+HTTPS_PROXY = "http://127.0.0.1:10809"

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Check, ChevronLeft, ChevronRight, Download, Mic, PauseCircle, Play, RefreshCw, ShieldAlert, Smartphone, Terminal, Trash2, X } from 'lucide-react';
 import { apiGet, apiPost, type OmniAppState } from '../api/client';
+import { ExplainDisclosure } from './ExplainDisclosure';
 
 interface HostPairingInfo {
   hostname: string;
@@ -25,12 +26,14 @@ type MobileTab = 'fleet' | 'terminal' | 'deck' | 'models' | 'studio';
 export const MobileApkView: React.FC<Props> = ({ state, onRefresh }) => {
   const [tab, setTab] = useState<MobileTab>('fleet');
   const [mobileTheme, setMobileTheme] = useState<'dark_obsidian' | 'oled_black' | 'daylight_paper'>('dark_obsidian');
-  const [termInput, setTermInput] = useState('cargo nextest run --workspace');
+  const [termInput, setTermInput] = useState('git status -sb');
   const [termLogs, setTermLogs] = useState<string[]>([
-    '[OmniMCP] Lazy Hydration активен: 7 тулов в окне',
+    '[OmniMCP] Lazy Hydration активен: 11 stdio + 22 HTTP тулов в окне',
   ]);
   const [pairing, setPairing] = useState<HostPairingInfo | null>(null);
+  const [activeDeck, setActiveDeck] = useState<{ slides: Array<{ index: number; title: string; bodyText: string; speakerNotes: string }> } | null>(null);
   const [slideIndex, setSlideIndex] = useState(1);
+  const [voiceNoteInput, setVoiceNoteInput] = useState('Уточнить VRAM budget 5.2 ГБ на слайде');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -42,6 +45,9 @@ export const MobileApkView: React.FC<Props> = ({ state, onRefresh }) => {
           ...prev,
         ]);
       })
+      .catch(() => {});
+    apiGet<{ deck: { slides: Array<{ index: number; title: string; bodyText: string; speakerNotes: string }> } }>('/api/slides/active')
+      .then((d) => setActiveDeck(d.deck))
       .catch(() => {});
   }, []);
 
@@ -58,19 +64,58 @@ export const MobileApkView: React.FC<Props> = ({ state, onRefresh }) => {
     }
   };
 
+  const runPtyCommand = async (cmdToRun: string) => {
+    const clean = cmdToRun.trim();
+    if (!clean) return;
+    try {
+      const res = await apiPost<{
+        allowed: boolean;
+        verdict?: string;
+        reason?: string;
+        exitCode?: number;
+        durationMs?: number;
+        stdout?: string;
+        stderr?: string;
+      }>('/api/mobile/exec', { command: clean });
+
+      if (!res.allowed) {
+        setTermLogs((prev) => [
+          ...prev,
+          `$ ${clean}`,
+          `[DCG ${res.verdict}] ${res.reason}`,
+        ]);
+      } else {
+        setTermLogs((prev) => [
+          ...prev,
+          `$ ${clean} (exit=${res.exitCode ?? 0}, ${res.durationMs ?? 0} мс)`,
+          ...(res.stdout ? [res.stdout] : []),
+          ...(res.stderr ? [`STDERR: ${res.stderr}`] : []),
+        ]);
+      }
+      setTermInput('');
+      await onRefresh();
+    } catch (err) {
+      setTermLogs((prev) => [...prev, `$ ${clean}`, `ERROR: ${(err as Error).message}`]);
+    }
+  };
+
   const handleTerminalExec = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!termInput.trim()) return;
-    const evalRes = await apiPost<{ verdict: string; reason: string; latencyMicros: number }>('/api/sandbox/dcg', {
-      command: termInput,
-    });
-    setTermLogs((prev) => [
-      ...prev,
-      `$ ${termInput}`,
-      `[dcg ${evalRes.latencyMicros}мкс -> ${evalRes.verdict}] ${evalRes.reason}`,
-    ]);
-    setTermInput('');
-    await onRefresh();
+    await runPtyCommand(termInput);
+  };
+
+  const handleLiveSlideNote = async () => {
+    if (!voiceNoteInput.trim()) return;
+    try {
+      const res = await apiPost<{ ok: boolean; deck: { slides: Array<{ index: number; title: string; bodyText: string; speakerNotes: string }> } }>(
+        '/api/slides/live-edit',
+        { slideIndex, noteAppend: voiceNoteInput.trim() },
+      );
+      setActiveDeck(res.deck);
+      setStatusMsg(`Заметка к слайду #${slideIndex} сохранена на диск (.omni/active-deck.json).`);
+    } catch (err) {
+      setStatusMsg(`Ошибка правки слайда: ${(err as Error).message}`);
+    }
   };
 
   const handleApprove = async (id: string, decision: 'approved' | 'rejected') => {
@@ -100,6 +145,13 @@ export const MobileApkView: React.FC<Props> = ({ state, onRefresh }) => {
           <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
             Нативный клиент на Flutter 3.x (Impeller) + Rust FFI (<span className="font-mono">flutter_rust_bridge v2</span>). Исходник живёт в <span className="font-mono">mobile/omni_agents_mobile/</span> и собирается в APK через <span className="font-mono">.github/workflows/release.yml</span>.
           </p>
+
+          <ExplainDisclosure
+            compact
+            title="Зачем Android APK-компаньон и 5-вкладочный LAN-пульт?"
+            what="Показывает живые сетевые интерфейсы хоста для сопряжения, релизные артефакты и даёт интерактивный мобильный пульт: Флот, Терминал (через dcg), HITL-аппрувы, LoRA/Доноры и Пульт докладчика."
+            why="Позволяет одобрять рискованные команды, освобождать VRAM и управлять обучением/слайдами прямо со смартфона в локальной сети."
+          />
 
           <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2 text-xs">
             <div className="flex flex-wrap justify-between gap-x-3 gap-y-0.5">
@@ -255,12 +307,15 @@ export const MobileApkView: React.FC<Props> = ({ state, onRefresh }) => {
                     Run
                   </button>
                 </form>
-                <div className="flex gap-1.5 text-[11px] font-mono">
-                  {['Ctrl+C', 'Esc', 'Tab', 'rm -rf /'].map((k) => (
+                <div className="flex flex-wrap gap-1.5 text-[11px] font-mono">
+                  {['fd src/engine', 'rg executeRealWorkerPipeline', 'bat package.json', 'gitleaks src', 'omni-frankenstein --help', 'rm -rf /'].map((k) => (
                     <button
                       key={k}
                       type="button"
-                      onClick={() => setTermInput(k === 'rm -rf /' ? 'rm -rf /' : `cargo test -- ${k}`)}
+                      onClick={() => {
+                        setTermInput(k);
+                        void runPtyCommand(k);
+                      }}
                       className="px-2 py-1 rounded border border-slate-700 hover:bg-slate-800"
                     >
                       {k}
@@ -355,41 +410,63 @@ export const MobileApkView: React.FC<Props> = ({ state, onRefresh }) => {
               </div>
             )}
 
-            {tab === 'studio' && (
-              <div className="space-y-4 text-xs">
-                <div className="text-sm font-semibold">Вкладка 5. Студия и Пульт докладчика</div>
-                <div className="p-4 rounded-lg border border-slate-700/60 text-center space-y-3">
-                  <div className="font-mono text-slate-400">Presenter Remote · LAN Sync</div>
-                  <div className="text-2xl font-bold font-mono tabular-nums">Слайд {slideIndex} / 4</div>
-                  <div className="flex justify-center gap-3">
+            {tab === 'studio' && (() => {
+              const totalSlides = Math.max(1, activeDeck?.slides.length ?? 1);
+              const curSlide = activeDeck?.slides.find((s) => s.index === slideIndex) ?? activeDeck?.slides[0];
+              return (
+                <div className="space-y-3 text-xs">
+                  <div className="text-sm font-semibold">Вкладка 5. Студия и Пульт докладчика</div>
+                  <div className="p-3.5 rounded-lg border border-slate-700/60 space-y-2.5">
+                    <div className="flex items-center justify-between font-mono text-slate-400">
+                      <span>Presenter Remote · .omni/active-deck.json</span>
+                      <span>Слайд {slideIndex} / {totalSlides}</span>
+                    </div>
+                    {curSlide && (
+                      <div className="p-2.5 rounded bg-slate-900/60 border border-slate-800 space-y-1 text-left">
+                        <div className="font-semibold text-slate-100">{curSlide.title}</div>
+                        <div className="text-[11px] text-slate-300 line-clamp-3">{curSlide.bodyText}</div>
+                        <div className="text-[10px] font-mono text-emerald-400 whitespace-pre-wrap">{curSlide.speakerNotes}</div>
+                      </div>
+                    )}
+                    <div className="flex justify-center gap-3 pt-1">
+                      <button
+                        type="button"
+                        aria-label="Предыдущий слайд"
+                        onClick={() => setSlideIndex((s) => Math.max(1, s - 1))}
+                        className="p-2.5 rounded-lg border border-slate-700 hover:bg-slate-800"
+                      >
+                        <ChevronLeft className="w-5 h-5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Следующий слайд"
+                        onClick={() => setSlideIndex((s) => Math.min(totalSlides, s + 1))}
+                        className="p-2.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700"
+                      >
+                        <ChevronRight className="w-5 h-5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    <input
+                      aria-label="Заметка докладчика к слайду"
+                      type="text"
+                      value={voiceNoteInput}
+                      onChange={(e) => setVoiceNoteInput(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs rounded bg-slate-900 text-slate-100 border border-slate-700"
+                    />
                     <button
                       type="button"
-                      aria-label="Предыдущий слайд"
-                      onClick={() => setSlideIndex((s) => Math.max(1, s - 1))}
-                      className="p-3 rounded-lg border border-slate-700 hover:bg-slate-800"
+                      onClick={handleLiveSlideNote}
+                      className="w-full inline-flex items-center justify-center gap-2 py-2 rounded border border-blue-600/60 hover:bg-blue-950/50 text-blue-300"
                     >
-                      <ChevronLeft className="w-5 h-5" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Следующий слайд"
-                      onClick={() => setSlideIndex((s) => Math.min(4, s + 1))}
-                      className="p-3 rounded-lg bg-blue-600 text-white hover:bg-blue-700"
-                    >
-                      <ChevronRight className="w-5 h-5" />
+                      <Mic className="w-4 h-4 text-blue-500" />
+                      Сохранить правку слайда #{slideIndex}
                     </button>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setStatusMsg('Голосовая правка слайда (whisper.cpp локально) отправлена в OmniSlides.')}
-                  className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded border border-slate-700 hover:bg-slate-800"
-                >
-                  <Mic className="w-4 h-4 text-blue-500" />
-                  Голосовая правка слайда (Hands-Free)
-                </button>
-              </div>
-            )}
+              );
+            })()}
           </div>
 
           {/* Mobile 5-Tab Bottom Navigation Bar */}
