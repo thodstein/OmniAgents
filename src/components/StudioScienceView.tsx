@@ -1,13 +1,21 @@
 import React, { useState } from 'react';
-import { BookCheck, Box, Download, Film, Presentation, ShieldCheck } from 'lucide-react';
+import { BookCheck, Box, Download, Dumbbell, Film, Presentation, ShieldCheck } from 'lucide-react';
 import { apiPost } from '../api/client';
 import { ExplainDisclosure } from './ExplainDisclosure';
+import { AllSportsStudioView } from './AllSportsStudioView';
 import type { CitationVerificationResult, DeckMode, GeneratedDeck } from '../engine/distill_slides_science';
 import type { FfmpegDryRunPlan, Mesh3dQaReport, MultiFormatPublication } from '../engine/research_qa_media';
 
+interface Props {
+  onLinkToResearch?: (topic: string) => void;
+  onDispatchWorkerTask?: (title: string, prompt: string) => void;
+}
+
 const SAMPLE_ARTICLE = `Автономная инженерная ОС OmniAgents v8.1 объединяет Pure Rust ядро Контура 1 и изолированный Контур 2 на базе uv с жёстким потолком VRAM 5.2 ГБ для NVIDIA RTX 3060. Система дистилляции OmniDistill сохраняет верифицированные решения и пары исправлений ORPO в модель-независимом формате .omnidistill.zst, позволяя в один клик переобучать любую новую локальную модель при её замене. Модуль OmniSlides гарантирует стопроцентную дословную передачу текста статьи в нативный OOXML .pptx без обрезаний через Zero-Truncation Integrity Gate, автоматически рассчитывает карту яркости фона и накладывает адаптивный scrim до достижения контраста WCAG AAA. Научный контур OmniScience проверяет каждый DOI и PMID по открытым базам PubMed, OpenAlex и Crossref, блокируя галлюцинации и отозванные публикации.`;
 
-export const StudioScienceView: React.FC = () => {
+export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatchWorkerTask }) => {
+  type StudioTab = 'allsports_3d' | 'omni_slides' | 'media_3d_video' | 'omni_science';
+  const [activeStudioTab, setActiveStudioTab] = useState<StudioTab>('allsports_3d');
   // OmniSlides state
   const [articleText, setArticleText] = useState(SAMPLE_ARTICLE);
   const [mode, setMode] = useState<DeckMode>('verbatim_100');
@@ -220,8 +228,71 @@ export const StudioScienceView: React.FC = () => {
   const currentSlide = deckData?.deck.slides[activeSlideIdx];
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
+      {/* Studio Category Sub-tabs */}
+      <div className="flex flex-wrap items-center gap-2 p-1.5 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-medium">
+        <button
+          type="button"
+          onClick={() => setActiveStudioTab('allsports_3d')}
+          className={`flex items-center gap-2 px-3.5 py-2 rounded-lg transition-all ${
+            activeStudioTab === 'allsports_3d'
+              ? 'bg-emerald-600 text-white font-semibold shadow-md'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+          }`}
+        >
+          <Dumbbell className="w-4 h-4" />
+          <span>AllSports 3D Биомеханика (1678 видов спорта)</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveStudioTab('omni_slides')}
+          className={`flex items-center gap-2 px-3.5 py-2 rounded-lg transition-all ${
+            activeStudioTab === 'omni_slides'
+              ? 'bg-blue-600 text-white font-semibold shadow-md'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+          }`}
+        >
+          <Presentation className="w-4 h-4" />
+          <span>Студия OmniSlides (.pptx · Typst · HTML5)</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveStudioTab('media_3d_video')}
+          className={`flex items-center gap-2 px-3.5 py-2 rounded-lg transition-all ${
+            activeStudioTab === 'media_3d_video'
+              ? 'bg-indigo-600 text-white font-semibold shadow-md'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+          }`}
+        >
+          <Film className="w-4 h-4" />
+          <span>3D GLB & FFmpeg Видео</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveStudioTab('omni_science')}
+          className={`flex items-center gap-2 px-3.5 py-2 rounded-lg transition-all ${
+            activeStudioTab === 'omni_science'
+              ? 'bg-purple-600 text-white font-semibold shadow-md'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+          }`}
+        >
+          <BookCheck className="w-4 h-4" />
+          <span>OmniScience & MedVerify (PubMed · Crossref)</span>
+        </button>
+      </div>
+
+      {activeStudioTab === 'allsports_3d' && (
+        <AllSportsStudioView
+          onLinkToResearch={onLinkToResearch}
+          onDispatchWorkerTask={onDispatchWorkerTask}
+        />
+      )}
+
       {/* 1. OmniSlides & Deck Studio (Verbatim 100% vs Condensed Executive + Native .pptx + Multi-Format Publishing) */}
+      {activeStudioTab === 'omni_slides' && (
       <section className="p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-5">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
           <div>
@@ -517,8 +588,10 @@ export const StudioScienceView: React.FC = () => {
           </div>
         </form>
       </section>
+      )}
 
       {/* 2. OmniScience & MedVerify: Evidence Grading 1A-4 & Citation/Retraction Gate */}
+      {activeStudioTab === 'omni_science' && (
       <section className="p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div>
@@ -629,8 +702,10 @@ export const StudioScienceView: React.FC = () => {
           </div>
         )}
       </section>
+      )}
 
       {/* 3. Stage A7: OmniMedia 3D (GLB meshopt + Blender 6-View QA) & FFmpeg NVENC RTX 3060 dryRun */}
+      {activeStudioTab === 'media_3d_video' && (
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-6 p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
           <div className="flex items-center justify-between gap-2">
@@ -852,6 +927,7 @@ export const StudioScienceView: React.FC = () => {
           )}
         </div>
       </section>
+      )}
     </div>
   );
 };

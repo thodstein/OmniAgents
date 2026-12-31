@@ -90,6 +90,17 @@ export interface OpenResearchDossier {
   blake3: string;
 }
 
+export interface OpenResearchStreamEvent {
+  type: 'stage' | 'angle' | 'source' | 'crawl' | 'verify' | 'done' | 'error';
+  ts: string;
+  message: string;
+  engine?: string;
+  count?: number;
+  title?: string;
+  grade?: EvidenceGrade;
+  dossier?: OpenResearchDossier;
+}
+
 export interface OpenResearchRunInput {
   workspaceRoot: string;
   persistRoot?: string;
@@ -99,6 +110,7 @@ export interface OpenResearchRunInput {
   customUrls?: string[];
   privacyScope: PrivacyScope;
   saveToDisk?: boolean;
+  onEvent?: (event: OpenResearchStreamEvent) => void;
 }
 
 export function decomposeResearchTopic(
@@ -222,7 +234,18 @@ export async function runOpenResearchFrankenstein(input: OpenResearchRunInput): 
   const mode: OpenResearchMode = input.mode ?? 'deep_academic_code';
   const depth: 2 | 3 = input.depth === 3 ? 3 : 2;
   const topic = input.topic.trim() || 'BLAKE3 CAS rollback architecture';
+  const emit = (ev: Omit<OpenResearchStreamEvent, 'ts'>) => {
+    try {
+      input.onEvent?.({ ...ev, ts: new Date().toISOString() });
+    } catch {
+      // Never break research pipeline on listener error
+    }
+  };
+  emit({ type: 'stage', message: `STORM декомпозиция темы «${topic}» (${depth} раунда)` });
   const subQueries = decomposeResearchTopic(topic, mode, depth);
+  for (const sq of subQueries) {
+    emit({ type: 'angle', message: sq.perspective, title: sq.subQuery, engine: sq.targetEngines.join(', ') });
+  }
 
   const networkAllowedByMode = mode !== 'airgapped_local_codebase' && input.privacyScope !== 'AIRGAPPED_LOCAL_ONLY';
   let airgappedFallbackUsed = !networkAllowedByMode;
@@ -249,6 +272,7 @@ export async function runOpenResearchFrankenstein(input: OpenResearchRunInput): 
       angleIds: ['angle-arch', 'angle-code'],
     });
   }
+  emit({ type: 'source', engine: 'context7-local', count: Math.min(4, localDocs.hits.length), message: `Context7 BM25: найдено ${Math.min(4, localDocs.hits.length)} локальных совпадений` });
 
   const primaryToken = topic
     .split(/\s+/)
@@ -270,6 +294,7 @@ export async function runOpenResearchFrankenstein(input: OpenResearchRunInput): 
       angleIds: ['angle-code', 'angle-security'],
     });
   }
+  emit({ type: 'source', engine: 'workspace-rg', count: Math.min(3, rgLocal.matches.length), message: `omni-rg (${primaryToken}): найдено ${Math.min(3, rgLocal.matches.length)} фрагментов кода` });
 
   // Live Multi-Source Fan-Out when PrivacyGate allows outbound network
   if (networkAllowedByMode) {
@@ -486,7 +511,9 @@ export async function runOpenResearchFrankenstein(input: OpenResearchRunInput): 
           .catch(() => {}),
       ];
 
+      emit({ type: 'stage', message: 'Параллельный опрос 7 API (arXiv, OpenAlex, Crossref, GitHub, crates.io, Wikipedia, HN)' });
       await Promise.allSettled(fanout);
+      emit({ type: 'source', engine: 'external-fanout', count: rawCandidates.length, message: `Внешний fan-out завершён: всего кандидатов ${rawCandidates.length}` });
 
       // Deep Crawl customUrls + top 1 public non-API web URL via SSRF-guarded CDP inspector
       const crawlTargets = [
@@ -499,6 +526,7 @@ export async function runOpenResearchFrankenstein(input: OpenResearchRunInput): 
 
       for (const targetUrl of crawlTargets) {
         try {
+          emit({ type: 'crawl', message: `Глубокий Crawl4AI/CDP разбор ${targetUrl}` });
           const crawled = await inspectLiveWebPage(targetUrl, input.privacyScope);
           adTrackersBlocked += crawled.blockedTrackers.length;
           const existing = rawCandidates.find((c) => c.url === targetUrl);
@@ -520,6 +548,7 @@ export async function runOpenResearchFrankenstein(input: OpenResearchRunInput): 
               angleIds: ['angle-arch'],
             });
           }
+          emit({ type: 'crawl', engine: 'crawl4ai-cdp', count: crawled.blockedTrackers.length, message: `Страница прочитана (adblock: ${crawled.blockedTrackers.length})` });
         } catch {
           // Skip unreachable or SSRF-blocked custom URL cleanly
         }
@@ -701,6 +730,12 @@ export async function runOpenResearchFrankenstein(input: OpenResearchRunInput): 
     fs.writeFileSync(path.join(outRoot, jsonRel), JSON.stringify(dossier, null, 2) + '\n', 'utf-8');
   }
 
+  emit({
+    type: 'verify',
+    count: validSources.length,
+    message: `Citation Gate: ${citationCoveragePct}% coverage, доверие ${avgTrustScore}, отозванных заблокировано ${retractedBlocked}`,
+  });
+  emit({ type: 'done', count: validSources.length, message: `Досье ${dossier.id} готово (${dossier.elapsedMs} мс)`, dossier });
   return dossier;
 }
 

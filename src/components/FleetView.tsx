@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowRight,
@@ -78,6 +78,36 @@ export const FleetView: React.FC<Props> = ({ state, onRefresh, onNavigateTab }) 
     total: number;
     checks: Array<{ group: string; probe: string; ok: boolean; detail: string; durationMs: number }>;
   } | null>(null);
+  const [liveLogs, setLiveLogs] = useState<Array<{ id: string; ts: string; level: string; workerId?: string; step: string; message: string }>>([]);
+  const [sseConnected, setSseConnected] = useState(false);
+
+  useEffect(() => {
+    const es = new EventSource('/api/fleet/stream');
+    es.onopen = () => setSseConnected(true);
+    es.onerror = () => setSseConnected(false);
+    es.addEventListener('init', (ev) => {
+      try {
+        const data = JSON.parse((ev as MessageEvent).data) as { recent?: typeof liveLogs };
+        if (Array.isArray(data.recent)) {
+          setLiveLogs((prev) => {
+            const seen = new Set(prev.map((x) => x.id));
+            return [...data.recent!.filter((x) => !seen.has(x.id)), ...prev].slice(0, 25);
+          });
+        }
+      } catch {
+        // ignore malformed frame
+      }
+    });
+    es.addEventListener('fleet', (ev) => {
+      try {
+        const item = JSON.parse((ev as MessageEvent).data) as (typeof liveLogs)[number];
+        setLiveLogs((prev) => (prev.some((x) => x.id === item.id) ? prev : [item, ...prev].slice(0, 25)));
+      } catch {
+        // ignore malformed frame
+      }
+    });
+    return () => es.close();
+  }, []);
 
   const handleRunAutonomyAudit = async () => {
     setAuditBusy(true);
@@ -1293,6 +1323,30 @@ export const FleetView: React.FC<Props> = ({ state, onRefresh, onNavigateTab }) 
             </div>
           </div>
         )}
+
+        <div className="mt-4 p-3 rounded-lg bg-slate-950 border border-slate-800 font-mono text-[11px] space-y-1">
+          <div className="flex items-center justify-between text-[10px]">
+            <span className="text-slate-300 font-semibold">Live SSE поток выполнения (Воркеры · OpenResearch · AST · GitHub)</span>
+            <span className={sseConnected ? 'text-emerald-400' : 'text-amber-400'}>
+              {sseConnected ? 'SSE connected' : 'reconnecting...'}
+            </span>
+          </div>
+          {liveLogs.length === 0 ? (
+            <div className="text-slate-500">Ожидание новых событий прогона...</div>
+          ) : (
+            <div className="max-h-32 overflow-y-auto space-y-0.5">
+              {liveLogs.slice(0, 10).map((log) => (
+                <div key={log.id} className="flex items-start gap-2 text-slate-300">
+                  <span className="text-slate-500 shrink-0">{log.ts.slice(11, 19)}</span>
+                  <span className={log.level === 'ok' ? 'text-emerald-400 shrink-0' : log.level === 'warn' ? 'text-amber-400 shrink-0' : 'text-sky-400 shrink-0'}>
+                    [{log.step}]
+                  </span>
+                  <span className="break-words">{log.message}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
 
         <div className="mt-4 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-x-6 gap-y-3">
           {visibleFeatures.map((feat) => (

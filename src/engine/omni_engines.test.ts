@@ -48,6 +48,26 @@ import {
   runOpenResearchFrankenstein,
 } from './open_research';
 import {
+  buildSemanticMemoryIndex,
+  extractAstSymbolsFromFile,
+  querySemanticMemoryAndAst,
+} from './semantic_memory';
+import {
+  pushWorkspaceToGitHub,
+  validateGitHubTarget,
+} from '../../server/githubPush';
+import {
+  consumeOAuthState,
+  createOAuthState,
+} from '../../server/oauthHelpers';
+import {
+  ALL_SPORTS_25_MUSCLES,
+  ALL_SPORTS_MOTIONS_CATALOG,
+  ALL_SPORTS_MCP_TOOLS,
+  auditMotionBiomechanics,
+  generateBoocaEditsDiff,
+} from './allsports_biomechanics';
+import {
   astGrepRustFallback,
   beadsDagToposortTs,
   evaluateDcgGuardTs,
@@ -611,15 +631,16 @@ test('Live Runtime v2: compareSemver, Python trainer.py gzip compile + hygiene, 
   }
 });
 
-test('Frankenstein TS Parity: all 24/24 engines, 5 chained pipelines, D2 SVG & ast-grep in-code fallbacks', () => {
+test('Frankenstein TS Parity: all 25/25 engines, 6 chained pipelines, D2 SVG & ast-grep in-code fallbacks', () => {
   const report = runSelfTestTs();
   assert.equal(report.allPassed, true);
-  assert.equal(report.passedCount, 24);
-  assert.equal(report.totalCount, 24);
+  assert.equal(report.passedCount, 25);
+  assert.equal(report.totalCount, 25);
   assert.equal(report.patchEnginesCovered, '20/20');
+  assert.equal(report.bonusDonorEngines, 5);
 
-  for (const p of ['safety-audit', 'web-rag-clean', 'gpu-pack', 'sync-pack', 'deep-research']) {
-    const res = runFrankensteinTs('pipeline', JSON.stringify({ text: 'sk-1234567890abcdefXYZ', topic: 'BLAKE3 CAS' }), [p]);
+  for (const p of ['safety-audit', 'web-rag-clean', 'gpu-pack', 'sync-pack', 'deep-research', 'biomechanics-audit']) {
+    const res = runFrankensteinTs('pipeline', JSON.stringify({ text: 'sk-1234567890abcdefXYZ', topic: 'BLAKE3 CAS', motionId: 'powerlifting_back_squat' }), [p]);
     assert.equal(res.exitCode, 0);
     const parsed = JSON.parse(res.output) as { steps?: unknown[] };
     assert.ok(Array.isArray(parsed.steps) && parsed.steps.length >= 3);
@@ -1069,6 +1090,142 @@ test('OpenResearch Frankenstein: STORM decomposition, arXiv parser, airgapped lo
   const cliParsed = JSON.parse(cliRes.output) as { module: string; anglesCount: number };
   assert.equal(cliParsed.module, 'openresearch');
   assert.equal(cliParsed.anglesCount, 4);
+});
+
+test('Live SSE events, Semantic Memory + AST Call-Graph Linker, GitHub Push dry-run & OAuth CSRF state', async () => {
+  const os = await import('node:os');
+  const root = process.cwd();
+
+  // 1. OpenResearch onEvent streaming callbacks
+  const seenEvents: string[] = [];
+  const tmpOr = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-sse-or-'));
+  try {
+    await runOpenResearchFrankenstein({
+      workspaceRoot: root,
+      persistRoot: tmpOr,
+      topic: 'BLAKE3 sandbox rollback',
+      mode: 'airgapped_local_codebase',
+      depth: 2,
+      privacyScope: 'AIRGAPPED_LOCAL_ONLY',
+      saveToDisk: true,
+      onEvent: (ev) => seenEvents.push(ev.type),
+    });
+    assert.ok(seenEvents.includes('stage'));
+    assert.ok(seenEvents.includes('angle'));
+    assert.ok(seenEvents.includes('source'));
+    assert.ok(seenEvents.includes('verify'));
+    assert.ok(seenEvents.includes('done'));
+
+    // 2. Semantic memory index + AST call-graph linker (isolated persistRoot)
+    const rustSample = 'pub fn verify_cas(hash: &str) -> bool {\n  check_blake3(hash)\n}\npub fn check_blake3(h: &str) -> bool { !h.is_empty() }\n';
+    const extracted = extractAstSymbolsFromFile('crates/demo/lib.rs', rustSample);
+    assert.equal(extracted.length, 2);
+    assert.ok(extracted[0].calls.includes('check_blake3'));
+
+    const idx = buildSemanticMemoryIndex(root, tmpOr);
+    assert.ok(idx.stats.totalDocs >= 40);
+    assert.ok(idx.stats.researchDocs >= 1);
+    assert.ok(idx.stats.totalSymbols >= 40);
+
+    const linked = querySemanticMemoryAndAst(root, 'blake3 sandbox rollback', { persistRoot: tmpOr, topK: 8 });
+    assert.ok(linked.hits.length >= 3);
+    assert.ok(linked.astNodes.length >= 1);
+    assert.ok(linked.d2GraphSvg.startsWith('<svg'));
+  } finally {
+    fs.rmSync(tmpOr, { recursive: true, force: true });
+  }
+
+  // 3. GitHub Direct Push target validation & dry-run manifest
+  assert.equal(validateGitHubTarget('octocat', 'omniagents-os', 'feat/v8').valid, true);
+  assert.equal(validateGitHubTarget('bad owner', 'repo', 'main').valid, false);
+  assert.equal(validateGitHubTarget('octocat', '../escape', 'main').valid, false);
+  assert.equal(validateGitHubTarget('octocat', 'repo', 'bad..branch').valid, false);
+
+  const dry = await pushWorkspaceToGitHub({
+    workspaceRoot: root,
+    owner: 'octocat',
+    repo: 'omniagents-os',
+    branch: 'feat/omniagents-v8-frankenstein',
+    dryRun: true,
+  });
+  assert.equal(dry.ok, true);
+  assert.equal(dry.dryRun, true);
+  assert.ok(dry.filesCount >= 20);
+  assert.equal(dry.treeBlake3.length, 64);
+  assert.equal(dry.filesPreview.some((f) => f.path === '.env' || f.path.includes('state.json')), false);
+
+  // 4. OAuth CSRF single-use browser-bound state
+  const { state: st, nonce } = createOAuthState();
+  assert.equal(consumeOAuthState(st, 'wrong-nonce'), false);
+  const pair2 = createOAuthState();
+  assert.equal(consumeOAuthState(pair2.state, pair2.nonce), true);
+  assert.equal(consumeOAuthState(pair2.state, pair2.nonce), false); // single-use enforced
+});
+
+test('AllSports 3D Biomechanics & Motion Refinement (Frankenstein #25, 25 muscles, 1678 sports, MyoFullBody audit, edits.json diffs)', () => {
+  // 1. 25 bilateral muscles metadata
+  assert.equal(ALL_SPORTS_25_MUSCLES.length, 25);
+  const upper = ALL_SPORTS_25_MUSCLES.filter((m) => m.category === 'upper_body');
+  const core = ALL_SPORTS_25_MUSCLES.filter((m) => m.category === 'core');
+  const lower = ALL_SPORTS_25_MUSCLES.filter((m) => m.category === 'lower_body');
+  assert.ok(upper.length >= 10);
+  assert.ok(core.length >= 3);
+  assert.ok(lower.length >= 8);
+  assert.ok(ALL_SPORTS_25_MUSCLES.every((m) => m.anchor3D.length === 3 && m.sizeScale.length === 3));
+
+  // 2. Motions catalog & 90 study citations
+  assert.ok(ALL_SPORTS_MOTIONS_CATALOG.length >= 5);
+  const squat = ALL_SPORTS_MOTIONS_CATALOG.find((m) => m.id === 'powerlifting_back_squat')!;
+  assert.ok(squat);
+  assert.equal(squat.isStudyBacked, true);
+  assert.ok(squat.citation);
+  assert.ok(squat.citation.authors.includes('Escamilla'));
+  assert.equal(squat.phases.length, 5);
+  assert.ok(squat.phases.every((p) => p.muscleLoads.length === 25));
+
+  // 3. Biomechanical audit & risk detection
+  const baselineAudit = auditMotionBiomechanics(squat);
+  assert.ok(baselineAudit.score >= 80);
+  assert.ok(baselineAudit.peakLoads.length >= 4);
+  assert.ok(baselineAudit.peakLoads.some((p) => p.muscleId.includes('quadriceps') || p.muscleId.includes('gluteus')));
+
+  // Valgus collapse test: negative valgus correction triggers critical ACL alert
+  const valgusAudit = auditMotionBiomechanics(squat, [{ parameter: 'kneeValgusCorrectionDeg', originalValue: 0, newValue: -4, rationale: 'valgus collapse test' }]);
+  assert.equal(valgusAudit.isSafe, false);
+  assert.ok(valgusAudit.riskFlags.some((f) => f.severity === 'critical' && f.issueRu.includes('вальгус')));
+
+  // 4. Booca Studio edits.json diff generation & Blake3 fingerprint
+  const diffFile = generateBoocaEditsDiff(squat, [
+    { parameter: 'kneeValgusCorrectionDeg', originalValue: 0, newValue: 4, rationale: 'outward knee torque' },
+    { parameter: 'kneeDepthCm', originalValue: 0, newValue: 5, rationale: 'full depth' },
+    { parameter: 'torsoAngleDeg', originalValue: 0, newValue: -4, rationale: 'upright posture' },
+  ]);
+  assert.equal(diffFile.version, '1.0');
+  assert.equal(diffFile.motionId, 'powerlifting_back_squat');
+  assert.equal(diffFile.edits.length, 3);
+  assert.equal(diffFile.fingerprintBlake3.length, 64);
+  assert.ok(diffFile.resultingAuditScore >= 85);
+
+  // 5. MCP tools definition
+  assert.equal(ALL_SPORTS_MCP_TOOLS.length, 4);
+  assert.ok(ALL_SPORTS_MCP_TOOLS.some((t) => t.name === 'omni_allsports_motion_query'));
+  assert.ok(ALL_SPORTS_MCP_TOOLS.some((t) => t.name === 'omni_allsports_motion_refine'));
+  assert.ok(ALL_SPORTS_MCP_TOOLS.some((t) => t.name === 'omni_allsports_biomechanics_audit'));
+  assert.ok(ALL_SPORTS_MCP_TOOLS.some((t) => t.name === 'omni_allsports_study_compare'));
+
+  // 6. Frankenstein engine #25 CLI & pipeline #6
+  const cliRes = runFrankensteinTs('allsports-biomechanics', JSON.stringify({ motionId: 'powerlifting_back_squat', gender: 'female' }));
+  assert.equal(cliRes.exitCode, 0);
+  const parsed = JSON.parse(cliRes.output) as { module: string; sportsDisciplines: number; movementsCatalog: number; musclesTracked: number };
+  assert.equal(parsed.module, 'allsports-biomechanics');
+  assert.equal(parsed.sportsDisciplines, 1678);
+  assert.equal(parsed.movementsCatalog, 1928);
+  assert.equal(parsed.musclesTracked, 25);
+
+  const pipeRes = runFrankensteinTs('pipeline', JSON.stringify({ motionId: 'powerlifting_back_squat' }), ['biomechanics-audit']);
+  assert.equal(pipeRes.exitCode, 0);
+  const pipeParsed = JSON.parse(pipeRes.output) as { steps: unknown[] };
+  assert.ok(Array.isArray(pipeParsed.steps) && pipeParsed.steps.length === 3);
 });
 
 

@@ -3,6 +3,7 @@ import { BookOpen, Bug, ClipboardList, Globe, Search, ShieldCheck, Zap } from 'l
 import { apiPost, type OmniAppState } from '../api/client';
 import { ExplainDisclosure } from './ExplainDisclosure';
 import { OpenResearchPanel } from './OpenResearchPanel';
+import { SemanticMemoryPanel } from './SemanticMemoryPanel';
 import type {
   CdpInspectResult,
   ClipboardTriggerAnalysis,
@@ -20,6 +21,7 @@ interface Props {
 }
 
 export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh }) => {
+  const [linkedAst, setLinkedAst] = useState<{ dossierId: string; topic: string } | null>(null);
   // Stage A2: Search, CDP, Offline Context7
   const [searchQuery, setSearchQuery] = useState('rust zeroize blake3');
   const [searchProfile, setSearchProfile] = useState<SearchProfile>('code_verify');
@@ -305,7 +307,18 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh }) => {
   return (
     <div className="space-y-8">
       {/* 0. OpenResearch Frankenstein Studio */}
-      <OpenResearchPanel privacyScope={state.privacyScope} onRefresh={onRefresh} />
+      <OpenResearchPanel
+        privacyScope={state.privacyScope}
+        onRefresh={onRefresh}
+        onLinkToAst={(dossierId, topic) => setLinkedAst({ dossierId, topic })}
+      />
+
+      {/* 0.5 Local Hybrid Semantic Memory & AST Call-Graph Linker */}
+      <SemanticMemoryPanel
+        linkedDossierId={linkedAst?.dossierId}
+        linkedTopic={linkedAst?.topic}
+        onClearLink={() => setLinkedAst(null)}
+      />
 
       {/* 1. Stage A2: Free Web Meta-Search (0 RUB) + Prompt-Injection Sanitizer */}
       <section className="p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">

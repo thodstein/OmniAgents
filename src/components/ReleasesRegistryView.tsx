@@ -4,6 +4,7 @@ import { apiGet, apiPost, type OmniAppState } from '../api/client';
 import type { DonorUpdateResult } from '../engine/distill_slides_science';
 import { ExplainDisclosure } from './ExplainDisclosure';
 import { FrankensteinWorkbench } from './FrankensteinWorkbench';
+import { GitHubDirectPushCard } from './GitHubDirectPushCard';
 
 interface Props {
   state: OmniAppState;
@@ -403,7 +404,7 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
                     onClick={() => handleRunFrankenstein('self-test')}
                     className="px-2.5 py-1.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium"
                   >
-                    Запустить self-test (24/24)
+                    Запустить self-test (25/25)
                   </button>
                   <button
                     type="button"
@@ -612,6 +613,8 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
               </p>
             )}
           </div>
+
+          <GitHubDirectPushCard defaultBranch={gitBranch} />
         </div>
 
         {/* OmniGC Hygiene Daemon + Automated Archive */}

@@ -1,5 +1,7 @@
 import 'dotenv/config';
 import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
+import cookieParser from 'cookie-parser';
 import express from 'express';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -10,6 +12,31 @@ import { promisify } from 'node:util';
 import JSZip from 'jszip';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
+import { pushWorkspaceToGitHub } from './server/githubPush';
+import {
+  consumeOAuthState,
+  createOAuthState,
+  deleteSessionToken,
+  getRedirectUri,
+  getSession,
+  isAllowedRequestOrigin,
+  renderOAuthCallbackHtml,
+  saveSessionToken,
+  SESSION_COOKIE_NAME,
+  STATE_COOKIE_NAME,
+} from './server/oauthHelpers';
+import {
+  buildSemanticMemoryIndex,
+  querySemanticMemoryAndAst,
+} from './src/engine/semantic_memory';
+import {
+  ALL_SPORTS_25_MUSCLES,
+  ALL_SPORTS_MOTIONS_CATALOG,
+  ALL_SPORTS_MCP_TOOLS,
+  auditMotionBiomechanics,
+  generateBoocaEditsDiff,
+  type MotionRefinementEdit,
+} from './src/engine/allsports_biomechanics';
 
 const execFileAsync = promisify(execFile);
 
@@ -668,8 +695,31 @@ function loadState(): PersistedState {
           parsed.bypassConfig = { ...DEFAULT_BYPASS_FRANKENSTEIN };
           changed = true;
         }
-        if (!Array.isArray(parsed.customMcps)) {
-          parsed.customMcps = [];
+        if (!parsed.skills.some((s) => s.id === 'allsports-refine-motion')) {
+          const allSportsSkill: SkillDefinition = {
+            index: 52,
+            id: 'allsports-refine-motion',
+            category: 'biomechanics_3d',
+            title: 'AllSports 3D Biomechanics & Motion Refinement (Booca All Sports)',
+            summary: 'Автономная коррекция движений и 3D-аудит 25 парных мышечных групп по каталогу 1678 видов спорта с генерацией edits.json.',
+            keywords: ['allsports', 'biomechanics', 'booca', '3d-muscles', 'refine-motion', 'kinematics', 'squat', 'deadlift', 'sprint'],
+            fileGlobs: ['*.rs', '*.ts', '*.json'],
+            errorSignatures: ['knee valgus', 'lumbar flexion', 'shear torque'],
+            phases: ['Explore', 'Plan', 'Verify'],
+            activatesMcp: ['omni-allsports-mcp', 'omni-ast'],
+            requires: [],
+            conflictsWith: [],
+            compactBody: 'AllSports 3D Biomechanics & Motion Refinement across 1678 sports, 1928 movements, and 25 bilateral muscles.',
+            fullBody: 'AllSports 3D Biomechanics & Motion Refinement skill for autonomous agents.',
+            source: 'agent_authored',
+            shadowEvalPassed: true,
+          };
+          parsed.skills.push(allSportsSkill);
+          try {
+            writeAgentSkillToDisk(WORKSPACE_ROOT, allSportsSkill);
+          } catch {
+            // ignore
+          }
           changed = true;
         }
         if (changed) {
@@ -1088,11 +1138,214 @@ async function startBypassHttpProxyServer(requestedPort?: number): Promise<Retur
   });
 }
 
+interface FleetLiveLogEvent {
+  id: string;
+  ts: string;
+  level: 'info' | 'ok' | 'warn';
+  workerId?: string;
+  step: string;
+  message: string;
+}
+
+const fleetGlobal = globalThis as typeof globalThis & {
+  __omniFleetSseClients?: Set<express.Response>;
+  __omniFleetRecentLogs?: FleetLiveLogEvent[];
+};
+
+const fleetSseClients = (fleetGlobal.__omniFleetSseClients ??= new Set<express.Response>());
+const fleetRecentLogs = (fleetGlobal.__omniFleetRecentLogs ??= []);
+
+function broadcastFleetEvent(ev: Omit<FleetLiveLogEvent, 'id' | 'ts'>): void {
+  const full: FleetLiveLogEvent = {
+    id: `ev-${Date.now().toString(36)}-${crypto.randomBytes(2).toString('hex')}`,
+    ts: new Date().toISOString(),
+    ...ev,
+  };
+  fleetRecentLogs.unshift(full);
+  if (fleetRecentLogs.length > 60) fleetRecentLogs.length = 60;
+  const frame = `event: fleet\ndata: ${JSON.stringify(full)}\n\n`;
+  for (const client of Array.from(fleetSseClients)) {
+    try {
+      client.write(frame);
+    } catch {
+      fleetSseClients.delete(client);
+    }
+  }
+}
+
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '8mb' }));
+  app.use(cookieParser());
 
   await startAntigravityProxyServer();
+
+  // Real-time Fleet & Worker Execution SSE stream
+  app.get('/api/fleet/stream', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+    res.write(`event: init\ndata: ${JSON.stringify({ recent: fleetRecentLogs.slice(0, 20) })}\n\n`);
+    fleetSseClients.add(res);
+    const keepalive = setInterval(() => {
+      try {
+        res.write(': ping\n\n');
+      } catch {
+        clearInterval(keepalive);
+        fleetSseClients.delete(res);
+      }
+    }, 20000);
+    req.on('close', () => {
+      clearInterval(keepalive);
+      fleetSseClients.delete(res);
+    });
+  });
+
+  // GitHub OAuth 2.0 Popup Flow (iframe-safe SameSite=None; Secure; HttpOnly)
+  const GH_BASE_COOKIE = {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'none' as const,
+    path: '/',
+  };
+  const GH_STATE_COOKIE = {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'none' as const,
+    path: '/auth/callback',
+  };
+
+  app.get('/api/auth/github/url', (_req, res) => {
+    const clientId = process.env['GITHUB_CLIENT_ID'];
+    if (!clientId) {
+      res.status(400).json({
+        error: 'Задайте GITHUB_CLIENT_ID и GITHUB_CLIENT_SECRET в Settings > Secrets для OAuth-подключения.',
+      });
+      return;
+    }
+    const { state: oauthState, nonce } = createOAuthState();
+    res.cookie(STATE_COOKIE_NAME, nonce, { ...GH_STATE_COOKIE, maxAge: 10 * 60 * 1000 });
+    const params = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: getRedirectUri('/auth/callback'),
+      scope: 'repo read:user',
+      state: oauthState,
+    });
+    res.json({ url: `https://github.com/login/oauth/authorize?${params.toString()}` });
+  });
+
+  app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
+    const error = typeof req.query['error'] === 'string' ? req.query['error'] : undefined;
+    const code = typeof req.query['code'] === 'string' ? req.query['code'] : undefined;
+    const oauthState = typeof req.query['state'] === 'string' ? req.query['state'] : undefined;
+    const stateNonce = req.cookies?.[STATE_COOKIE_NAME] as string | undefined;
+    res.clearCookie(STATE_COOKIE_NAME, GH_STATE_COOKIE);
+
+    if (error || !code || !consumeOAuthState(oauthState, stateNonce)) {
+      res.status(400).type('html').send(renderOAuthCallbackHtml(false, error || 'Invalid OAuth state'));
+      return;
+    }
+
+    try {
+      const tokenResp = await fetch('https://github.com/login/oauth/access_token', {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          client_id: process.env['GITHUB_CLIENT_ID'] || '',
+          client_secret: process.env['GITHUB_CLIENT_SECRET'] || '',
+          code,
+          redirect_uri: getRedirectUri('/auth/callback'),
+        }),
+      });
+      const tokenData = (await tokenResp.json()) as { access_token?: string; error?: string };
+      if (!tokenResp.ok || !tokenData.access_token) {
+        throw new Error(tokenData.error || 'Token exchange failed');
+      }
+
+      let login: string | undefined;
+      try {
+        const userResp = await fetch('https://api.github.com/user', {
+          headers: {
+            Accept: 'application/vnd.github+json',
+            Authorization: `Bearer ${tokenData.access_token}`,
+            'User-Agent': 'OmniAgents-OS-v8.1',
+          },
+        });
+        if (userResp.ok) {
+          const userData = (await userResp.json()) as { login?: string };
+          login = userData.login;
+        }
+      } catch {
+        // Optional profile lookup
+      }
+
+      const sid = crypto.randomBytes(32).toString('hex');
+      saveSessionToken(sid, tokenData.access_token, login);
+      res.cookie(SESSION_COOKIE_NAME, sid, { ...GH_BASE_COOKIE, maxAge: 7 * 24 * 60 * 60 * 1000 });
+      res.type('html').send(renderOAuthCallbackHtml(true));
+    } catch {
+      res.status(500).type('html').send(renderOAuthCallbackHtml(false, 'GitHub token exchange failed'));
+    }
+  });
+
+  app.get('/api/auth/github/status', (req, res) => {
+    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    const sess = getSession(sid);
+    res.json({
+      connected: Boolean(sess),
+      login: sess?.login ?? null,
+      oauthConfigured: Boolean(process.env['GITHUB_CLIENT_ID'] && process.env['GITHUB_CLIENT_SECRET']),
+      envTokenConfigured: Boolean(process.env['GITHUB_TOKEN']),
+      callbackPath: '/auth/callback',
+    });
+  });
+
+  app.post('/api/auth/github/logout', (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin)) {
+      res.status(403).json({ error: 'Forbidden origin' });
+      return;
+    }
+    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    deleteSessionToken(sid);
+    res.clearCookie(SESSION_COOKIE_NAME, GH_BASE_COOKIE);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/git/push-github', async (req, res) => {
+    const dryRun = Boolean(req.body?.dryRun);
+    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    const sess = getSession(sid);
+    if (!dryRun && sess && !isAllowedRequestOrigin(req.headers.origin)) {
+      res.status(403).json({ error: 'Forbidden origin' });
+      return;
+    }
+    const token = sess?.accessToken || process.env['GITHUB_TOKEN'] || null;
+    const result = await pushWorkspaceToGitHub({
+      workspaceRoot: WORKSPACE_ROOT,
+      owner: String(req.body?.owner ?? ''),
+      repo: String(req.body?.repo ?? ''),
+      branch: String(req.body?.branch ?? 'feat/omniagents-v8-frankenstein'),
+      baseBranch: String(req.body?.baseBranch ?? 'main'),
+      commitMessage: String(req.body?.commitMessage ?? ''),
+      token,
+      dryRun,
+    });
+    if (!result.ok && !dryRun) {
+      res.status(400).json(result);
+      return;
+    }
+    if (result.ok && !dryRun) {
+      broadcastFleetEvent({
+        level: 'ok',
+        step: 'git-push',
+        message: `Запушено ${result.filesCount} файлов в ${result.owner}/${result.repo}@${result.branch} (${result.commitSha?.slice(0, 7)})`,
+      });
+    }
+    res.json(result);
+  });
 
   // 1. Full OS Bootstrap State
   app.get('/api/state', (_req, res) => {
@@ -1338,13 +1591,33 @@ async function startServer() {
     },
     {
       name: 'omni_frankenstein_run',
-      description: 'Запуск любого из 24 Frankenstein-движков (20/20 патчей + 4 бонусных, включая openresearch) или 5 цепочек-пайплайнов.',
+      description: 'Запуск любого из 25 Frankenstein-движков (20/20 патчей + 5 бонусных, включая openresearch и allsports) или 6 цепочек-пайплайнов.',
       inputSchema: { type: 'object', properties: { subcommand: { type: 'string' }, input: { type: 'string' }, args: { type: 'array', items: { type: 'string' } } }, required: ['subcommand'] },
     },
     {
       name: 'omni_openresearch',
       description: 'OpenResearch Frankenstein: STORM декомпозиция + arXiv/OpenAlex/Crossref/GitHub/Context7 + Citation Gate 1A-4 + D2 граф.',
       inputSchema: { type: 'object', properties: { topic: { type: 'string' }, query: { type: 'string' }, mode: { type: 'string' }, depth: { type: 'number' } } },
+    },
+    {
+      name: 'omni_allsports_motion_query',
+      description: 'AllSports MCP: поиск движения среди 1678 видов спорта и 1928 биомеханических траекторий с 25 группами мышц.',
+      inputSchema: { type: 'object', properties: { sportOrMotion: { type: 'string' }, gender: { type: 'string', enum: ['male', 'female'] } }, required: ['sportOrMotion'] },
+    },
+    {
+      name: 'omni_allsports_motion_refine',
+      description: 'AllSports MCP refine-motion: ИИ-коррекция углов, глубины и разведения коленей с генерацией Booca edits.json.',
+      inputSchema: { type: 'object', properties: { motionId: { type: 'string' }, kneeDepthCm: { type: 'number' }, kneeValgusCorrectionDeg: { type: 'number' }, torsoAngleDeg: { type: 'number' } }, required: ['motionId'] },
+    },
+    {
+      name: 'omni_allsports_biomechanics_audit',
+      description: 'AllSports MCP: биомеханический аудит безопасности (ACL, мениски, поясничный сдвиг L4-S1) и пиковые нагрузки 25 мышц.',
+      inputSchema: { type: 'object', properties: { motionId: { type: 'string' } }, required: ['motionId'] },
+    },
+    {
+      name: 'omni_allsports_study_compare',
+      description: 'AllSports MCP: сравнение MyoFullBody симуляции с 90 рецензируемыми исследованиями спортивной науки (sEMG, Vicon 3D).',
+      inputSchema: { type: 'object', properties: { motionId: { type: 'string' } }, required: ['motionId'] },
     },
     {
       name: 'omni_d2_render',
@@ -1510,6 +1783,62 @@ async function startServer() {
         topSources: dossier.sources.slice(0, 6).map((s) => ({ ref: s.refNum, title: s.title, engine: s.engine, grade: s.evidenceGrade, url: s.url })),
         diskPath: dossier.diskPath,
         blake3: dossier.blake3,
+      };
+    }
+    if (t === 'omni_allsports_motion_query' || serverHint === 'omni-allsports-mcp') {
+      const q = String(args.sportOrMotion ?? 'squat').toLowerCase();
+      const matched = ALL_SPORTS_MOTIONS_CATALOG.filter(
+        (m) => m.id.toLowerCase().includes(q) || m.motionName.toLowerCase().includes(q) || m.motionRu.toLowerCase().includes(q) || m.sportCategory.toLowerCase().includes(q),
+      );
+      const chosen = matched[0] ?? ALL_SPORTS_MOTIONS_CATALOG[0];
+      return {
+        catalogScope: '1678 sports, 1928 movements, 25 bilateral muscles',
+        totalMatches: matched.length,
+        motion: {
+          id: chosen.id,
+          sport: chosen.sportRu,
+          name: chosen.motionRu,
+          difficulty: chosen.difficulty,
+          isStudyBacked: chosen.isStudyBacked,
+          citation: chosen.citation?.title,
+          phasesCount: chosen.phases.length,
+          safetyRisks: chosen.keySafetyRisks,
+        },
+      };
+    }
+    if (t === 'omni_allsports_motion_refine' || serverHint === 'omni-allsports-mcp') {
+      const motionId = String(args.motionId ?? 'powerlifting_back_squat');
+      const motion = ALL_SPORTS_MOTIONS_CATALOG.find((m) => m.id === motionId) ?? ALL_SPORTS_MOTIONS_CATALOG[0];
+      const edits: MotionRefinementEdit[] = [];
+      if (args.kneeDepthCm !== undefined) edits.push({ parameter: 'kneeDepthCm', originalValue: 0, newValue: Number(args.kneeDepthCm), rationale: 'MCP parameter update' });
+      if (args.kneeValgusCorrectionDeg !== undefined) edits.push({ parameter: 'kneeValgusCorrectionDeg', originalValue: 0, newValue: Number(args.kneeValgusCorrectionDeg), rationale: 'MCP knee valgus correction' });
+      if (args.torsoAngleDeg !== undefined) edits.push({ parameter: 'torsoAngleDeg', originalValue: 0, newValue: Number(args.torsoAngleDeg), rationale: 'MCP torso angle adjustment' });
+      const diff = generateBoocaEditsDiff(motion, edits, 'MCP-Agent-Refiner');
+      const outDir = path.join(WORKSPACE_ROOT, '.omni', 'studio', 'my', motion.id);
+      fs.mkdirSync(outDir, { recursive: true });
+      fs.writeFileSync(path.join(outDir, 'edits.json'), JSON.stringify(diff, null, 2), 'utf-8');
+      broadcastFleetEvent({
+        level: 'ok',
+        step: 'allsports-refine',
+        message: `AllSports refine-motion: ${motion.id} (оценка: ${diff.resultingAuditScore}/100, ${edits.length} правок)`,
+      });
+      return { ok: true, motionId: motion.id, resultingAuditScore: diff.resultingAuditScore, editsCount: edits.length, diff, savedPath: `.omni/studio/my/${motion.id}/edits.json` };
+    }
+    if (t === 'omni_allsports_biomechanics_audit' || serverHint === 'omni-allsports-mcp') {
+      const motionId = String(args.motionId ?? 'powerlifting_back_squat');
+      const motion = ALL_SPORTS_MOTIONS_CATALOG.find((m) => m.id === motionId) ?? ALL_SPORTS_MOTIONS_CATALOG[0];
+      const audit = auditMotionBiomechanics(motion);
+      return { ok: true, motionId: motion.id, isSafe: audit.isSafe, score: audit.score, riskFlags: audit.riskFlags, peakLoads: audit.peakLoads };
+    }
+    if (t === 'omni_allsports_study_compare' || serverHint === 'omni-allsports-mcp') {
+      const motionId = String(args.motionId ?? 'powerlifting_back_squat');
+      const motion = ALL_SPORTS_MOTIONS_CATALOG.find((m) => m.id === motionId) ?? ALL_SPORTS_MOTIONS_CATALOG[0];
+      const audit = auditMotionBiomechanics(motion);
+      return {
+        motionId: motion.id,
+        isStudyBacked: motion.isStudyBacked,
+        citation: motion.citation ?? null,
+        comparison: audit.studyComparison ?? null,
       };
     }
     if (t === 'omni_d2_render' || serverHint === 'omni-diagram-mcp') {
@@ -3094,6 +3423,7 @@ async function startServer() {
     }
     const project = state.projects.find((p) => p.id === (worker.projectId || worker.executionReport?.projectId)) ?? state.projects[0];
     const routedSkillIds = worker.executionReport?.routedSkills ?? state.skills.slice(0, 3).map((s) => s.id);
+    broadcastFleetEvent({ level: 'info', workerId: worker.id, step: 'start', message: `Запущен прогон ${worker.id} (${worker.coder}) · ${project?.name ?? 'OmniAgents'}` });
     const report = await executeRealWorkerPipeline({
       workspaceRoot: WORKSPACE_ROOT,
       title: worker.title,
@@ -3109,6 +3439,20 @@ async function startServer() {
     });
     worker.executionReport = report;
     saveState(state);
+    for (const out of report.toolOutputs ?? []) {
+      broadcastFleetEvent({
+        level: out.exitCode === 0 ? 'ok' : 'warn',
+        workerId: worker.id,
+        step: out.tool,
+        message: `${out.tool}: exit=${out.exitCode} · ${out.durationMs} мс`,
+      });
+    }
+    broadcastFleetEvent({
+      level: 'ok',
+      workerId: worker.id,
+      step: 'done',
+      message: `Воркер ${worker.id} завершил прогон (совпадений: ${report.matchedFiles?.length ?? 0}, секретов: ${report.secretFindingsCount ?? 0})`,
+    });
     res.json({ ok: true, worker, workers: state.workers });
   });
 
@@ -3771,6 +4115,153 @@ async function startServer() {
       saveToDisk: true,
     });
     res.json(dossier);
+  });
+
+  // Real-time SSE stream for OpenResearch Frankenstein pipeline
+  app.post('/api/research/openresearch/stream', async (req, res) => {
+    const { topic = '', mode = 'deep_academic_code', depth = 2, customUrls = [] } = req.body ?? {};
+    const cleanTopic = String(topic).trim();
+    if (!cleanTopic) {
+      res.status(400).json({ error: 'Укажите тему исследования для OpenResearch Frankenstein' });
+      return;
+    }
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    let closed = false;
+    req.on('close', () => {
+      closed = true;
+    });
+
+    const writeEvent = (ev: Record<string, unknown>) => {
+      if (closed) return;
+      try {
+        res.write(`data: ${JSON.stringify(ev)}\n\n`);
+      } catch {
+        closed = true;
+      }
+    };
+
+    try {
+      broadcastFleetEvent({ level: 'info', step: 'openresearch', message: `Старт OpenResearch: «${cleanTopic.slice(0, 64)}»` });
+      const dossier = await runOpenResearchFrankenstein({
+        workspaceRoot: WORKSPACE_ROOT,
+        topic: cleanTopic,
+        mode: (['deep_academic_code', 'architecture_benchmarks', 'security_audit', 'airgapped_local_codebase'].includes(String(mode))
+          ? mode
+          : 'deep_academic_code') as OpenResearchMode,
+        depth: Number(depth) === 3 ? 3 : 2,
+        customUrls: Array.isArray(customUrls) ? customUrls.map(String) : [],
+        privacyScope: state.privacyScope,
+        saveToDisk: true,
+        onEvent: (ev) => writeEvent(ev as unknown as Record<string, unknown>),
+      });
+      broadcastFleetEvent({
+        level: 'ok',
+        step: 'openresearch',
+        message: `Досье ${dossier.id} готово: ${dossier.metrics.totalSources} источников, ${dossier.metrics.citationCoveragePct}% coverage`,
+      });
+    } catch (err) {
+      writeEvent({ type: 'error', ts: new Date().toISOString(), message: (err as Error).message });
+    } finally {
+      if (!closed) res.end();
+    }
+  });
+
+  // Local Hybrid Semantic Memory & AST Call-Graph Linker
+  app.post('/api/memory/semantic/index', (_req, res) => {
+    const idx = buildSemanticMemoryIndex(WORKSPACE_ROOT);
+    broadcastFleetEvent({
+      level: 'ok',
+      step: 'semantic-index',
+      message: `Индекс памяти пересобран: ${idx.stats.totalDocs} документов, ${idx.stats.totalSymbols} AST-символов, ${idx.stats.totalCallEdges} рёбер`,
+    });
+    res.json({ ok: true, builtAt: idx.builtAt, fingerprintBlake3: idx.fingerprintBlake3, stats: idx.stats });
+  });
+
+  app.post('/api/memory/semantic/search', (req, res) => {
+    const query = String(req.body?.query ?? '');
+    const dossierId = typeof req.body?.dossierId === 'string' && req.body.dossierId ? req.body.dossierId : undefined;
+    const forceRebuild = Boolean(req.body?.forceRebuild);
+    const result = querySemanticMemoryAndAst(WORKSPACE_ROOT, query, { dossierId, forceRebuild, topK: 10 });
+    res.json(result);
+  });
+
+  app.get('/api/memory/ast-graph', (req, res) => {
+    const symbol = String(req.query.symbol ?? 'blake3');
+    const result = querySemanticMemoryAndAst(WORKSPACE_ROOT, symbol, { topK: 8 });
+    res.json(result);
+  });
+
+  // AllSports 3D Biomechanics & Motion Refinement (Booca All Sports)
+  app.get('/api/allsports/catalog', (_req, res) => {
+    res.json({
+      sportsDisciplines: 1678,
+      movementsCatalog: 1928,
+      studyBackedCount: 90,
+      musclesCount: ALL_SPORTS_25_MUSCLES.length,
+      muscles: ALL_SPORTS_25_MUSCLES,
+      motions: ALL_SPORTS_MOTIONS_CATALOG.map((m) => ({
+        id: m.id,
+        sportCategory: m.sportCategory,
+        sportRu: m.sportRu,
+        motionName: m.motionName,
+        motionRu: m.motionRu,
+        difficulty: m.difficulty,
+        isStudyBacked: m.isStudyBacked,
+        citation: m.citation,
+        phasesCount: m.phases.length,
+        algorithmicValidation: m.algorithmicValidation,
+        keySafetyRisks: m.keySafetyRisks,
+      })),
+    });
+  });
+
+  app.post('/api/allsports/audit', (req, res) => {
+    const motionId = String(req.body?.motionId ?? 'powerlifting_back_squat');
+    const motion = ALL_SPORTS_MOTIONS_CATALOG.find((m) => m.id === motionId) ?? ALL_SPORTS_MOTIONS_CATALOG[0];
+    const customEdits = Array.isArray(req.body?.edits) ? (req.body.edits as MotionRefinementEdit[]) : undefined;
+    const audit = auditMotionBiomechanics(motion, customEdits);
+    broadcastFleetEvent({
+      level: audit.isSafe ? 'ok' : 'warn',
+      step: 'allsports-audit',
+      message: `Биомеханический аудит ${motion.id}: безопасность ${audit.score}/100, рисков: ${audit.riskFlags.length}`,
+    });
+    res.json(audit);
+  });
+
+  app.post('/api/allsports/refine', (req, res) => {
+    const motionId = String(req.body?.motionId ?? 'powerlifting_back_squat');
+    const motion = ALL_SPORTS_MOTIONS_CATALOG.find((m) => m.id === motionId) ?? ALL_SPORTS_MOTIONS_CATALOG[0];
+    const edits = Array.isArray(req.body?.edits) ? (req.body.edits as MotionRefinementEdit[]) : [];
+    const diff = generateBoocaEditsDiff(motion, edits, String(req.body?.authorAgent ?? 'OmniAgent-WebStudio-v8.1'));
+    const outDir = path.join(WORKSPACE_ROOT, '.omni', 'studio', 'my', motion.id);
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(path.join(outDir, 'edits.json'), JSON.stringify(diff, null, 2), 'utf-8');
+    broadcastFleetEvent({
+      level: 'ok',
+      step: 'allsports-refine',
+      message: `Booca edits.json сохранён для ${motion.id}: оценка ${diff.resultingAuditScore}/100 (${edits.length} правок)`,
+    });
+    res.json({ ok: true, diff, savedPath: `.omni/studio/my/${motion.id}/edits.json` });
+  });
+
+  app.get('/api/allsports/edits/:motionId', (req, res) => {
+    const motionId = String(req.params.motionId ?? '');
+    const editsPath = path.join(WORKSPACE_ROOT, '.omni', 'studio', 'my', motionId, 'edits.json');
+    if (fs.existsSync(editsPath)) {
+      try {
+        const data = JSON.parse(fs.readFileSync(editsPath, 'utf-8'));
+        res.json({ exists: true, data });
+        return;
+      } catch {
+        // fallback
+      }
+    }
+    res.json({ exists: false, data: null });
   });
 
   app.get('/api/research/openresearch/history', (_req, res) => {

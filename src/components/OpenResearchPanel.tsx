@@ -14,7 +14,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { apiGet, apiPost } from '../api/client';
-import type { OpenResearchDossier, OpenResearchMode } from '../engine/open_research';
+import type { OpenResearchDossier, OpenResearchMode, OpenResearchStreamEvent } from '../engine/open_research';
 import { ExplainDisclosure } from './ExplainDisclosure';
 
 interface HistoryItem {
@@ -31,9 +31,10 @@ interface HistoryItem {
 interface Props {
   privacyScope: string;
   onRefresh: () => Promise<void>;
+  onLinkToAst?: (dossierId: string, topic: string) => void;
 }
 
-export const OpenResearchPanel: React.FC<Props> = ({ privacyScope, onRefresh }) => {
+export const OpenResearchPanel: React.FC<Props> = ({ privacyScope, onRefresh, onLinkToAst }) => {
   const [topic, setTopic] = useState('Rust BLAKE3 CAS rollback architecture');
   const [mode, setMode] = useState<OpenResearchMode>('deep_academic_code');
   const [depth, setDepth] = useState<2 | 3>(2);
@@ -41,6 +42,7 @@ export const OpenResearchPanel: React.FC<Props> = ({ privacyScope, onRefresh }) 
   const [showCustomUrls, setShowCustomUrls] = useState(false);
 
   const [running, setRunning] = useState(false);
+  const [streamEvents, setStreamEvents] = useState<OpenResearchStreamEvent[]>([]);
   const [dossier, setDossier] = useState<OpenResearchDossier | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [activeSubTab, setActiveSubTab] = useState<'report' | 'sources' | 'graph' | 'gaps'>('report');
@@ -74,6 +76,7 @@ export const OpenResearchPanel: React.FC<Props> = ({ privacyScope, onRefresh }) 
     }
     setTopic(targetTopic);
     setRunning(true);
+    setStreamEvents([]);
     setErrorMsg(null);
     setPromoteMsg(null);
     try {
@@ -81,13 +84,63 @@ export const OpenResearchPanel: React.FC<Props> = ({ privacyScope, onRefresh }) 
         .split(/\r?\n|,/)
         .map((s) => s.trim())
         .filter((s) => /^https?:\/\//i.test(s));
-      const res = await apiPost<OpenResearchDossier>('/api/research/openresearch/run', {
-        topic: targetTopic,
-        mode,
-        depth,
-        customUrls,
+
+      const resp = await fetch('/api/research/openresearch/stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ topic: targetTopic, mode, depth, customUrls }),
       });
-      setDossier(res);
+
+      if (!resp.ok || !resp.body) {
+        const res = await apiPost<OpenResearchDossier>('/api/research/openresearch/run', {
+          topic: targetTopic,
+          mode,
+          depth,
+          customUrls,
+        });
+        setDossier(res);
+      } else {
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let finalDossier: OpenResearchDossier | null = null;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split('\n\n');
+          buffer = frames.pop() ?? '';
+          for (const frame of frames) {
+            const dataLine = frame
+              .split('\n')
+              .find((l) => l.startsWith('data:'));
+            if (!dataLine) continue;
+            try {
+              const ev = JSON.parse(dataLine.slice(5).trim()) as OpenResearchStreamEvent;
+              if (ev.type === 'error') throw new Error(ev.message);
+              setStreamEvents((prev) => [...prev.slice(-19), ev]);
+              if (ev.type === 'done' && ev.dossier) {
+                finalDossier = ev.dossier;
+              }
+            } catch (parseErr) {
+              if (parseErr instanceof Error && parseErr.message && !parseErr.message.includes('JSON')) {
+                throw parseErr;
+              }
+            }
+          }
+        }
+        if (finalDossier) {
+          setDossier(finalDossier);
+        } else {
+          const res = await apiPost<OpenResearchDossier>('/api/research/openresearch/run', {
+            topic: targetTopic,
+            mode,
+            depth,
+            customUrls,
+          });
+          setDossier(res);
+        }
+      }
       setActiveSubTab('report');
       await loadHistory();
     } catch (err) {
@@ -298,6 +351,22 @@ export const OpenResearchPanel: React.FC<Props> = ({ privacyScope, onRefresh }) 
           {promoteMsg}
         </div>
       )}
+      {streamEvents.length > 0 && (
+        <div className="p-3 rounded bg-slate-950 border border-slate-800 font-mono text-[11px] space-y-1 max-h-40 overflow-y-auto">
+          <div className="text-[10px] text-indigo-400 font-semibold">
+            {running ? 'Live SSE поток OpenResearch...' : `Поток OpenResearch завершён (${streamEvents.length} событий)`}
+          </div>
+          {streamEvents.map((ev, idx) => (
+            <div key={`${ev.ts}-${idx}`} className="flex items-start gap-2 text-slate-300">
+              <span className="text-slate-500 shrink-0">{ev.ts.slice(11, 19)}</span>
+              <span className={ev.type === 'done' ? 'text-emerald-400 shrink-0' : ev.type === 'verify' ? 'text-sky-400 shrink-0' : 'text-indigo-300 shrink-0'}>
+                [{ev.type}]
+              </span>
+              <span className="break-words">{ev.message}</span>
+            </div>
+          ))}
+        </div>
+      )}
 
       {dossier && (
         <div className="space-y-4 pt-2 border-t border-slate-200 dark:border-slate-800">
@@ -411,6 +480,16 @@ export const OpenResearchPanel: React.FC<Props> = ({ privacyScope, onRefresh }) 
                 <Play className="w-3.5 h-3.5" />
                 Запустить Воркера
               </button>
+              {onLinkToAst && (
+                <button
+                  type="button"
+                  onClick={() => onLinkToAst(dossier.id, dossier.topic)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-emerald-500 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950"
+                >
+                  <GitBranch className="w-3.5 h-3.5" />
+                  Связать с AST
+                </button>
+              )}
             </div>
           </div>
 

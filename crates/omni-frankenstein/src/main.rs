@@ -599,8 +599,12 @@ fn main() -> ExitCode {
             println!("{}", engines_ext::openresearch_plan_and_synthesize(&parse_json_or_empty(&read_stdin())));
             ExitCode::SUCCESS
         }
+        "allsports-biomechanics" => {
+            println!("{}", engines_ext::allsports_biomechanics_audit(&parse_json_or_empty(&read_stdin())));
+            ExitCode::SUCCESS
+        }
         _ => {
-            println!("omni-frankenstein {VERSION} (20/20 patch engines + 4 bonus donor engines + 5 pipelines)");
+            println!("omni-frankenstein {VERSION} (20/20 patch engines + 5 bonus donor engines + 6 pipelines)");
             println!("Run `omni-frankenstein list-modules` or `omni-frankenstein self-test`");
             ExitCode::SUCCESS
         }
@@ -612,11 +616,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_all_24_frankenstein_modules_pass() {
+    fn test_all_25_frankenstein_modules_pass() {
         let report = run_self_test();
         assert_eq!(report.get("allPassed").and_then(Value::as_bool), Some(true));
-        assert_eq!(report.get("passedCount").and_then(Value::as_u64), Some(24));
-        assert_eq!(report.get("totalCount").and_then(Value::as_u64), Some(24));
+        assert_eq!(report.get("passedCount").and_then(Value::as_u64), Some(25));
+        assert_eq!(report.get("totalCount").and_then(Value::as_u64), Some(25));
     }
 
     #[test]
@@ -627,7 +631,7 @@ mod tests {
 
     #[test]
     fn test_pipelines_return_steps() {
-        for p in ["safety-audit", "web-rag-clean", "gpu-pack", "sync-pack", "deep-research"] {
+        for p in ["safety-audit", "web-rag-clean", "gpu-pack", "sync-pack", "deep-research", "biomechanics-audit"] {
             let out = engines_ext::run_pipeline(p, &json!({"text":"sk-abcdef1234567890"}));
             assert!(out.get("steps").and_then(Value::as_array).is_some_and(|a| a.len() >= 3));
         }

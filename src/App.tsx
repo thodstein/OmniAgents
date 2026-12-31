@@ -224,7 +224,12 @@ export default function App() {
               {activeTab === 'sync' && <SyncSwitchView state={state} onRefresh={fetchState} />}
               {activeTab === 'distill' && <DistillView state={state} onRefresh={fetchState} />}
               {activeTab === 'releases' && <ReleasesRegistryView state={state} onRefresh={fetchState} />}
-              {activeTab === 'studio' && <StudioScienceView />}
+              {activeTab === 'studio' && (
+                <StudioScienceView
+                  onLinkToResearch={() => handleNavigate('research_qa')}
+                  onDispatchWorkerTask={() => handleNavigate('fleet')}
+                />
+              )}
               {activeTab === 'mobile' && <MobileApkView state={state} onRefresh={fetchState} />}
             </>
           )}
