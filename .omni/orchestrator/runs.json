@@ -1,0 +1,1042 @@
+[
+  {
+    "runId": "run-mybc69lz-ce73e6",
+    "dagId": "dag-mybc65f1-r565",
+    "userPrompt": "Провести кинематический аудит приседания со штангой powerlifting_back_squat, обнаружить вальгусный коллапс коленей и сгенерировать неразрушающий diff edits.json с коррекцией на 4 градуса.",
+    "detectedDomain": "AllSports 3D Биомеханика и Кинематика",
+    "policyProfile": "balanced_standard",
+    "coder": "claude_code",
+    "stepsTotal": 6,
+    "stepsSucceeded": 6,
+    "stepsFallback": 0,
+    "totalDurationMs": 41,
+    "totalTokensUsed": 965,
+    "merkleRootBlake3": "ce73e6380e96a466e23ec01190b4956a21a3e7d423a53145ca21a3746ae6fce5",
+    "completedAt": "2026-12-31T09:03:05.255Z",
+    "dag": {
+      "dagId": "dag-mybc65f1-r565",
+      "userPrompt": "Провести кинематический аудит приседания со штангой powerlifting_back_squat, обнаружить вальгусный коллапс коленей и сгенерировать неразрушающий diff edits.json с коррекцией на 4 градуса.",
+      "detectedDomain": "AllSports 3D Биомеханика и Кинематика",
+      "detectedPhase": "Verify",
+      "policyProfile": "balanced_standard",
+      "weights": {
+        "semantic": 0.4,
+        "errorBoost": 1,
+        "latency": 0.2,
+        "tokenEconomy": 0.2,
+        "security": 0.2
+      },
+      "confidenceScore": 98,
+      "cycleCheckPassed": true,
+      "routedSkillIds": [
+        "api-contract-mocking",
+        "security-redteam-audit",
+        "cross-model-reviewer",
+        "token-context-hygiene",
+        "root-cause-debugger"
+      ],
+      "activatedMcpIds": [
+        "omni-api-mcp",
+        "omni-test-gen-mcp",
+        "omni-sec-mcp",
+        "omni-guard-mcp",
+        "omni-crypto-audit-mcp",
+        "omni-git-mcp",
+        "omni-switch-mcp",
+        "omni-ast-mcp",
+        "omni-memory-mcp",
+        "omni_discover_tools",
+        "omni-debug-mcp",
+        "omni-repl-mcp",
+        "omni-build-mcp",
+        "omni-allsports-mcp"
+      ],
+      "totalEstimatedTokens": 1680,
+      "naiveFullRepoTokens": 84500,
+      "estimatedTokenSavingsPct": 98,
+      "contextWindowLimit": 200000,
+      "spillToFileScheduled": true,
+      "rtkClusteringEnabled": true,
+      "decisionLog": [
+        {
+          "candidateId": "api-contract-mocking",
+          "candidateName": "Контрактное тестирование HTTP/gRPC/WS и детерминированные моки",
+          "kind": "skill",
+          "decision": "selected",
+          "score": 100,
+          "reason": "Выбран SkillRouter v2 (фаза Verify, совпадение контекста и глобов)."
+        },
+        {
+          "candidateId": "security-redteam-audit",
+          "candidateName": "Red-Team аудит уязвимостей, SSRF, path traversal, gitleaks и PrivacyGate",
+          "kind": "skill",
+          "decision": "selected",
+          "score": 100,
+          "reason": "Выбран SkillRouter v2 (фаза Verify, совпадение контекста и глобов)."
+        },
+        {
+          "candidateId": "cross-model-reviewer",
+          "candidateName": "Кросс-модельное ревью патчей и Best-of-N арбитраж без предвзятости",
+          "kind": "skill",
+          "decision": "selected",
+          "score": 100,
+          "reason": "Выбран SkillRouter v2 (фаза Verify, совпадение контекста и глобов)."
+        },
+        {
+          "candidateId": "token-context-hygiene",
+          "candidateName": "8-уровневая экономия токенов (Prompt Cache, .skeleton, rtk, Spill)",
+          "kind": "skill",
+          "decision": "selected",
+          "score": 84,
+          "reason": "Выбран SkillRouter v2 (фаза Verify, совпадение контекста и глобов)."
+        },
+        {
+          "candidateId": "root-cause-debugger",
+          "candidateName": "Repro-First отладка: минимальный тест воспроизведения -> фикс первопричины",
+          "kind": "skill",
+          "decision": "selected",
+          "score": 84,
+          "reason": "Выбран SkillRouter v2 (фаза Verify, совпадение контекста и глобов)."
+        },
+        {
+          "candidateId": "arch-spec-to-contract",
+          "candidateName": "Трансляция ТЗ в строгий Contract Freeze, трейты и схемы",
+          "kind": "skill",
+          "decision": "rejected_low_score",
+          "score": 18,
+          "reason": "Отклонён: не прошёл порог релевантности для текущей фазы Verify (экономия контекста)."
+        },
+        {
+          "candidateId": "spec-traceability-guard",
+          "candidateName": "Трассировка требований [REQ-ID] через tracey без потерь",
+          "kind": "skill",
+          "decision": "rejected_low_score",
+          "score": 18,
+          "reason": "Отклонён: не прошёл порог релевантности для текущей фазы Verify (экономия контекста)."
+        },
+        {
+          "candidateId": "rust-systems-strict",
+          "candidateName": "Pure Rust 2021, 0 unwrap/expect, thiserror, lifetimes и borrow checker",
+          "kind": "skill",
+          "decision": "rejected_low_score",
+          "score": 18,
+          "reason": "Отклонён: не прошёл порог релевантности для текущей фазы Verify (экономия контекста)."
+        },
+        {
+          "candidateId": "win32-session0-services",
+          "candidateName": "Службы Windows Session 0, Job Objects, Event Viewer и IPC",
+          "kind": "skill",
+          "decision": "rejected_low_score",
+          "score": 18,
+          "reason": "Отклонён: не прошёл порог релевантности для текущей фазы Verify (экономия контекста)."
+        }
+      ],
+      "nodes": [
+        {
+          "id": "node-1",
+          "sequence": 1,
+          "phase": "Phase0_SafetyAndPolicy",
+          "enabled": true,
+          "tool": {
+            "id": "dcg-pretool-hook",
+            "kind": "plugin",
+            "name": "DCG Pre-Tool Interceptor & Sandbox Filter",
+            "summary": "Реальная проверка планируемых команд через evaluateDestructiveCommand (блокировка rm -rf, mkfs, SSRF).",
+            "phase": "Phase0_SafetyAndPolicy",
+            "priorityScore": 63,
+            "factors": {
+              "semanticMatch": 12,
+              "errorSignatureMatch": 0,
+              "latencyScore": 96,
+              "tokenEfficiencyScore": 95,
+              "securityClearance": 100
+            },
+            "explanation": "Обязательная Фаза 0. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]",
+            "dependencies": [],
+            "fallbackChain": [
+              "in-memory-path-validator",
+              "read-only-fs-fence"
+            ],
+            "estimatedLatencyMs": 2,
+            "estimatedOutputTokens": 110,
+            "requiresContextBudgetGuard": false
+          },
+          "state": "succeeded",
+          "inputArgs": {
+            "commandToVerify": "git status --short && cargo check --workspace",
+            "policy": "strict_sandbox"
+          },
+          "activeFallbackIdx": 0,
+          "outputResult": {
+            "engine": "core_engine::evaluateDestructiveCommand (LIVE)",
+            "verifiedCommand": "git status --short && cargo check --workspace",
+            "verdict": "ALLOW",
+            "allowed": true,
+            "reason": "Команда безопасна и разрешена политикой dcg",
+            "selfTestAttackBlocked": true,
+            "attackProbeVerdict": "DENY"
+          },
+          "durationMs": 1,
+          "tokensUsed": 68,
+          "blake3Checksum": "f847b7ff94698062e3d0d684978b0e5f38451268f328eae1ba53255852f95d9f"
+        },
+        {
+          "id": "node-2",
+          "sequence": 2,
+          "phase": "Phase0_SafetyAndPolicy",
+          "enabled": true,
+          "tool": {
+            "id": "secret-redact-hook",
+            "kind": "plugin",
+            "name": "PrivacyGate Secret Redaction & Egress Check",
+            "summary": "Проверяет промпт и параметры через реальный PrivacyGate (редакция ключей и контроль режима AIRGAPPED).",
+            "phase": "Phase0_SafetyAndPolicy",
+            "priorityScore": 63,
+            "factors": {
+              "semanticMatch": 12,
+              "errorSignatureMatch": 0,
+              "latencyScore": 96,
+              "tokenEfficiencyScore": 95,
+              "securityClearance": 100
+            },
+            "explanation": "Защита от утечки токенов в контекст LLM. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]",
+            "dependencies": [
+              "dcg-pretool-hook"
+            ],
+            "fallbackChain": [
+              "regex-bearer-masker"
+            ],
+            "estimatedLatencyMs": 2,
+            "estimatedOutputTokens": 70,
+            "requiresContextBudgetGuard": false
+          },
+          "state": "succeeded",
+          "inputArgs": {
+            "privacyScope": "STANDARD_CLOUD_ALLOWED",
+            "samplePayload": "Провести кинематический аудит приседания со штангой powerlifting_back_squat, обнаружить вальгусный коллапс коленей и сгенерировать неразруша"
+          },
+          "activeFallbackIdx": 0,
+          "outputResult": {
+            "engine": "core_engine::PrivacyGate + frankenstein_ts::cc-switch-redact (LIVE)",
+            "privacyScope": "STANDARD_CLOUD_ALLOWED",
+            "externalEgressBlocked": false,
+            "redactionTestPassed": true,
+            "secretsMaskedInSelfProbe": 1,
+            "samplePreview": "Провести кинематический аудит приседания со штангой powerlifting_back_squat, обнаружить вальгусный коллапс коленей и сге"
+          },
+          "durationMs": 1,
+          "tokensUsed": 86,
+          "blake3Checksum": "4ee11301f28be8f107f8f214722599f63d31362e1e1736490ded2baa3ecd9ae6"
+        },
+        {
+          "id": "node-3",
+          "sequence": 3,
+          "phase": "Phase1_DiscoveryAndContext",
+          "enabled": true,
+          "tool": {
+            "id": "semantic-memory-search",
+            "kind": "mcp_tool",
+            "name": "OmniSemanticMemory Live AST & Vector Discovery",
+            "summary": "Живой поиск по реальному индексу символов TypeScript/Rust и графу вызовов репозитория.",
+            "phase": "Phase1_DiscoveryAndContext",
+            "priorityScore": 58,
+            "factors": {
+              "semanticMatch": 12,
+              "errorSignatureMatch": 0,
+              "latencyScore": 86,
+              "tokenEfficiencyScore": 82,
+              "securityClearance": 100
+            },
+            "explanation": "Экономит до 94% токенов за счёт точечного поиска символов вместо чтения всего проекта. Итог 58/100 [Семантика 12% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]",
+            "dependencies": [
+              "secret-redact-hook"
+            ],
+            "fallbackChain": [
+              "rg-ripgrep-fast-search",
+              "fd-filename-filter"
+            ],
+            "estimatedLatencyMs": 14,
+            "estimatedOutputTokens": 380,
+            "requiresContextBudgetGuard": false
+          },
+          "state": "succeeded",
+          "inputArgs": {
+            "query": "Провести кинематический аудит приседания со штангой powerlifting_back_squat, обнаружить вальгусный коллапс коленей и сге",
+            "topK": 5
+          },
+          "activeFallbackIdx": 0,
+          "outputResult": {
+            "engine": "semantic_memory::querySemanticMemoryAndAst (LIVE)",
+            "query": "Провести кинематический аудит приседания со штангой powerlifting_back_squat, обнаружить вальгусный коллапс коленей и сге",
+            "indexDocsTotal": 101,
+            "indexSymbolsTotal": 394,
+            "retrievalMs": 17.3,
+            "topMatches": [
+              {
+                "id": "skill:skills/52-allsports-refine-motion/SKILL.md",
+                "title": "AllSports 3D Biomechanics & Motion Refinement (Booca All Sports)",
+                "kind": "skill",
+                "score": 0.082,
+                "filePath": "skills/52-allsports-refine-motion/SKILL.md"
+              },
+              {
+                "id": "skill:skills/37-medical-literature-audit/SKILL.md",
+                "title": "SKILL 37: medical-literature-audit",
+                "kind": "skill",
+                "score": 0.081,
+                "filePath": "skills/37-medical-literature-audit/SKILL.md"
+              },
+              {
+                "id": "skill:skills/18-security-redteam-audit/SKILL.md",
+                "title": "SKILL 18: security-redteam-audit",
+                "kind": "skill",
+                "score": 0.081,
+                "filePath": "skills/18-security-redteam-audit/SKILL.md"
+              },
+              {
+                "id": "research:res-1798687694246-89c83c31",
+                "title": "Rust BLAKE3 CAS rollback architecture",
+                "kind": "research",
+                "score": 0.07,
+                "filePath": ".omni/research/res-1798687694246-89c83c31.md"
+              },
+              {
+                "id": "research:res-1798687767071-89c83c31",
+                "title": "Rust BLAKE3 CAS rollback architecture",
+                "kind": "research",
+                "score": 0.07,
+                "filePath": ".omni/research/res-1798687767071-89c83c31.md"
+              }
+            ],
+            "relatedSymbols": []
+          },
+          "durationMs": 18,
+          "tokensUsed": 312,
+          "blake3Checksum": "df34fe1f390766ef5a06be46678257a10b4cdce9436d07795e1d0fe7311148d3"
+        },
+        {
+          "id": "node-4",
+          "sequence": 4,
+          "phase": "Phase2_CoreExecution",
+          "enabled": true,
+          "tool": {
+            "id": "omni_allsports_biomechanics_audit",
+            "kind": "mcp_tool",
+            "name": "AllSports MuJoCo Kinematic & Safety Auditor",
+            "summary": "Реальный вызов auditMotionBiomechanics по 25 мышечным группам и 90 научным исследованиям.",
+            "phase": "Phase2_CoreExecution",
+            "priorityScore": 100,
+            "factors": {
+              "semanticMatch": 82,
+              "errorSignatureMatch": 35,
+              "latencyScore": 86,
+              "tokenEfficiencyScore": 82,
+              "securityClearance": 100
+            },
+            "explanation": "Профильный биомеханический расчёт. Итог 100/100 [Семантика 82% · Ошибки +35 · Скорость 86% · Токены 82% · Безопасность 100%]",
+            "dependencies": [
+              "semantic-memory-search"
+            ],
+            "fallbackChain": [
+              "heuristic-joint-angle-estimator",
+              "static-kinematic-table"
+            ],
+            "estimatedLatencyMs": 18,
+            "estimatedOutputTokens": 540,
+            "requiresContextBudgetGuard": false
+          },
+          "state": "succeeded",
+          "inputArgs": {
+            "motionId": "powerlifting_back_squat"
+          },
+          "activeFallbackIdx": 0,
+          "outputResult": {
+            "engine": "allsports_biomechanics::auditMotionBiomechanics (LIVE)",
+            "catalogScope": "1678 sports, 1928 movements, 25 bilateral muscles",
+            "motionId": "powerlifting_back_squat",
+            "sportRu": "Пауэрлифтинг и тяжёлая атлетика",
+            "overallSafetyScore": 94,
+            "isSafe": true,
+            "isStudyBacked": true,
+            "citationTitle": "A three-dimensional biomechanical analysis of the squat during varying stance widths and foot angles",
+            "risksCount": 0,
+            "risksDetected": [],
+            "peakMuscleLoads": [
+              {
+                "muscleId": "quadriceps_vasti",
+                "nameRu": "Широкие мышцы бедра (медиалис/латералис)",
+                "maxPercent": 96,
+                "atPhase": "Нижняя мёртвая точка: параллель и ниже"
+              },
+              {
+                "muscleId": "gluteus_maximus",
+                "nameRu": "Большая ягодичная мышца",
+                "maxPercent": 95,
+                "atPhase": "Концентрический подъём: мощный толчок"
+              },
+              {
+                "muscleId": "quadriceps_rectus_femoris",
+                "nameRu": "Прямая мышца бедра (квадрицепс)",
+                "maxPercent": 88,
+                "atPhase": "Концентрический подъём: мощный толчок"
+              },
+              {
+                "muscleId": "erector_spinae",
+                "nameRu": "Разгибатели позвоночника",
+                "maxPercent": 86,
+                "atPhase": "Концентрический подъём: мощный толчок"
+              },
+              {
+                "muscleId": "adductors",
+                "nameRu": "Приводящие мышцы бедра",
+                "maxPercent": 84,
+                "atPhase": "Нижняя мёртвая точка: параллель и ниже"
+              }
+            ]
+          },
+          "durationMs": 1,
+          "tokensUsed": 285,
+          "blake3Checksum": "01d870a102ef9498ab15586d1f5486adb5b383ef1f94cd4b77053e93f11f55d3"
+        },
+        {
+          "id": "node-5",
+          "sequence": 5,
+          "phase": "Phase3_VerificationAndImpact",
+          "enabled": true,
+          "tool": {
+            "id": "test_impact_analysis_engine",
+            "kind": "mcp_tool",
+            "name": "OmniTestImpact Live Dependency Graph Auditor",
+            "summary": "Реально строит обратный граф импортов TypeScript через analyzeAndRunTestImpact и определяет затронутые тесты.",
+            "phase": "Phase3_VerificationAndImpact",
+            "priorityScore": 74,
+            "factors": {
+              "semanticMatch": 52,
+              "errorSignatureMatch": 0,
+              "latencyScore": 86,
+              "tokenEfficiencyScore": 82,
+              "securityClearance": 100
+            },
+            "explanation": "Запускает только затронутые тестами модули вместо полного прогона. Итог 74/100 [Семантика 52% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]",
+            "dependencies": [
+              "omni_allsports_biomechanics_audit"
+            ],
+            "fallbackChain": [
+              "node-test-runner"
+            ],
+            "estimatedLatencyMs": 28,
+            "estimatedOutputTokens": 320,
+            "requiresContextBudgetGuard": false
+          },
+          "state": "succeeded",
+          "inputArgs": {
+            "changedPath": "src/engine/allsports_biomechanics.ts"
+          },
+          "activeFallbackIdx": 0,
+          "outputResult": {
+            "engine": "native_toolkit::analyzeAndRunTestImpact (LIVE)",
+            "changedPath": "src/engine/allsports_biomechanics.ts",
+            "graphNodesScanned": 37,
+            "directDependents": [
+              "src/components/AllSportsAnatomyViewer.tsx",
+              "src/components/AllSportsStudioView.tsx",
+              "src/engine/agent_orchestrator.ts",
+              "src/engine/omni_engines.test.ts",
+              "src/components/StudioScienceView.tsx",
+              "src/components/AgentOrchestratorView.tsx",
+              "src/App.tsx",
+              "src/main.tsx"
+            ],
+            "affectedTestFiles": [
+              "src/engine/omni_engines.test.ts"
+            ],
+            "recommendedCommand": "npx --yes tsx --test src/engine/omni_engines.test.ts"
+          },
+          "durationMs": 19,
+          "tokensUsed": 138,
+          "blake3Checksum": "993910a0c4e2b4221e24642f50cd6aaf320de357edfe817868f63d129c83916b"
+        },
+        {
+          "id": "node-6",
+          "sequence": 6,
+          "phase": "Phase4_CommitAndSeal",
+          "enabled": true,
+          "tool": {
+            "id": "allsports_edits_json_generator",
+            "kind": "frankenstein",
+            "name": "Booca Non-Destructive edits.json Diff & Disk Writer",
+            "summary": "Генерирует канонический diff кинематических углов с BLAKE3 подписью и реально сохраняет в .omni/studio/my/.",
+            "phase": "Phase4_CommitAndSeal",
+            "priorityScore": 96,
+            "factors": {
+              "semanticMatch": 100,
+              "errorSignatureMatch": 0,
+              "latencyScore": 86,
+              "tokenEfficiencyScore": 95,
+              "securityClearance": 100
+            },
+            "explanation": "Неразрушающий формат коррекции 3D-модели. Итог 96/100 [Семантика 100% · Ошибки +0 · Скорость 86% · Токены 95% · Безопасность 100%]",
+            "dependencies": [
+              "test_impact_analysis_engine"
+            ],
+            "fallbackChain": [
+              "in-memory-edits-preview"
+            ],
+            "estimatedLatencyMs": 9,
+            "estimatedOutputTokens": 260,
+            "requiresContextBudgetGuard": false
+          },
+          "state": "succeeded",
+          "inputArgs": {
+            "motionId": "powerlifting_back_squat",
+            "kneeValgusCorrectionDeg": 4,
+            "stanceWidthCm": 5
+          },
+          "activeFallbackIdx": 0,
+          "outputResult": {
+            "engine": "allsports_biomechanics::generateBoocaEditsDiff (LIVE DISK WRITE)",
+            "motionId": "powerlifting_back_squat",
+            "resultingAuditScore": 94,
+            "blake3Hash": "b9c13fbc700f8e12f70ab783886aeba1bf1d4d9d4879c2fdf44ca031811760d0",
+            "savedCasPath": ".omni/studio/my/powerlifting_back_squat/edits.json",
+            "editsApplied": 2
+          },
+          "durationMs": 1,
+          "tokensUsed": 76,
+          "blake3Checksum": "6e26b13ca5ae89dc125227bfdd4cfd36be270a03866c3b214460095369f5e26f"
+        }
+      ],
+      "coderDirectives": {
+        "claude_code": "# OmniAgents Autonomous Execution Directive — Claude Code (CLAUDE.md)\nДомен задачи: AllSports 3D Биомеханика и Кинематика\nПрофиль политики: Сбалансированный (Standard)\nАктивированные навыки SkillRouter v2: api-contract-mocking, security-redteam-audit, cross-model-reviewer, token-context-hygiene, root-cause-debugger\n\n## Строгий топологический порядок вызова инструментов (Фазы 0 -> 4):\n\n  1. [Фаза 0_SafetyAndPolicy] DCG Pre-Tool Interceptor & Sandbox Filter (`dcg-pretool-hook`, приоритет 63/100)\n     Зачем: Обязательная Фаза 0. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]\n     Резервный путь: in-memory-path-validator -> read-only-fs-fence\n\n  2. [Фаза 0_SafetyAndPolicy] PrivacyGate Secret Redaction & Egress Check (`secret-redact-hook`, приоритет 63/100)\n     Зачем: Защита от утечки токенов в контекст LLM. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]\n     Резервный путь: regex-bearer-masker\n\n  3. [Фаза 1_DiscoveryAndContext] OmniSemanticMemory Live AST & Vector Discovery (`semantic-memory-search`, приоритет 58/100)\n     Зачем: Экономит до 94% токенов за счёт точечного поиска символов вместо чтения всего проекта. Итог 58/100 [Семантика 12% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: rg-ripgrep-fast-search -> fd-filename-filter\n\n  4. [Фаза 2_CoreExecution] AllSports MuJoCo Kinematic & Safety Auditor (`omni_allsports_biomechanics_audit`, приоритет 100/100)\n     Зачем: Профильный биомеханический расчёт. Итог 100/100 [Семантика 82% · Ошибки +35 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: heuristic-joint-angle-estimator -> static-kinematic-table\n\n  5. [Фаза 3_VerificationAndImpact] OmniTestImpact Live Dependency Graph Auditor (`test_impact_analysis_engine`, приоритет 74/100)\n     Зачем: Запускает только затронутые тестами модули вместо полного прогона. Итог 74/100 [Семантика 52% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: node-test-runner\n\n  6. [Фаза 4_CommitAndSeal] Booca Non-Destructive edits.json Diff & Disk Writer (`allsports_edits_json_generator`, приоритет 96/100)\n     Зачем: Неразрушающий формат коррекции 3D-модели. Итог 96/100 [Семантика 100% · Ошибки +0 · Скорость 86% · Токены 95% · Безопасность 100%]\n     Резервный путь: in-memory-edits-preview\n\n## Обязательные правила исполнения агентом:\n1. Выполнять фазы строго последовательно (Фаза 0 -> Фаза 1 -> Фаза 2 -> Фаза 3 -> Фаза 4).\n2. Фаза 0 (DCG + PrivacyGate) обязательна до чтения файлов, запуска команд и сетевых запросов.\n3. При ошибке или таймауте первичного инструмента мгновенно переключаться на первый элемент fallbackChain.\n4. Сохранять BLAKE3 контрольную сумму вывода каждого шага для формирования Merkle Root отчёта.",
+        "cursor": "# OmniAgents Autonomous Execution Directive — Cursor (.cursor/rules/omni-orchestrator.mdc)\nДомен задачи: AllSports 3D Биомеханика и Кинематика\nПрофиль политики: Сбалансированный (Standard)\nАктивированные навыки SkillRouter v2: api-contract-mocking, security-redteam-audit, cross-model-reviewer, token-context-hygiene, root-cause-debugger\n\n## Строгий топологический порядок вызова инструментов (Фазы 0 -> 4):\n\n  1. [Фаза 0_SafetyAndPolicy] DCG Pre-Tool Interceptor & Sandbox Filter (`dcg-pretool-hook`, приоритет 63/100)\n     Зачем: Обязательная Фаза 0. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]\n     Резервный путь: in-memory-path-validator -> read-only-fs-fence\n\n  2. [Фаза 0_SafetyAndPolicy] PrivacyGate Secret Redaction & Egress Check (`secret-redact-hook`, приоритет 63/100)\n     Зачем: Защита от утечки токенов в контекст LLM. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]\n     Резервный путь: regex-bearer-masker\n\n  3. [Фаза 1_DiscoveryAndContext] OmniSemanticMemory Live AST & Vector Discovery (`semantic-memory-search`, приоритет 58/100)\n     Зачем: Экономит до 94% токенов за счёт точечного поиска символов вместо чтения всего проекта. Итог 58/100 [Семантика 12% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: rg-ripgrep-fast-search -> fd-filename-filter\n\n  4. [Фаза 2_CoreExecution] AllSports MuJoCo Kinematic & Safety Auditor (`omni_allsports_biomechanics_audit`, приоритет 100/100)\n     Зачем: Профильный биомеханический расчёт. Итог 100/100 [Семантика 82% · Ошибки +35 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: heuristic-joint-angle-estimator -> static-kinematic-table\n\n  5. [Фаза 3_VerificationAndImpact] OmniTestImpact Live Dependency Graph Auditor (`test_impact_analysis_engine`, приоритет 74/100)\n     Зачем: Запускает только затронутые тестами модули вместо полного прогона. Итог 74/100 [Семантика 52% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: node-test-runner\n\n  6. [Фаза 4_CommitAndSeal] Booca Non-Destructive edits.json Diff & Disk Writer (`allsports_edits_json_generator`, приоритет 96/100)\n     Зачем: Неразрушающий формат коррекции 3D-модели. Итог 96/100 [Семантика 100% · Ошибки +0 · Скорость 86% · Токены 95% · Безопасность 100%]\n     Резервный путь: in-memory-edits-preview\n\n## Обязательные правила исполнения агентом:\n1. Выполнять фазы строго последовательно (Фаза 0 -> Фаза 1 -> Фаза 2 -> Фаза 3 -> Фаза 4).\n2. Фаза 0 (DCG + PrivacyGate) обязательна до чтения файлов, запуска команд и сетевых запросов.\n3. При ошибке или таймауте первичного инструмента мгновенно переключаться на первый элемент fallbackChain.\n4. Сохранять BLAKE3 контрольную сумму вывода каждого шага для формирования Merkle Root отчёта.",
+        "windsurf": "# OmniAgents Autonomous Execution Directive — Windsurf (.windsurfrules)\nДомен задачи: AllSports 3D Биомеханика и Кинематика\nПрофиль политики: Сбалансированный (Standard)\nАктивированные навыки SkillRouter v2: api-contract-mocking, security-redteam-audit, cross-model-reviewer, token-context-hygiene, root-cause-debugger\n\n## Строгий топологический порядок вызова инструментов (Фазы 0 -> 4):\n\n  1. [Фаза 0_SafetyAndPolicy] DCG Pre-Tool Interceptor & Sandbox Filter (`dcg-pretool-hook`, приоритет 63/100)\n     Зачем: Обязательная Фаза 0. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]\n     Резервный путь: in-memory-path-validator -> read-only-fs-fence\n\n  2. [Фаза 0_SafetyAndPolicy] PrivacyGate Secret Redaction & Egress Check (`secret-redact-hook`, приоритет 63/100)\n     Зачем: Защита от утечки токенов в контекст LLM. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]\n     Резервный путь: regex-bearer-masker\n\n  3. [Фаза 1_DiscoveryAndContext] OmniSemanticMemory Live AST & Vector Discovery (`semantic-memory-search`, приоритет 58/100)\n     Зачем: Экономит до 94% токенов за счёт точечного поиска символов вместо чтения всего проекта. Итог 58/100 [Семантика 12% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: rg-ripgrep-fast-search -> fd-filename-filter\n\n  4. [Фаза 2_CoreExecution] AllSports MuJoCo Kinematic & Safety Auditor (`omni_allsports_biomechanics_audit`, приоритет 100/100)\n     Зачем: Профильный биомеханический расчёт. Итог 100/100 [Семантика 82% · Ошибки +35 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: heuristic-joint-angle-estimator -> static-kinematic-table\n\n  5. [Фаза 3_VerificationAndImpact] OmniTestImpact Live Dependency Graph Auditor (`test_impact_analysis_engine`, приоритет 74/100)\n     Зачем: Запускает только затронутые тестами модули вместо полного прогона. Итог 74/100 [Семантика 52% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: node-test-runner\n\n  6. [Фаза 4_CommitAndSeal] Booca Non-Destructive edits.json Diff & Disk Writer (`allsports_edits_json_generator`, приоритет 96/100)\n     Зачем: Неразрушающий формат коррекции 3D-модели. Итог 96/100 [Семантика 100% · Ошибки +0 · Скорость 86% · Токены 95% · Безопасность 100%]\n     Резервный путь: in-memory-edits-preview\n\n## Обязательные правила исполнения агентом:\n1. Выполнять фазы строго последовательно (Фаза 0 -> Фаза 1 -> Фаза 2 -> Фаза 3 -> Фаза 4).\n2. Фаза 0 (DCG + PrivacyGate) обязательна до чтения файлов, запуска команд и сетевых запросов.\n3. При ошибке или таймауте первичного инструмента мгновенно переключаться на первый элемент fallbackChain.\n4. Сохранять BLAKE3 контрольную сумму вывода каждого шага для формирования Merkle Root отчёта.",
+        "antigravity": "# OmniAgents Autonomous Execution Directive — Antigravity (.antigravity/rules/orchestrator.md)\nДомен задачи: AllSports 3D Биомеханика и Кинематика\nПрофиль политики: Сбалансированный (Standard)\nАктивированные навыки SkillRouter v2: api-contract-mocking, security-redteam-audit, cross-model-reviewer, token-context-hygiene, root-cause-debugger\n\n## Строгий топологический порядок вызова инструментов (Фазы 0 -> 4):\n\n  1. [Фаза 0_SafetyAndPolicy] DCG Pre-Tool Interceptor & Sandbox Filter (`dcg-pretool-hook`, приоритет 63/100)\n     Зачем: Обязательная Фаза 0. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]\n     Резервный путь: in-memory-path-validator -> read-only-fs-fence\n\n  2. [Фаза 0_SafetyAndPolicy] PrivacyGate Secret Redaction & Egress Check (`secret-redact-hook`, приоритет 63/100)\n     Зачем: Защита от утечки токенов в контекст LLM. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]\n     Резервный путь: regex-bearer-masker\n\n  3. [Фаза 1_DiscoveryAndContext] OmniSemanticMemory Live AST & Vector Discovery (`semantic-memory-search`, приоритет 58/100)\n     Зачем: Экономит до 94% токенов за счёт точечного поиска символов вместо чтения всего проекта. Итог 58/100 [Семантика 12% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: rg-ripgrep-fast-search -> fd-filename-filter\n\n  4. [Фаза 2_CoreExecution] AllSports MuJoCo Kinematic & Safety Auditor (`omni_allsports_biomechanics_audit`, приоритет 100/100)\n     Зачем: Профильный биомеханический расчёт. Итог 100/100 [Семантика 82% · Ошибки +35 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: heuristic-joint-angle-estimator -> static-kinematic-table\n\n  5. [Фаза 3_VerificationAndImpact] OmniTestImpact Live Dependency Graph Auditor (`test_impact_analysis_engine`, приоритет 74/100)\n     Зачем: Запускает только затронутые тестами модули вместо полного прогона. Итог 74/100 [Семантика 52% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: node-test-runner\n\n  6. [Фаза 4_CommitAndSeal] Booca Non-Destructive edits.json Diff & Disk Writer (`allsports_edits_json_generator`, приоритет 96/100)\n     Зачем: Неразрушающий формат коррекции 3D-модели. Итог 96/100 [Семантика 100% · Ошибки +0 · Скорость 86% · Токены 95% · Безопасность 100%]\n     Резервный путь: in-memory-edits-preview\n\n## Обязательные правила исполнения агентом:\n1. Выполнять фазы строго последовательно (Фаза 0 -> Фаза 1 -> Фаза 2 -> Фаза 3 -> Фаза 4).\n2. Фаза 0 (DCG + PrivacyGate) обязательна до чтения файлов, запуска команд и сетевых запросов.\n3. При ошибке или таймауте первичного инструмента мгновенно переключаться на первый элемент fallbackChain.\n4. Сохранять BLAKE3 контрольную сумму вывода каждого шага для формирования Merkle Root отчёта.",
+        "codex": "# OmniAgents Autonomous Execution Directive — OpenAI Codex CLI (AGENTS.md)\nДомен задачи: AllSports 3D Биомеханика и Кинематика\nПрофиль политики: Сбалансированный (Standard)\nАктивированные навыки SkillRouter v2: api-contract-mocking, security-redteam-audit, cross-model-reviewer, token-context-hygiene, root-cause-debugger\n\n## Строгий топологический порядок вызова инструментов (Фазы 0 -> 4):\n\n  1. [Фаза 0_SafetyAndPolicy] DCG Pre-Tool Interceptor & Sandbox Filter (`dcg-pretool-hook`, приоритет 63/100)\n     Зачем: Обязательная Фаза 0. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]\n     Резервный путь: in-memory-path-validator -> read-only-fs-fence\n\n  2. [Фаза 0_SafetyAndPolicy] PrivacyGate Secret Redaction & Egress Check (`secret-redact-hook`, приоритет 63/100)\n     Зачем: Защита от утечки токенов в контекст LLM. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]\n     Резервный путь: regex-bearer-masker\n\n  3. [Фаза 1_DiscoveryAndContext] OmniSemanticMemory Live AST & Vector Discovery (`semantic-memory-search`, приоритет 58/100)\n     Зачем: Экономит до 94% токенов за счёт точечного поиска символов вместо чтения всего проекта. Итог 58/100 [Семантика 12% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: rg-ripgrep-fast-search -> fd-filename-filter\n\n  4. [Фаза 2_CoreExecution] AllSports MuJoCo Kinematic & Safety Auditor (`omni_allsports_biomechanics_audit`, приоритет 100/100)\n     Зачем: Профильный биомеханический расчёт. Итог 100/100 [Семантика 82% · Ошибки +35 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: heuristic-joint-angle-estimator -> static-kinematic-table\n\n  5. [Фаза 3_VerificationAndImpact] OmniTestImpact Live Dependency Graph Auditor (`test_impact_analysis_engine`, приоритет 74/100)\n     Зачем: Запускает только затронутые тестами модули вместо полного прогона. Итог 74/100 [Семантика 52% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: node-test-runner\n\n  6. [Фаза 4_CommitAndSeal] Booca Non-Destructive edits.json Diff & Disk Writer (`allsports_edits_json_generator`, приоритет 96/100)\n     Зачем: Неразрушающий формат коррекции 3D-модели. Итог 96/100 [Семантика 100% · Ошибки +0 · Скорость 86% · Токены 95% · Безопасность 100%]\n     Резервный путь: in-memory-edits-preview\n\n## Обязательные правила исполнения агентом:\n1. Выполнять фазы строго последовательно (Фаза 0 -> Фаза 1 -> Фаза 2 -> Фаза 3 -> Фаза 4).\n2. Фаза 0 (DCG + PrivacyGate) обязательна до чтения файлов, запуска команд и сетевых запросов.\n3. При ошибке или таймауте первичного инструмента мгновенно переключаться на первый элемент fallbackChain.\n4. Сохранять BLAKE3 контрольную сумму вывода каждого шага для формирования Merkle Root отчёта.",
+        "opencode": "# OmniAgents Autonomous Execution Directive — OpenCode (opencode.json / rules)\nДомен задачи: AllSports 3D Биомеханика и Кинематика\nПрофиль политики: Сбалансированный (Standard)\nАктивированные навыки SkillRouter v2: api-contract-mocking, security-redteam-audit, cross-model-reviewer, token-context-hygiene, root-cause-debugger\n\n## Строгий топологический порядок вызова инструментов (Фазы 0 -> 4):\n\n  1. [Фаза 0_SafetyAndPolicy] DCG Pre-Tool Interceptor & Sandbox Filter (`dcg-pretool-hook`, приоритет 63/100)\n     Зачем: Обязательная Фаза 0. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]\n     Резервный путь: in-memory-path-validator -> read-only-fs-fence\n\n  2. [Фаза 0_SafetyAndPolicy] PrivacyGate Secret Redaction & Egress Check (`secret-redact-hook`, приоритет 63/100)\n     Зачем: Защита от утечки токенов в контекст LLM. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]\n     Резервный путь: regex-bearer-masker\n\n  3. [Фаза 1_DiscoveryAndContext] OmniSemanticMemory Live AST & Vector Discovery (`semantic-memory-search`, приоритет 58/100)\n     Зачем: Экономит до 94% токенов за счёт точечного поиска символов вместо чтения всего проекта. Итог 58/100 [Семантика 12% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: rg-ripgrep-fast-search -> fd-filename-filter\n\n  4. [Фаза 2_CoreExecution] AllSports MuJoCo Kinematic & Safety Auditor (`omni_allsports_biomechanics_audit`, приоритет 100/100)\n     Зачем: Профильный биомеханический расчёт. Итог 100/100 [Семантика 82% · Ошибки +35 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: heuristic-joint-angle-estimator -> static-kinematic-table\n\n  5. [Фаза 3_VerificationAndImpact] OmniTestImpact Live Dependency Graph Auditor (`test_impact_analysis_engine`, приоритет 74/100)\n     Зачем: Запускает только затронутые тестами модули вместо полного прогона. Итог 74/100 [Семантика 52% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: node-test-runner\n\n  6. [Фаза 4_CommitAndSeal] Booca Non-Destructive edits.json Diff & Disk Writer (`allsports_edits_json_generator`, приоритет 96/100)\n     Зачем: Неразрушающий формат коррекции 3D-модели. Итог 96/100 [Семантика 100% · Ошибки +0 · Скорость 86% · Токены 95% · Безопасность 100%]\n     Резервный путь: in-memory-edits-preview\n\n## Обязательные правила исполнения агентом:\n1. Выполнять фазы строго последовательно (Фаза 0 -> Фаза 1 -> Фаза 2 -> Фаза 3 -> Фаза 4).\n2. Фаза 0 (DCG + PrivacyGate) обязательна до чтения файлов, запуска команд и сетевых запросов.\n3. При ошибке или таймауте первичного инструмента мгновенно переключаться на первый элемент fallbackChain.\n4. Сохранять BLAKE3 контрольную сумму вывода каждого шага для формирования Merkle Root отчёта.",
+        "omnicoder": "# OmniAgents Autonomous Execution Directive — OmniCoder Native Swarm\nДомен задачи: AllSports 3D Биомеханика и Кинематика\nПрофиль политики: Сбалансированный (Standard)\nАктивированные навыки SkillRouter v2: api-contract-mocking, security-redteam-audit, cross-model-reviewer, token-context-hygiene, root-cause-debugger\n\n## Строгий топологический порядок вызова инструментов (Фазы 0 -> 4):\n\n  1. [Фаза 0_SafetyAndPolicy] DCG Pre-Tool Interceptor & Sandbox Filter (`dcg-pretool-hook`, приоритет 63/100)\n     Зачем: Обязательная Фаза 0. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]\n     Резервный путь: in-memory-path-validator -> read-only-fs-fence\n\n  2. [Фаза 0_SafetyAndPolicy] PrivacyGate Secret Redaction & Egress Check (`secret-redact-hook`, приоритет 63/100)\n     Зачем: Защита от утечки токенов в контекст LLM. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]\n     Резервный путь: regex-bearer-masker\n\n  3. [Фаза 1_DiscoveryAndContext] OmniSemanticMemory Live AST & Vector Discovery (`semantic-memory-search`, приоритет 58/100)\n     Зачем: Экономит до 94% токенов за счёт точечного поиска символов вместо чтения всего проекта. Итог 58/100 [Семантика 12% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: rg-ripgrep-fast-search -> fd-filename-filter\n\n  4. [Фаза 2_CoreExecution] AllSports MuJoCo Kinematic & Safety Auditor (`omni_allsports_biomechanics_audit`, приоритет 100/100)\n     Зачем: Профильный биомеханический расчёт. Итог 100/100 [Семантика 82% · Ошибки +35 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: heuristic-joint-angle-estimator -> static-kinematic-table\n\n  5. [Фаза 3_VerificationAndImpact] OmniTestImpact Live Dependency Graph Auditor (`test_impact_analysis_engine`, приоритет 74/100)\n     Зачем: Запускает только затронутые тестами модули вместо полного прогона. Итог 74/100 [Семантика 52% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: node-test-runner\n\n  6. [Фаза 4_CommitAndSeal] Booca Non-Destructive edits.json Diff & Disk Writer (`allsports_edits_json_generator`, приоритет 96/100)\n     Зачем: Неразрушающий формат коррекции 3D-модели. Итог 96/100 [Семантика 100% · Ошибки +0 · Скорость 86% · Токены 95% · Безопасность 100%]\n     Резервный путь: in-memory-edits-preview\n\n## Обязательные правила исполнения агентом:\n1. Выполнять фазы строго последовательно (Фаза 0 -> Фаза 1 -> Фаза 2 -> Фаза 3 -> Фаза 4).\n2. Фаза 0 (DCG + PrivacyGate) обязательна до чтения файлов, запуска команд и сетевых запросов.\n3. При ошибке или таймауте первичного инструмента мгновенно переключаться на первый элемент fallbackChain.\n4. Сохранять BLAKE3 контрольную сумму вывода каждого шага для формирования Merkle Root отчёта."
+      },
+      "createdAt": "2026-12-31T09:02:59.821Z",
+      "merkleRootBlake3": "ce73e6380e96a466e23ec01190b4956a21a3e7d423a53145ca21a3746ae6fce5"
+    }
+  },
+  {
+    "runId": "run-mybbjdm4-3bd673",
+    "dagId": "dag-mybbj38h-rlyv",
+    "userPrompt": "Провести кинематический аудит приседания со штангой powerlifting_back_squat, обнаружить вальгусный коллапс коленей и сгенерировать неразрушающий diff edits.json с коррекцией на 4 градуса.",
+    "detectedDomain": "AllSports 3D Биомеханика и Кинематика",
+    "policyProfile": "balanced_standard",
+    "coder": "claude_code",
+    "stepsTotal": 6,
+    "stepsSucceeded": 6,
+    "stepsFallback": 0,
+    "totalDurationMs": 42,
+    "totalTokensUsed": 965,
+    "merkleRootBlake3": "3bd6732d35d9adf8cf9d79be1678d5e0393b9a56777dd741c9074ebbe0e87a97",
+    "completedAt": "2026-12-31T08:45:17.356Z",
+    "dag": {
+      "dagId": "dag-mybbj38h-rlyv",
+      "userPrompt": "Провести кинематический аудит приседания со штангой powerlifting_back_squat, обнаружить вальгусный коллапс коленей и сгенерировать неразрушающий diff edits.json с коррекцией на 4 градуса.",
+      "detectedDomain": "AllSports 3D Биомеханика и Кинематика",
+      "detectedPhase": "Verify",
+      "policyProfile": "balanced_standard",
+      "weights": {
+        "semantic": 0.4,
+        "errorBoost": 1,
+        "latency": 0.2,
+        "tokenEconomy": 0.2,
+        "security": 0.2
+      },
+      "confidenceScore": 98,
+      "cycleCheckPassed": true,
+      "routedSkillIds": [
+        "api-contract-mocking",
+        "security-redteam-audit",
+        "cross-model-reviewer",
+        "token-context-hygiene",
+        "root-cause-debugger"
+      ],
+      "activatedMcpIds": [
+        "omni-api-mcp",
+        "omni-test-gen-mcp",
+        "omni-sec-mcp",
+        "omni-guard-mcp",
+        "omni-crypto-audit-mcp",
+        "omni-git-mcp",
+        "omni-switch-mcp",
+        "omni-ast-mcp",
+        "omni-memory-mcp",
+        "omni_discover_tools",
+        "omni-debug-mcp",
+        "omni-repl-mcp",
+        "omni-build-mcp",
+        "omni-allsports-mcp"
+      ],
+      "totalEstimatedTokens": 1680,
+      "naiveFullRepoTokens": 84500,
+      "estimatedTokenSavingsPct": 98,
+      "contextWindowLimit": 200000,
+      "spillToFileScheduled": true,
+      "rtkClusteringEnabled": true,
+      "decisionLog": [
+        {
+          "candidateId": "api-contract-mocking",
+          "candidateName": "Контрактное тестирование HTTP/gRPC/WS и детерминированные моки",
+          "kind": "skill",
+          "decision": "selected",
+          "score": 100,
+          "reason": "Выбран SkillRouter v2 (фаза Verify, совпадение контекста и глобов)."
+        },
+        {
+          "candidateId": "security-redteam-audit",
+          "candidateName": "Red-Team аудит уязвимостей, SSRF, path traversal, gitleaks и PrivacyGate",
+          "kind": "skill",
+          "decision": "selected",
+          "score": 100,
+          "reason": "Выбран SkillRouter v2 (фаза Verify, совпадение контекста и глобов)."
+        },
+        {
+          "candidateId": "cross-model-reviewer",
+          "candidateName": "Кросс-модельное ревью патчей и Best-of-N арбитраж без предвзятости",
+          "kind": "skill",
+          "decision": "selected",
+          "score": 100,
+          "reason": "Выбран SkillRouter v2 (фаза Verify, совпадение контекста и глобов)."
+        },
+        {
+          "candidateId": "token-context-hygiene",
+          "candidateName": "8-уровневая экономия токенов (Prompt Cache, .skeleton, rtk, Spill)",
+          "kind": "skill",
+          "decision": "selected",
+          "score": 84,
+          "reason": "Выбран SkillRouter v2 (фаза Verify, совпадение контекста и глобов)."
+        },
+        {
+          "candidateId": "root-cause-debugger",
+          "candidateName": "Repro-First отладка: минимальный тест воспроизведения -> фикс первопричины",
+          "kind": "skill",
+          "decision": "selected",
+          "score": 84,
+          "reason": "Выбран SkillRouter v2 (фаза Verify, совпадение контекста и глобов)."
+        },
+        {
+          "candidateId": "arch-spec-to-contract",
+          "candidateName": "Трансляция ТЗ в строгий Contract Freeze, трейты и схемы",
+          "kind": "skill",
+          "decision": "rejected_low_score",
+          "score": 18,
+          "reason": "Отклонён: не прошёл порог релевантности для текущей фазы Verify (экономия контекста)."
+        },
+        {
+          "candidateId": "spec-traceability-guard",
+          "candidateName": "Трассировка требований [REQ-ID] через tracey без потерь",
+          "kind": "skill",
+          "decision": "rejected_low_score",
+          "score": 18,
+          "reason": "Отклонён: не прошёл порог релевантности для текущей фазы Verify (экономия контекста)."
+        },
+        {
+          "candidateId": "rust-systems-strict",
+          "candidateName": "Pure Rust 2021, 0 unwrap/expect, thiserror, lifetimes и borrow checker",
+          "kind": "skill",
+          "decision": "rejected_low_score",
+          "score": 18,
+          "reason": "Отклонён: не прошёл порог релевантности для текущей фазы Verify (экономия контекста)."
+        },
+        {
+          "candidateId": "win32-session0-services",
+          "candidateName": "Службы Windows Session 0, Job Objects, Event Viewer и IPC",
+          "kind": "skill",
+          "decision": "rejected_low_score",
+          "score": 18,
+          "reason": "Отклонён: не прошёл порог релевантности для текущей фазы Verify (экономия контекста)."
+        }
+      ],
+      "nodes": [
+        {
+          "id": "node-1",
+          "sequence": 1,
+          "phase": "Phase0_SafetyAndPolicy",
+          "enabled": true,
+          "tool": {
+            "id": "dcg-pretool-hook",
+            "kind": "plugin",
+            "name": "DCG Pre-Tool Interceptor & Sandbox Filter",
+            "summary": "Реальная проверка планируемых команд через evaluateDestructiveCommand (блокировка rm -rf, mkfs, SSRF).",
+            "phase": "Phase0_SafetyAndPolicy",
+            "priorityScore": 63,
+            "factors": {
+              "semanticMatch": 12,
+              "errorSignatureMatch": 0,
+              "latencyScore": 96,
+              "tokenEfficiencyScore": 95,
+              "securityClearance": 100
+            },
+            "explanation": "Обязательная Фаза 0. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]",
+            "dependencies": [],
+            "fallbackChain": [
+              "in-memory-path-validator",
+              "read-only-fs-fence"
+            ],
+            "estimatedLatencyMs": 2,
+            "estimatedOutputTokens": 110,
+            "requiresContextBudgetGuard": false
+          },
+          "state": "succeeded",
+          "inputArgs": {
+            "commandToVerify": "git status --short && cargo check --workspace",
+            "policy": "strict_sandbox"
+          },
+          "activeFallbackIdx": 0,
+          "outputResult": {
+            "engine": "core_engine::evaluateDestructiveCommand (LIVE)",
+            "verifiedCommand": "git status --short && cargo check --workspace",
+            "verdict": "ALLOW",
+            "allowed": true,
+            "reason": "Команда безопасна и разрешена политикой dcg",
+            "selfTestAttackBlocked": true,
+            "attackProbeVerdict": "DENY"
+          },
+          "durationMs": 1,
+          "tokensUsed": 68,
+          "blake3Checksum": "f847b7ff94698062e3d0d684978b0e5f38451268f328eae1ba53255852f95d9f"
+        },
+        {
+          "id": "node-2",
+          "sequence": 2,
+          "phase": "Phase0_SafetyAndPolicy",
+          "enabled": true,
+          "tool": {
+            "id": "secret-redact-hook",
+            "kind": "plugin",
+            "name": "PrivacyGate Secret Redaction & Egress Check",
+            "summary": "Проверяет промпт и параметры через реальный PrivacyGate (редакция ключей и контроль режима AIRGAPPED).",
+            "phase": "Phase0_SafetyAndPolicy",
+            "priorityScore": 63,
+            "factors": {
+              "semanticMatch": 12,
+              "errorSignatureMatch": 0,
+              "latencyScore": 96,
+              "tokenEfficiencyScore": 95,
+              "securityClearance": 100
+            },
+            "explanation": "Защита от утечки токенов в контекст LLM. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]",
+            "dependencies": [
+              "dcg-pretool-hook"
+            ],
+            "fallbackChain": [
+              "regex-bearer-masker"
+            ],
+            "estimatedLatencyMs": 2,
+            "estimatedOutputTokens": 70,
+            "requiresContextBudgetGuard": false
+          },
+          "state": "succeeded",
+          "inputArgs": {
+            "privacyScope": "STANDARD_CLOUD_ALLOWED",
+            "samplePayload": "Провести кинематический аудит приседания со штангой powerlifting_back_squat, обнаружить вальгусный коллапс коленей и сгенерировать неразруша"
+          },
+          "activeFallbackIdx": 0,
+          "outputResult": {
+            "engine": "core_engine::PrivacyGate + frankenstein_ts::cc-switch-redact (LIVE)",
+            "privacyScope": "STANDARD_CLOUD_ALLOWED",
+            "externalEgressBlocked": false,
+            "redactionTestPassed": true,
+            "secretsMaskedInSelfProbe": 1,
+            "samplePreview": "Провести кинематический аудит приседания со штангой powerlifting_back_squat, обнаружить вальгусный коллапс коленей и сге"
+          },
+          "durationMs": 1,
+          "tokensUsed": 86,
+          "blake3Checksum": "4ee11301f28be8f107f8f214722599f63d31362e1e1736490ded2baa3ecd9ae6"
+        },
+        {
+          "id": "node-3",
+          "sequence": 3,
+          "phase": "Phase1_DiscoveryAndContext",
+          "enabled": true,
+          "tool": {
+            "id": "semantic-memory-search",
+            "kind": "mcp_tool",
+            "name": "OmniSemanticMemory Live AST & Vector Discovery",
+            "summary": "Живой поиск по реальному индексу символов TypeScript/Rust и графу вызовов репозитория.",
+            "phase": "Phase1_DiscoveryAndContext",
+            "priorityScore": 58,
+            "factors": {
+              "semanticMatch": 12,
+              "errorSignatureMatch": 0,
+              "latencyScore": 86,
+              "tokenEfficiencyScore": 82,
+              "securityClearance": 100
+            },
+            "explanation": "Экономит до 94% токенов за счёт точечного поиска символов вместо чтения всего проекта. Итог 58/100 [Семантика 12% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]",
+            "dependencies": [
+              "secret-redact-hook"
+            ],
+            "fallbackChain": [
+              "rg-ripgrep-fast-search",
+              "fd-filename-filter"
+            ],
+            "estimatedLatencyMs": 14,
+            "estimatedOutputTokens": 380,
+            "requiresContextBudgetGuard": false
+          },
+          "state": "succeeded",
+          "inputArgs": {
+            "query": "Провести кинематический аудит приседания со штангой powerlifting_back_squat, обнаружить вальгусный коллапс коленей и сге",
+            "topK": 5
+          },
+          "activeFallbackIdx": 0,
+          "outputResult": {
+            "engine": "semantic_memory::querySemanticMemoryAndAst (LIVE)",
+            "query": "Провести кинематический аудит приседания со штангой powerlifting_back_squat, обнаружить вальгусный коллапс коленей и сге",
+            "indexDocsTotal": 101,
+            "indexSymbolsTotal": 394,
+            "retrievalMs": 18.31,
+            "topMatches": [
+              {
+                "id": "skill:skills/52-allsports-refine-motion/SKILL.md",
+                "title": "AllSports 3D Biomechanics & Motion Refinement (Booca All Sports)",
+                "kind": "skill",
+                "score": 0.082,
+                "filePath": "skills/52-allsports-refine-motion/SKILL.md"
+              },
+              {
+                "id": "skill:skills/37-medical-literature-audit/SKILL.md",
+                "title": "SKILL 37: medical-literature-audit",
+                "kind": "skill",
+                "score": 0.081,
+                "filePath": "skills/37-medical-literature-audit/SKILL.md"
+              },
+              {
+                "id": "skill:skills/18-security-redteam-audit/SKILL.md",
+                "title": "SKILL 18: security-redteam-audit",
+                "kind": "skill",
+                "score": 0.081,
+                "filePath": "skills/18-security-redteam-audit/SKILL.md"
+              },
+              {
+                "id": "research:res-1798687694246-89c83c31",
+                "title": "Rust BLAKE3 CAS rollback architecture",
+                "kind": "research",
+                "score": 0.07,
+                "filePath": ".omni/research/res-1798687694246-89c83c31.md"
+              },
+              {
+                "id": "research:res-1798687767071-89c83c31",
+                "title": "Rust BLAKE3 CAS rollback architecture",
+                "kind": "research",
+                "score": 0.07,
+                "filePath": ".omni/research/res-1798687767071-89c83c31.md"
+              }
+            ],
+            "relatedSymbols": []
+          },
+          "durationMs": 19,
+          "tokensUsed": 312,
+          "blake3Checksum": "05e22fd19828bd1b254f59beb2943fc7f4bd551b159b524a07f7b6adbc5deae2"
+        },
+        {
+          "id": "node-4",
+          "sequence": 4,
+          "phase": "Phase2_CoreExecution",
+          "enabled": true,
+          "tool": {
+            "id": "omni_allsports_biomechanics_audit",
+            "kind": "mcp_tool",
+            "name": "AllSports MuJoCo Kinematic & Safety Auditor",
+            "summary": "Реальный вызов auditMotionBiomechanics по 25 мышечным группам и 90 научным исследованиям.",
+            "phase": "Phase2_CoreExecution",
+            "priorityScore": 100,
+            "factors": {
+              "semanticMatch": 82,
+              "errorSignatureMatch": 35,
+              "latencyScore": 86,
+              "tokenEfficiencyScore": 82,
+              "securityClearance": 100
+            },
+            "explanation": "Профильный биомеханический расчёт. Итог 100/100 [Семантика 82% · Ошибки +35 · Скорость 86% · Токены 82% · Безопасность 100%]",
+            "dependencies": [
+              "semantic-memory-search"
+            ],
+            "fallbackChain": [
+              "heuristic-joint-angle-estimator",
+              "static-kinematic-table"
+            ],
+            "estimatedLatencyMs": 18,
+            "estimatedOutputTokens": 540,
+            "requiresContextBudgetGuard": false
+          },
+          "state": "succeeded",
+          "inputArgs": {
+            "motionId": "powerlifting_back_squat"
+          },
+          "activeFallbackIdx": 0,
+          "outputResult": {
+            "engine": "allsports_biomechanics::auditMotionBiomechanics (LIVE)",
+            "catalogScope": "1678 sports, 1928 movements, 25 bilateral muscles",
+            "motionId": "powerlifting_back_squat",
+            "sportRu": "Пауэрлифтинг и тяжёлая атлетика",
+            "overallSafetyScore": 94,
+            "isSafe": true,
+            "isStudyBacked": true,
+            "citationTitle": "A three-dimensional biomechanical analysis of the squat during varying stance widths and foot angles",
+            "risksCount": 0,
+            "risksDetected": [],
+            "peakMuscleLoads": [
+              {
+                "muscleId": "quadriceps_vasti",
+                "nameRu": "Широкие мышцы бедра (медиалис/латералис)",
+                "maxPercent": 96,
+                "atPhase": "Нижняя мёртвая точка: параллель и ниже"
+              },
+              {
+                "muscleId": "gluteus_maximus",
+                "nameRu": "Большая ягодичная мышца",
+                "maxPercent": 95,
+                "atPhase": "Концентрический подъём: мощный толчок"
+              },
+              {
+                "muscleId": "quadriceps_rectus_femoris",
+                "nameRu": "Прямая мышца бедра (квадрицепс)",
+                "maxPercent": 88,
+                "atPhase": "Концентрический подъём: мощный толчок"
+              },
+              {
+                "muscleId": "erector_spinae",
+                "nameRu": "Разгибатели позвоночника",
+                "maxPercent": 86,
+                "atPhase": "Концентрический подъём: мощный толчок"
+              },
+              {
+                "muscleId": "adductors",
+                "nameRu": "Приводящие мышцы бедра",
+                "maxPercent": 84,
+                "atPhase": "Нижняя мёртвая точка: параллель и ниже"
+              }
+            ]
+          },
+          "durationMs": 1,
+          "tokensUsed": 285,
+          "blake3Checksum": "01d870a102ef9498ab15586d1f5486adb5b383ef1f94cd4b77053e93f11f55d3"
+        },
+        {
+          "id": "node-5",
+          "sequence": 5,
+          "phase": "Phase3_VerificationAndImpact",
+          "enabled": true,
+          "tool": {
+            "id": "test_impact_analysis_engine",
+            "kind": "mcp_tool",
+            "name": "OmniTestImpact Live Dependency Graph Auditor",
+            "summary": "Реально строит обратный граф импортов TypeScript через analyzeAndRunTestImpact и определяет затронутые тесты.",
+            "phase": "Phase3_VerificationAndImpact",
+            "priorityScore": 74,
+            "factors": {
+              "semanticMatch": 52,
+              "errorSignatureMatch": 0,
+              "latencyScore": 86,
+              "tokenEfficiencyScore": 82,
+              "securityClearance": 100
+            },
+            "explanation": "Запускает только затронутые тестами модули вместо полного прогона. Итог 74/100 [Семантика 52% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]",
+            "dependencies": [
+              "omni_allsports_biomechanics_audit"
+            ],
+            "fallbackChain": [
+              "node-test-runner"
+            ],
+            "estimatedLatencyMs": 28,
+            "estimatedOutputTokens": 320,
+            "requiresContextBudgetGuard": false
+          },
+          "state": "succeeded",
+          "inputArgs": {
+            "changedPath": "src/engine/allsports_biomechanics.ts"
+          },
+          "activeFallbackIdx": 0,
+          "outputResult": {
+            "engine": "native_toolkit::analyzeAndRunTestImpact (LIVE)",
+            "changedPath": "src/engine/allsports_biomechanics.ts",
+            "graphNodesScanned": 35,
+            "directDependents": [
+              "src/components/AllSportsAnatomyViewer.tsx",
+              "src/components/AllSportsStudioView.tsx",
+              "src/engine/agent_orchestrator.ts",
+              "src/engine/omni_engines.test.ts",
+              "src/components/StudioScienceView.tsx",
+              "src/components/AgentOrchestratorView.tsx",
+              "src/App.tsx",
+              "src/main.tsx"
+            ],
+            "affectedTestFiles": [
+              "src/engine/omni_engines.test.ts"
+            ],
+            "recommendedCommand": "npx --yes tsx --test src/engine/omni_engines.test.ts"
+          },
+          "durationMs": 19,
+          "tokensUsed": 138,
+          "blake3Checksum": "80f774291ab5f1d58e121a04b250e8f4117c1c7a4de9079fee643c1775504bbb"
+        },
+        {
+          "id": "node-6",
+          "sequence": 6,
+          "phase": "Phase4_CommitAndSeal",
+          "enabled": true,
+          "tool": {
+            "id": "allsports_edits_json_generator",
+            "kind": "frankenstein",
+            "name": "Booca Non-Destructive edits.json Diff & Disk Writer",
+            "summary": "Генерирует канонический diff кинематических углов с BLAKE3 подписью и реально сохраняет в .omni/studio/my/.",
+            "phase": "Phase4_CommitAndSeal",
+            "priorityScore": 96,
+            "factors": {
+              "semanticMatch": 100,
+              "errorSignatureMatch": 0,
+              "latencyScore": 86,
+              "tokenEfficiencyScore": 95,
+              "securityClearance": 100
+            },
+            "explanation": "Неразрушающий формат коррекции 3D-модели. Итог 96/100 [Семантика 100% · Ошибки +0 · Скорость 86% · Токены 95% · Безопасность 100%]",
+            "dependencies": [
+              "test_impact_analysis_engine"
+            ],
+            "fallbackChain": [
+              "in-memory-edits-preview"
+            ],
+            "estimatedLatencyMs": 9,
+            "estimatedOutputTokens": 260,
+            "requiresContextBudgetGuard": false
+          },
+          "state": "succeeded",
+          "inputArgs": {
+            "motionId": "powerlifting_back_squat",
+            "kneeValgusCorrectionDeg": 4,
+            "stanceWidthCm": 5
+          },
+          "activeFallbackIdx": 0,
+          "outputResult": {
+            "engine": "allsports_biomechanics::generateBoocaEditsDiff (LIVE DISK WRITE)",
+            "motionId": "powerlifting_back_squat",
+            "resultingAuditScore": 94,
+            "blake3Hash": "b9c13fbc700f8e12f70ab783886aeba1bf1d4d9d4879c2fdf44ca031811760d0",
+            "savedCasPath": ".omni/studio/my/powerlifting_back_squat/edits.json",
+            "editsApplied": 2
+          },
+          "durationMs": 1,
+          "tokensUsed": 76,
+          "blake3Checksum": "6e26b13ca5ae89dc125227bfdd4cfd36be270a03866c3b214460095369f5e26f"
+        }
+      ],
+      "coderDirectives": {
+        "claude_code": "# OmniAgents Autonomous Execution Directive — Claude Code (CLAUDE.md)\nДомен задачи: AllSports 3D Биомеханика и Кинематика\nПрофиль политики: Сбалансированный (Standard)\nАктивированные навыки SkillRouter v2: api-contract-mocking, security-redteam-audit, cross-model-reviewer, token-context-hygiene, root-cause-debugger\n\n## Строгий топологический порядок вызова инструментов (Фазы 0 -> 4):\n\n  1. [Фаза 0_SafetyAndPolicy] DCG Pre-Tool Interceptor & Sandbox Filter (`dcg-pretool-hook`, приоритет 63/100)\n     Зачем: Обязательная Фаза 0. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]\n     Резервный путь: in-memory-path-validator -> read-only-fs-fence\n\n  2. [Фаза 0_SafetyAndPolicy] PrivacyGate Secret Redaction & Egress Check (`secret-redact-hook`, приоритет 63/100)\n     Зачем: Защита от утечки токенов в контекст LLM. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]\n     Резервный путь: regex-bearer-masker\n\n  3. [Фаза 1_DiscoveryAndContext] OmniSemanticMemory Live AST & Vector Discovery (`semantic-memory-search`, приоритет 58/100)\n     Зачем: Экономит до 94% токенов за счёт точечного поиска символов вместо чтения всего проекта. Итог 58/100 [Семантика 12% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: rg-ripgrep-fast-search -> fd-filename-filter\n\n  4. [Фаза 2_CoreExecution] AllSports MuJoCo Kinematic & Safety Auditor (`omni_allsports_biomechanics_audit`, приоритет 100/100)\n     Зачем: Профильный биомеханический расчёт. Итог 100/100 [Семантика 82% · Ошибки +35 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: heuristic-joint-angle-estimator -> static-kinematic-table\n\n  5. [Фаза 3_VerificationAndImpact] OmniTestImpact Live Dependency Graph Auditor (`test_impact_analysis_engine`, приоритет 74/100)\n     Зачем: Запускает только затронутые тестами модули вместо полного прогона. Итог 74/100 [Семантика 52% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: node-test-runner\n\n  6. [Фаза 4_CommitAndSeal] Booca Non-Destructive edits.json Diff & Disk Writer (`allsports_edits_json_generator`, приоритет 96/100)\n     Зачем: Неразрушающий формат коррекции 3D-модели. Итог 96/100 [Семантика 100% · Ошибки +0 · Скорость 86% · Токены 95% · Безопасность 100%]\n     Резервный путь: in-memory-edits-preview\n\n## Обязательные правила исполнения агентом:\n1. Выполнять фазы строго последовательно (Фаза 0 -> Фаза 1 -> Фаза 2 -> Фаза 3 -> Фаза 4).\n2. Фаза 0 (DCG + PrivacyGate) обязательна до чтения файлов, запуска команд и сетевых запросов.\n3. При ошибке или таймауте первичного инструмента мгновенно переключаться на первый элемент fallbackChain.\n4. Сохранять BLAKE3 контрольную сумму вывода каждого шага для формирования Merkle Root отчёта.",
+        "cursor": "# OmniAgents Autonomous Execution Directive — Cursor (.cursor/rules/omni-orchestrator.mdc)\nДомен задачи: AllSports 3D Биомеханика и Кинематика\nПрофиль политики: Сбалансированный (Standard)\nАктивированные навыки SkillRouter v2: api-contract-mocking, security-redteam-audit, cross-model-reviewer, token-context-hygiene, root-cause-debugger\n\n## Строгий топологический порядок вызова инструментов (Фазы 0 -> 4):\n\n  1. [Фаза 0_SafetyAndPolicy] DCG Pre-Tool Interceptor & Sandbox Filter (`dcg-pretool-hook`, приоритет 63/100)\n     Зачем: Обязательная Фаза 0. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]\n     Резервный путь: in-memory-path-validator -> read-only-fs-fence\n\n  2. [Фаза 0_SafetyAndPolicy] PrivacyGate Secret Redaction & Egress Check (`secret-redact-hook`, приоритет 63/100)\n     Зачем: Защита от утечки токенов в контекст LLM. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]\n     Резервный путь: regex-bearer-masker\n\n  3. [Фаза 1_DiscoveryAndContext] OmniSemanticMemory Live AST & Vector Discovery (`semantic-memory-search`, приоритет 58/100)\n     Зачем: Экономит до 94% токенов за счёт точечного поиска символов вместо чтения всего проекта. Итог 58/100 [Семантика 12% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: rg-ripgrep-fast-search -> fd-filename-filter\n\n  4. [Фаза 2_CoreExecution] AllSports MuJoCo Kinematic & Safety Auditor (`omni_allsports_biomechanics_audit`, приоритет 100/100)\n     Зачем: Профильный биомеханический расчёт. Итог 100/100 [Семантика 82% · Ошибки +35 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: heuristic-joint-angle-estimator -> static-kinematic-table\n\n  5. [Фаза 3_VerificationAndImpact] OmniTestImpact Live Dependency Graph Auditor (`test_impact_analysis_engine`, приоритет 74/100)\n     Зачем: Запускает только затронутые тестами модули вместо полного прогона. Итог 74/100 [Семантика 52% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: node-test-runner\n\n  6. [Фаза 4_CommitAndSeal] Booca Non-Destructive edits.json Diff & Disk Writer (`allsports_edits_json_generator`, приоритет 96/100)\n     Зачем: Неразрушающий формат коррекции 3D-модели. Итог 96/100 [Семантика 100% · Ошибки +0 · Скорость 86% · Токены 95% · Безопасность 100%]\n     Резервный путь: in-memory-edits-preview\n\n## Обязательные правила исполнения агентом:\n1. Выполнять фазы строго последовательно (Фаза 0 -> Фаза 1 -> Фаза 2 -> Фаза 3 -> Фаза 4).\n2. Фаза 0 (DCG + PrivacyGate) обязательна до чтения файлов, запуска команд и сетевых запросов.\n3. При ошибке или таймауте первичного инструмента мгновенно переключаться на первый элемент fallbackChain.\n4. Сохранять BLAKE3 контрольную сумму вывода каждого шага для формирования Merkle Root отчёта.",
+        "windsurf": "# OmniAgents Autonomous Execution Directive — Windsurf (.windsurfrules)\nДомен задачи: AllSports 3D Биомеханика и Кинематика\nПрофиль политики: Сбалансированный (Standard)\nАктивированные навыки SkillRouter v2: api-contract-mocking, security-redteam-audit, cross-model-reviewer, token-context-hygiene, root-cause-debugger\n\n## Строгий топологический порядок вызова инструментов (Фазы 0 -> 4):\n\n  1. [Фаза 0_SafetyAndPolicy] DCG Pre-Tool Interceptor & Sandbox Filter (`dcg-pretool-hook`, приоритет 63/100)\n     Зачем: Обязательная Фаза 0. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]\n     Резервный путь: in-memory-path-validator -> read-only-fs-fence\n\n  2. [Фаза 0_SafetyAndPolicy] PrivacyGate Secret Redaction & Egress Check (`secret-redact-hook`, приоритет 63/100)\n     Зачем: Защита от утечки токенов в контекст LLM. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]\n     Резервный путь: regex-bearer-masker\n\n  3. [Фаза 1_DiscoveryAndContext] OmniSemanticMemory Live AST & Vector Discovery (`semantic-memory-search`, приоритет 58/100)\n     Зачем: Экономит до 94% токенов за счёт точечного поиска символов вместо чтения всего проекта. Итог 58/100 [Семантика 12% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: rg-ripgrep-fast-search -> fd-filename-filter\n\n  4. [Фаза 2_CoreExecution] AllSports MuJoCo Kinematic & Safety Auditor (`omni_allsports_biomechanics_audit`, приоритет 100/100)\n     Зачем: Профильный биомеханический расчёт. Итог 100/100 [Семантика 82% · Ошибки +35 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: heuristic-joint-angle-estimator -> static-kinematic-table\n\n  5. [Фаза 3_VerificationAndImpact] OmniTestImpact Live Dependency Graph Auditor (`test_impact_analysis_engine`, приоритет 74/100)\n     Зачем: Запускает только затронутые тестами модули вместо полного прогона. Итог 74/100 [Семантика 52% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: node-test-runner\n\n  6. [Фаза 4_CommitAndSeal] Booca Non-Destructive edits.json Diff & Disk Writer (`allsports_edits_json_generator`, приоритет 96/100)\n     Зачем: Неразрушающий формат коррекции 3D-модели. Итог 96/100 [Семантика 100% · Ошибки +0 · Скорость 86% · Токены 95% · Безопасность 100%]\n     Резервный путь: in-memory-edits-preview\n\n## Обязательные правила исполнения агентом:\n1. Выполнять фазы строго последовательно (Фаза 0 -> Фаза 1 -> Фаза 2 -> Фаза 3 -> Фаза 4).\n2. Фаза 0 (DCG + PrivacyGate) обязательна до чтения файлов, запуска команд и сетевых запросов.\n3. При ошибке или таймауте первичного инструмента мгновенно переключаться на первый элемент fallbackChain.\n4. Сохранять BLAKE3 контрольную сумму вывода каждого шага для формирования Merkle Root отчёта.",
+        "antigravity": "# OmniAgents Autonomous Execution Directive — Antigravity (.antigravity/rules/orchestrator.md)\nДомен задачи: AllSports 3D Биомеханика и Кинематика\nПрофиль политики: Сбалансированный (Standard)\nАктивированные навыки SkillRouter v2: api-contract-mocking, security-redteam-audit, cross-model-reviewer, token-context-hygiene, root-cause-debugger\n\n## Строгий топологический порядок вызова инструментов (Фазы 0 -> 4):\n\n  1. [Фаза 0_SafetyAndPolicy] DCG Pre-Tool Interceptor & Sandbox Filter (`dcg-pretool-hook`, приоритет 63/100)\n     Зачем: Обязательная Фаза 0. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]\n     Резервный путь: in-memory-path-validator -> read-only-fs-fence\n\n  2. [Фаза 0_SafetyAndPolicy] PrivacyGate Secret Redaction & Egress Check (`secret-redact-hook`, приоритет 63/100)\n     Зачем: Защита от утечки токенов в контекст LLM. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]\n     Резервный путь: regex-bearer-masker\n\n  3. [Фаза 1_DiscoveryAndContext] OmniSemanticMemory Live AST & Vector Discovery (`semantic-memory-search`, приоритет 58/100)\n     Зачем: Экономит до 94% токенов за счёт точечного поиска символов вместо чтения всего проекта. Итог 58/100 [Семантика 12% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: rg-ripgrep-fast-search -> fd-filename-filter\n\n  4. [Фаза 2_CoreExecution] AllSports MuJoCo Kinematic & Safety Auditor (`omni_allsports_biomechanics_audit`, приоритет 100/100)\n     Зачем: Профильный биомеханический расчёт. Итог 100/100 [Семантика 82% · Ошибки +35 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: heuristic-joint-angle-estimator -> static-kinematic-table\n\n  5. [Фаза 3_VerificationAndImpact] OmniTestImpact Live Dependency Graph Auditor (`test_impact_analysis_engine`, приоритет 74/100)\n     Зачем: Запускает только затронутые тестами модули вместо полного прогона. Итог 74/100 [Семантика 52% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: node-test-runner\n\n  6. [Фаза 4_CommitAndSeal] Booca Non-Destructive edits.json Diff & Disk Writer (`allsports_edits_json_generator`, приоритет 96/100)\n     Зачем: Неразрушающий формат коррекции 3D-модели. Итог 96/100 [Семантика 100% · Ошибки +0 · Скорость 86% · Токены 95% · Безопасность 100%]\n     Резервный путь: in-memory-edits-preview\n\n## Обязательные правила исполнения агентом:\n1. Выполнять фазы строго последовательно (Фаза 0 -> Фаза 1 -> Фаза 2 -> Фаза 3 -> Фаза 4).\n2. Фаза 0 (DCG + PrivacyGate) обязательна до чтения файлов, запуска команд и сетевых запросов.\n3. При ошибке или таймауте первичного инструмента мгновенно переключаться на первый элемент fallbackChain.\n4. Сохранять BLAKE3 контрольную сумму вывода каждого шага для формирования Merkle Root отчёта.",
+        "codex": "# OmniAgents Autonomous Execution Directive — OpenAI Codex CLI (AGENTS.md)\nДомен задачи: AllSports 3D Биомеханика и Кинематика\nПрофиль политики: Сбалансированный (Standard)\nАктивированные навыки SkillRouter v2: api-contract-mocking, security-redteam-audit, cross-model-reviewer, token-context-hygiene, root-cause-debugger\n\n## Строгий топологический порядок вызова инструментов (Фазы 0 -> 4):\n\n  1. [Фаза 0_SafetyAndPolicy] DCG Pre-Tool Interceptor & Sandbox Filter (`dcg-pretool-hook`, приоритет 63/100)\n     Зачем: Обязательная Фаза 0. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]\n     Резервный путь: in-memory-path-validator -> read-only-fs-fence\n\n  2. [Фаза 0_SafetyAndPolicy] PrivacyGate Secret Redaction & Egress Check (`secret-redact-hook`, приоритет 63/100)\n     Зачем: Защита от утечки токенов в контекст LLM. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]\n     Резервный путь: regex-bearer-masker\n\n  3. [Фаза 1_DiscoveryAndContext] OmniSemanticMemory Live AST & Vector Discovery (`semantic-memory-search`, приоритет 58/100)\n     Зачем: Экономит до 94% токенов за счёт точечного поиска символов вместо чтения всего проекта. Итог 58/100 [Семантика 12% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: rg-ripgrep-fast-search -> fd-filename-filter\n\n  4. [Фаза 2_CoreExecution] AllSports MuJoCo Kinematic & Safety Auditor (`omni_allsports_biomechanics_audit`, приоритет 100/100)\n     Зачем: Профильный биомеханический расчёт. Итог 100/100 [Семантика 82% · Ошибки +35 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: heuristic-joint-angle-estimator -> static-kinematic-table\n\n  5. [Фаза 3_VerificationAndImpact] OmniTestImpact Live Dependency Graph Auditor (`test_impact_analysis_engine`, приоритет 74/100)\n     Зачем: Запускает только затронутые тестами модули вместо полного прогона. Итог 74/100 [Семантика 52% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: node-test-runner\n\n  6. [Фаза 4_CommitAndSeal] Booca Non-Destructive edits.json Diff & Disk Writer (`allsports_edits_json_generator`, приоритет 96/100)\n     Зачем: Неразрушающий формат коррекции 3D-модели. Итог 96/100 [Семантика 100% · Ошибки +0 · Скорость 86% · Токены 95% · Безопасность 100%]\n     Резервный путь: in-memory-edits-preview\n\n## Обязательные правила исполнения агентом:\n1. Выполнять фазы строго последовательно (Фаза 0 -> Фаза 1 -> Фаза 2 -> Фаза 3 -> Фаза 4).\n2. Фаза 0 (DCG + PrivacyGate) обязательна до чтения файлов, запуска команд и сетевых запросов.\n3. При ошибке или таймауте первичного инструмента мгновенно переключаться на первый элемент fallbackChain.\n4. Сохранять BLAKE3 контрольную сумму вывода каждого шага для формирования Merkle Root отчёта.",
+        "opencode": "# OmniAgents Autonomous Execution Directive — OpenCode (opencode.json / rules)\nДомен задачи: AllSports 3D Биомеханика и Кинематика\nПрофиль политики: Сбалансированный (Standard)\nАктивированные навыки SkillRouter v2: api-contract-mocking, security-redteam-audit, cross-model-reviewer, token-context-hygiene, root-cause-debugger\n\n## Строгий топологический порядок вызова инструментов (Фазы 0 -> 4):\n\n  1. [Фаза 0_SafetyAndPolicy] DCG Pre-Tool Interceptor & Sandbox Filter (`dcg-pretool-hook`, приоритет 63/100)\n     Зачем: Обязательная Фаза 0. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]\n     Резервный путь: in-memory-path-validator -> read-only-fs-fence\n\n  2. [Фаза 0_SafetyAndPolicy] PrivacyGate Secret Redaction & Egress Check (`secret-redact-hook`, приоритет 63/100)\n     Зачем: Защита от утечки токенов в контекст LLM. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]\n     Резервный путь: regex-bearer-masker\n\n  3. [Фаза 1_DiscoveryAndContext] OmniSemanticMemory Live AST & Vector Discovery (`semantic-memory-search`, приоритет 58/100)\n     Зачем: Экономит до 94% токенов за счёт точечного поиска символов вместо чтения всего проекта. Итог 58/100 [Семантика 12% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: rg-ripgrep-fast-search -> fd-filename-filter\n\n  4. [Фаза 2_CoreExecution] AllSports MuJoCo Kinematic & Safety Auditor (`omni_allsports_biomechanics_audit`, приоритет 100/100)\n     Зачем: Профильный биомеханический расчёт. Итог 100/100 [Семантика 82% · Ошибки +35 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: heuristic-joint-angle-estimator -> static-kinematic-table\n\n  5. [Фаза 3_VerificationAndImpact] OmniTestImpact Live Dependency Graph Auditor (`test_impact_analysis_engine`, приоритет 74/100)\n     Зачем: Запускает только затронутые тестами модули вместо полного прогона. Итог 74/100 [Семантика 52% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: node-test-runner\n\n  6. [Фаза 4_CommitAndSeal] Booca Non-Destructive edits.json Diff & Disk Writer (`allsports_edits_json_generator`, приоритет 96/100)\n     Зачем: Неразрушающий формат коррекции 3D-модели. Итог 96/100 [Семантика 100% · Ошибки +0 · Скорость 86% · Токены 95% · Безопасность 100%]\n     Резервный путь: in-memory-edits-preview\n\n## Обязательные правила исполнения агентом:\n1. Выполнять фазы строго последовательно (Фаза 0 -> Фаза 1 -> Фаза 2 -> Фаза 3 -> Фаза 4).\n2. Фаза 0 (DCG + PrivacyGate) обязательна до чтения файлов, запуска команд и сетевых запросов.\n3. При ошибке или таймауте первичного инструмента мгновенно переключаться на первый элемент fallbackChain.\n4. Сохранять BLAKE3 контрольную сумму вывода каждого шага для формирования Merkle Root отчёта.",
+        "omnicoder": "# OmniAgents Autonomous Execution Directive — OmniCoder Native Swarm\nДомен задачи: AllSports 3D Биомеханика и Кинематика\nПрофиль политики: Сбалансированный (Standard)\nАктивированные навыки SkillRouter v2: api-contract-mocking, security-redteam-audit, cross-model-reviewer, token-context-hygiene, root-cause-debugger\n\n## Строгий топологический порядок вызова инструментов (Фазы 0 -> 4):\n\n  1. [Фаза 0_SafetyAndPolicy] DCG Pre-Tool Interceptor & Sandbox Filter (`dcg-pretool-hook`, приоритет 63/100)\n     Зачем: Обязательная Фаза 0. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]\n     Резервный путь: in-memory-path-validator -> read-only-fs-fence\n\n  2. [Фаза 0_SafetyAndPolicy] PrivacyGate Secret Redaction & Egress Check (`secret-redact-hook`, приоритет 63/100)\n     Зачем: Защита от утечки токенов в контекст LLM. Итог 63/100 [Семантика 12% · Ошибки +0 · Скорость 96% · Токены 95% · Безопасность 100%]\n     Резервный путь: regex-bearer-masker\n\n  3. [Фаза 1_DiscoveryAndContext] OmniSemanticMemory Live AST & Vector Discovery (`semantic-memory-search`, приоритет 58/100)\n     Зачем: Экономит до 94% токенов за счёт точечного поиска символов вместо чтения всего проекта. Итог 58/100 [Семантика 12% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: rg-ripgrep-fast-search -> fd-filename-filter\n\n  4. [Фаза 2_CoreExecution] AllSports MuJoCo Kinematic & Safety Auditor (`omni_allsports_biomechanics_audit`, приоритет 100/100)\n     Зачем: Профильный биомеханический расчёт. Итог 100/100 [Семантика 82% · Ошибки +35 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: heuristic-joint-angle-estimator -> static-kinematic-table\n\n  5. [Фаза 3_VerificationAndImpact] OmniTestImpact Live Dependency Graph Auditor (`test_impact_analysis_engine`, приоритет 74/100)\n     Зачем: Запускает только затронутые тестами модули вместо полного прогона. Итог 74/100 [Семантика 52% · Ошибки +0 · Скорость 86% · Токены 82% · Безопасность 100%]\n     Резервный путь: node-test-runner\n\n  6. [Фаза 4_CommitAndSeal] Booca Non-Destructive edits.json Diff & Disk Writer (`allsports_edits_json_generator`, приоритет 96/100)\n     Зачем: Неразрушающий формат коррекции 3D-модели. Итог 96/100 [Семантика 100% · Ошибки +0 · Скорость 86% · Токены 95% · Безопасность 100%]\n     Резервный путь: in-memory-edits-preview\n\n## Обязательные правила исполнения агентом:\n1. Выполнять фазы строго последовательно (Фаза 0 -> Фаза 1 -> Фаза 2 -> Фаза 3 -> Фаза 4).\n2. Фаза 0 (DCG + PrivacyGate) обязательна до чтения файлов, запуска команд и сетевых запросов.\n3. При ошибке или таймауте первичного инструмента мгновенно переключаться на первый элемент fallbackChain.\n4. Сохранять BLAKE3 контрольную сумму вывода каждого шага для формирования Merkle Root отчёта."
+      },
+      "createdAt": "2026-12-31T08:45:03.905Z",
+      "merkleRootBlake3": "3bd6732d35d9adf8cf9d79be1678d5e0393b9a56777dd741c9074ebbe0e87a97"
+    }
+  }
+]

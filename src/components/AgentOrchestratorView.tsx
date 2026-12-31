@@ -1,0 +1,1523 @@
+import React, { useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowDown,
+  Blocks,
+  CheckCircle2,
+  Copy,
+  Download,
+  Eye,
+  FileCode2,
+  Flame,
+  History,
+  Layers,
+  Play,
+  Plus,
+  RotateCcw,
+  Save,
+  ShieldAlert,
+  ShieldCheck,
+  Sliders,
+  Sparkles,
+  Trash2,
+  Zap,
+} from 'lucide-react';
+import { apiDelete, apiGet, apiPost, type OmniAppState } from '../api/client';
+import { ExplainDisclosure } from './ExplainDisclosure';
+import type {
+  OrchestrationDAG,
+  OrchestrationPhase,
+  OrchestrationStepNode,
+  OrchestratorPolicyProfile,
+  OrchestratorPolicyProfileId,
+  PersistedOrchestratorRun,
+  PresetOrchestrationRecipe,
+  PriorityWeights,
+} from '../engine/agent_orchestrator';
+import type { WorkspaceAutoSenseReport } from '../engine/workspace_inspector';
+
+interface Props {
+  state: OmniAppState;
+  onRefresh: () => Promise<void>;
+  onNavigateTab?: (tab: string) => void;
+  onDispatchToFleet?: (prompt: string) => void;
+  onOpenDiskInspector?: (dir?: string) => void;
+  initialPrompt?: string;
+}
+
+interface ZeroStubReport {
+  certifiedZeroStubs: boolean;
+  auditedAt: string;
+  totalFranksChecked: number;
+  passedFranksCount: number;
+  totalSkillsChecked: number;
+  totalMcpsChecked: number;
+  diskSkillFoldersFound: number;
+  diskPatchesFound: number;
+  catalogCoveragePct: number;
+  merkleAuditDigest: string;
+  verifications: Array<{ target: string; contour: string; status: 'ACTIVE' | 'ERROR'; detail: string }>;
+}
+
+const DEFAULT_WEIGHTS: PriorityWeights = {
+  semantic: 0.4,
+  errorBoost: 1.0,
+  latency: 0.2,
+  tokenEconomy: 0.2,
+  security: 0.2,
+};
+
+export const AgentOrchestratorView: React.FC<Props> = ({
+  state,
+  onRefresh,
+  onNavigateTab,
+  onDispatchToFleet,
+  onOpenDiskInspector,
+  initialPrompt,
+}) => {
+  const [prompt, setPrompt] = useState(
+    initialPrompt?.trim() ||
+      'Провести кинематический аудит приседания со штангой powerlifting_back_squat, обнаружить вальгусный коллапс коленей и сгенерировать неразрушающий diff edits.json с коррекцией на 4 градуса.',
+  );
+  const [errorSignatureInput, setErrorSignatureInput] = useState('');
+  const [selectedCoder, setSelectedCoder] = useState('claude_code');
+  const [policyProfile, setPolicyProfile] = useState<OrchestratorPolicyProfileId>('balanced_standard');
+  const [profiles, setProfiles] = useState<OrchestratorPolicyProfile[]>([]);
+  const [weights, setWeights] = useState<PriorityWeights>(DEFAULT_WEIGHTS);
+  const [showWeightsPanel, setShowWeightsPanel] = useState(false);
+
+  const [presets, setPresets] = useState<PresetOrchestrationRecipe[]>([]);
+  const [activeRecipeId, setActiveRecipeId] = useState<string>('allsports-3d-valgus-refine');
+  const [dag, setDag] = useState<OrchestrationDAG | null>(null);
+  const [runsHistory, setRunsHistory] = useState<PersistedOrchestratorRun[]>([]);
+  const [workspaceSubTab, setWorkspaceSubTab] = useState<'dag' | 'decisions' | 'history'>('dag');
+
+  const [loading, setLoading] = useState(false);
+  const [executingAll, setExecutingAll] = useState(false);
+  const [executingStepIdx, setExecutingStepIdx] = useState<number | null>(null);
+  const [streamingStepId, setStreamingStepId] = useState<string | null>(null);
+  const [inspectedNodeId, setInspectedNodeId] = useState<string | null>(null);
+  const [argsDraft, setArgsDraft] = useState<string>('');
+  const [argsDirty, setArgsDirty] = useState(false);
+
+  // Inject custom skill/MCP into DAG
+  const [showInjectForm, setShowInjectForm] = useState(false);
+  const [injectKind, setInjectKind] = useState<'skill' | 'mcp_tool'>('skill');
+  const [injectTargetId, setInjectTargetId] = useState<string>('');
+  const [injectPhase, setInjectPhase] = useState<OrchestrationPhase>('Phase2_CoreExecution');
+
+  // Real Workspace Auto-Sense Probe
+  const [autoSense, setAutoSense] = useState<WorkspaceAutoSenseReport | null>(null);
+  const [autoSenseLoading, setAutoSenseLoading] = useState(false);
+
+  const [showDirective, setShowDirective] = useState(false);
+  const [copiedDirective, setCopiedDirective] = useState(false);
+  const [zeroStubAudit, setZeroStubAudit] = useState<ZeroStubReport | null>(null);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadRunsHistory = async () => {
+    try {
+      const res = await apiGet<{ runs: PersistedOrchestratorRun[] }>('/api/orchestrator/runs');
+      setRunsHistory(res.runs ?? []);
+    } catch {
+      // ignore transient error
+    }
+  };
+
+  useEffect(() => {
+    void loadRunsHistory();
+    apiGet<{ presets: PresetOrchestrationRecipe[]; profiles: OrchestratorPolicyProfile[] }>('/api/orchestrator/presets')
+      .then((res) => {
+        setPresets(res.presets);
+        setProfiles(res.profiles ?? []);
+        if (initialPrompt?.trim()) {
+          setPrompt(initialPrompt.trim());
+          void handleGenerateDAG(initialPrompt.trim(), selectedCoder, policyProfile, weights);
+        } else if (res.presets.length > 0) {
+          const first = res.presets[0];
+          setActiveRecipeId(first.id);
+          setPrompt(first.prompt);
+          setSelectedCoder(first.targetCoder);
+          setPolicyProfile(first.recommendedProfile);
+          void handleGenerateDAG(first.prompt, first.targetCoder, first.recommendedProfile);
+        }
+      })
+      .catch((err) => setError((err as Error).message));
+  }, [initialPrompt]);
+
+  const inspectedNode = dag?.nodes.find((n) => n.id === inspectedNodeId) ?? dag?.nodes[0];
+
+  useEffect(() => {
+    if (inspectedNode) {
+      setArgsDraft(JSON.stringify(inspectedNode.inputArgs, null, 2));
+      setArgsDirty(false);
+    }
+  }, [inspectedNode?.id]);
+
+  const handleSelectPreset = (preset: PresetOrchestrationRecipe) => {
+    setActiveRecipeId(preset.id);
+    setPrompt(preset.prompt);
+    setSelectedCoder(preset.targetCoder);
+    setPolicyProfile(preset.recommendedProfile);
+    const prof = profiles.find((p) => p.id === preset.recommendedProfile);
+    if (prof) setWeights(prof.weights);
+    void handleGenerateDAG(preset.prompt, preset.targetCoder, preset.recommendedProfile, prof?.weights);
+  };
+
+  const handleSelectProfile = (nextProfileId: OrchestratorPolicyProfileId) => {
+    setPolicyProfile(nextProfileId);
+    const prof = profiles.find((p) => p.id === nextProfileId);
+    const nextWeights = prof?.weights ?? weights;
+    setWeights(nextWeights);
+    void handleGenerateDAG(prompt, selectedCoder, nextProfileId, nextWeights);
+  };
+
+  const handleGenerateDAG = async (
+    promptText = prompt,
+    coder = selectedCoder,
+    profileId = policyProfile,
+    customWeights = weights,
+  ) => {
+    setLoading(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiPost<OrchestrationDAG>('/api/orchestrator/dag', {
+        prompt: promptText,
+        coder,
+        policyProfile: profileId,
+        customWeights,
+        errorOutput: errorSignatureInput,
+      });
+      setDag(res);
+      setInspectedNodeId(res.nodes[0]?.id ?? null);
+      setNotice(
+        `DAG синтезирован: ${res.nodes.length} шагов (${res.detectedDomain}), Kahn-проверка циклов: ${res.cycleCheckPassed ? 'OK' : 'WARN'}, экономия токенов ${res.estimatedTokenSavingsPct}%.`,
+      );
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleExecuteStep = async (targetNode: OrchestrationStepNode, simulateFailure = false) => {
+    if (!dag) return;
+    setExecutingStepIdx(targetNode.sequence);
+    setError(null);
+    try {
+      const updatedNode = await apiPost<OrchestrationStepNode>('/api/orchestrator/step', {
+        node: targetNode,
+        simulateFailure,
+        dagContext: { dagId: dag.dagId, detectedDomain: dag.detectedDomain, userPrompt: dag.userPrompt },
+      });
+
+      setDag((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          nodes: prev.nodes.map((n) => (n.id === updatedNode.id ? updatedNode : n)),
+        };
+      });
+
+      setInspectedNodeId(updatedNode.id);
+      setNotice(
+        simulateFailure
+          ? `Chaos Fallback проверен на шаге ${updatedNode.sequence}: статус ${updatedNode.state} (${updatedNode.durationMs ?? 0} мс).`
+          : `Шаг ${updatedNode.sequence} (${updatedNode.tool.name}) выполнен: ${updatedNode.state} (${updatedNode.durationMs ?? 0} мс).`,
+      );
+      await onRefresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setExecutingStepIdx(null);
+    }
+  };
+
+  const handleExecuteNextStep = async () => {
+    if (!dag) return;
+    const nextPending = dag.nodes.find((n) => n.state === 'pending' && n.enabled !== false);
+    if (!nextPending) {
+      setNotice('Все активные шаги пайплайна уже выполнены.');
+      return;
+    }
+    await handleExecuteStep(nextPending, false);
+  };
+
+  const handleRunWorkspaceAutoSense = async () => {
+    setAutoSenseLoading(true);
+    setError(null);
+    try {
+      const report = await apiGet<WorkspaceAutoSenseReport>('/api/orchestrator/workspace-probe');
+      setAutoSense(report);
+      setNotice(
+        `Авто-скан репо завершён: ${report.counts.tsFiles} TS, ${report.counts.rustFiles} Rust, ${report.counts.skillDirs} SKILL.md, ${report.counts.patchFiles} патчей, ${report.counts.omniArtifacts} артефактов .omni.`,
+      );
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setAutoSenseLoading(false);
+    }
+  };
+
+  const handleExecuteAll = async () => {
+    if (!dag) return;
+    setExecutingAll(true);
+    setStreamingStepId(null);
+    setError(null);
+    try {
+      const resp = await fetch('/api/orchestrator/execute-stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dag, coder: selectedCoder }),
+      });
+
+      if (!resp.ok || !resp.body) {
+        const res = await apiPost<
+          OrchestrationDAG & { runId: string; totalDurationMs: number; totalTokensUsed: number; allSucceeded: boolean }
+        >('/api/orchestrator/execute', {
+          dag,
+          coder: selectedCoder,
+        });
+        setDag(res);
+        setNotice(
+          `Пайплайн выполнен за ${res.totalDurationMs} мс (${res.totalTokensUsed} токенов). Merkle BLAKE3: ${res.merkleRootBlake3?.slice(0, 16)}. Сохранено в историю (${res.runId}).`,
+        );
+      } else {
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split('\n\n');
+          buffer = frames.pop() ?? '';
+          for (const frame of frames) {
+            const line = frame.split('\n').find((l) => l.startsWith('data:'));
+            if (!line) continue;
+            const ev = JSON.parse(line.slice(5).trim()) as {
+              type: string;
+              stepId?: string;
+              node?: OrchestrationStepNode;
+              result?: OrchestrationDAG & { runId: string; totalDurationMs: number; totalTokensUsed: number };
+              message?: string;
+            };
+            if (ev.type === 'error') {
+              throw new Error(ev.message || 'Ошибка потокового исполнения DAG');
+            }
+            if (ev.type === 'step_start' && ev.stepId) {
+              setStreamingStepId(ev.stepId);
+            }
+            if (ev.type === 'step_done' && ev.node) {
+              const updated = ev.node;
+              setDag((prev) =>
+                prev
+                  ? { ...prev, nodes: prev.nodes.map((n) => (n.id === updated.id ? updated : n)) }
+                  : prev,
+              );
+              setInspectedNodeId(updated.id);
+            }
+            if (ev.type === 'dag_complete' && ev.result) {
+              setDag(ev.result);
+              setStreamingStepId(null);
+              setNotice(
+                `Потоковый прогон (SSE) завершён за ${ev.result.totalDurationMs} мс (${ev.result.totalTokensUsed} токенов). Merkle BLAKE3: ${ev.result.merkleRootBlake3?.slice(0, 16)}. Сохранено (${ev.result.runId}).`,
+              );
+            }
+          }
+        }
+      }
+      await loadRunsHistory();
+      await onRefresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setStreamingStepId(null);
+      setExecutingAll(false);
+    }
+  };
+
+  const handleResetDAG = () => {
+    if (!dag) return;
+    setDag({
+      ...dag,
+      merkleRootBlake3: undefined,
+      nodes: dag.nodes.map((n) => ({
+        ...n,
+        state: 'pending',
+        outputResult: undefined,
+        error: undefined,
+        durationMs: undefined,
+        tokensUsed: undefined,
+        blake3Checksum: undefined,
+      })),
+    });
+    setNotice('Состояние пайплайна сброшено.');
+  };
+
+  const handleToggleNodeEnabled = (nodeId: string) => {
+    if (!dag) return;
+    setDag({
+      ...dag,
+      nodes: dag.nodes.map((n) => (n.id === nodeId ? { ...n, enabled: n.enabled === false ? true : false } : n)),
+    });
+  };
+
+  const handleSaveNodeArgs = () => {
+    if (!dag || !inspectedNode) return;
+    try {
+      const parsed = JSON.parse(argsDraft) as Record<string, unknown>;
+      setDag({
+        ...dag,
+        nodes: dag.nodes.map((n) => (n.id === inspectedNode.id ? { ...n, inputArgs: parsed, state: 'pending' } : n)),
+      });
+      setArgsDirty(false);
+      setNotice(`Параметры шага #${inspectedNode.sequence} обновлены.`);
+    } catch (err) {
+      setError(`Некорректный JSON параметров: ${(err as Error).message}`);
+    }
+  };
+
+  const handleInjectCustomStep = () => {
+    if (!dag) return;
+    const chosenSkill = injectKind === 'skill' ? state.skills.find((s) => s.id === injectTargetId) ?? state.skills[0] : null;
+    const chosenMcp = injectKind === 'mcp_tool' ? state.mcpServers.find((m) => m.id === injectTargetId) ?? state.mcpServers[0] : null;
+    if (!chosenSkill && !chosenMcp) return;
+
+    const id = chosenSkill ? chosenSkill.id : chosenMcp!.id;
+    const name = chosenSkill ? `Навык: ${chosenSkill.title}` : `MCP: ${chosenMcp!.id}`;
+    const summary = chosenSkill ? chosenSkill.summary : chosenMcp!.capabilities;
+    const newSeq = dag.nodes.length + 1;
+
+    const newNode: OrchestrationStepNode = {
+      id: `node-custom-${Date.now().toString(36)}`,
+      sequence: newSeq,
+      phase: injectPhase,
+      enabled: true,
+      tool: {
+        id,
+        kind: injectKind,
+        name,
+        summary,
+        phase: injectPhase,
+        priorityScore: 88,
+        factors: { semanticMatch: 88, errorSignatureMatch: 0, latencyScore: 90, tokenEfficiencyScore: 85, securityClearance: 100 },
+        explanation: 'Добавлено вручную в автономный пайплайн для усиления выбранной фазы.',
+        dependencies: dag.nodes.length > 0 ? [dag.nodes[dag.nodes.length - 1].tool.id] : [],
+        fallbackChain: ['skillrouter_v2_execute'],
+        estimatedLatencyMs: 12,
+        estimatedOutputTokens: 280,
+        requiresContextBudgetGuard: false,
+      },
+      state: 'pending',
+      inputArgs: { injectedSource: injectKind, targetId: id },
+      activeFallbackIdx: 0,
+    };
+
+    setDag({
+      ...dag,
+      nodes: [...dag.nodes, newNode],
+      totalEstimatedTokens: dag.totalEstimatedTokens + 280,
+    });
+    setInspectedNodeId(newNode.id);
+    setShowInjectForm(false);
+    setNotice(`Инструмент «${name}» встроен в пайплайн (${injectPhase}).`);
+  };
+
+  const handleApplyDirectiveToDisk = async () => {
+    if (!dag) return;
+    setError(null);
+    try {
+      const res = await apiPost<{ ok: boolean; savedRelPath: string; bytes: number; blake3: string }>(
+        '/api/orchestrator/apply-coder',
+        { coder: selectedCoder, dag },
+      );
+      setNotice(`Директива записана на диск: ${res.savedRelPath} (${res.bytes} Б, BLAKE3 ${res.blake3.slice(0, 12)}).`);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const handlePromoteToDistill = async () => {
+    if (!dag) return;
+    setError(null);
+    try {
+      const summaryLines = dag.nodes
+        .map((n) => `${n.sequence}. [${n.phase}] ${n.tool.id} -> ${n.state} (BLAKE3=${n.blake3Checksum?.slice(0, 10) ?? 'pending'})`)
+        .join('\n');
+      const res = await apiPost<{ record: { id: string; verification: { qualityScore: number } } }>('/api/distill/collect', {
+        domainTag: dag.detectedDomain.includes('AllSports') ? 'biomechanics_3d' : 'orchestration_dag',
+        teacherModel: 'claude-opus',
+        kind: 'orpo_correction',
+        privacyScope: 'GENERAL',
+        prompt: `DAG Plan (${dag.policyProfile}): ${dag.userPrompt}`,
+        chosen: summaryLines,
+      });
+      setNotice(`Трасса DAG сохранена в OmniDistill (${res.record.id}, score=${res.record.verification.qualityScore}).`);
+      await onRefresh();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const handleExportReport = () => {
+    if (!dag) return;
+    const md = [
+      `# Отчёт автономного оркестратора OmniAgents (${dag.dagId})`,
+      `- **Задача**: ${dag.userPrompt}`,
+      `- **Домен**: ${dag.detectedDomain} (фаза ${dag.detectedPhase})`,
+      `- **Профиль политики**: ${dag.policyProfile}`,
+      `- **Экономия контекста**: ${dag.estimatedTokenSavingsPct}% (${dag.totalEstimatedTokens} vs ${dag.naiveFullRepoTokens} токенов)`,
+      `- **Merkle Root BLAKE3**: ${dag.merkleRootBlake3 ?? 'не запечатан'}`,
+      '',
+      '## Шаги выполнения',
+      ...dag.nodes.map(
+        (n) =>
+          `### ${n.sequence}. ${n.tool.name} (\`${n.tool.id}\`) — ${n.state}\n- Фаза: ${n.phase}\n- Приоритет: ${n.tool.priorityScore}/100\n- Длительность: ${n.durationMs ?? 0} мс\n- BLAKE3: ${n.blake3Checksum ?? 'n/a'}\n\`\`\`json\n${JSON.stringify(n.outputResult ?? {}, null, 2)}\n\`\`\``,
+      ),
+    ].join('\n');
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `orchestrator-${dag.dagId}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDeleteRun = async (runId: string) => {
+    try {
+      const res = await apiDelete<{ runs: PersistedOrchestratorRun[] }>(`/api/orchestrator/runs/${runId}`);
+      setRunsHistory(res.runs ?? []);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const handleRunZeroStubAudit = async () => {
+    setAuditLoading(true);
+    setError(null);
+    try {
+      const res = await apiGet<ZeroStubReport>('/api/orchestrator/zero-stub-audit');
+      setZeroStubAudit(res);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setAuditLoading(false);
+    }
+  };
+
+  const handleCopyDirective = async () => {
+    if (!dag) return;
+    const text = dag.coderDirectives[selectedCoder] ?? Object.values(dag.coderDirectives)[0] ?? '';
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedDirective(true);
+      setTimeout(() => setCopiedDirective(false), 2000);
+    } catch {
+      // ignore clipboard restriction
+    }
+  };
+
+  const getPhaseBadge = (phase: string) => {
+    switch (phase) {
+      case 'Phase0_SafetyAndPolicy':
+        return { label: 'Фаза 0 · Безопасность', cls: 'text-amber-600 dark:text-amber-400 border-amber-500/30 bg-amber-500/10' };
+      case 'Phase1_DiscoveryAndContext':
+        return { label: 'Фаза 1 · Контекст и AST', cls: 'text-cyan-600 dark:text-cyan-400 border-cyan-500/30 bg-cyan-500/10' };
+      case 'Phase2_CoreExecution':
+        return { label: 'Фаза 2 · Ядро задачи', cls: 'text-indigo-600 dark:text-indigo-400 border-indigo-500/30 bg-indigo-500/10' };
+      case 'Phase3_VerificationAndImpact':
+        return { label: 'Фаза 3 · Test-Impact', cls: 'text-emerald-600 dark:text-emerald-400 border-emerald-500/30 bg-emerald-500/10' };
+      case 'Phase4_CommitAndSeal':
+        return { label: 'Фаза 4 · Фиксация CAS', cls: 'text-purple-600 dark:text-purple-400 border-purple-500/30 bg-purple-500/10' };
+      default:
+        return { label: phase, cls: 'text-slate-500 border-slate-300 dark:border-slate-700' };
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Header Banner */}
+      <div className="bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <span className="p-1.5 rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
+                <Blocks className="w-5 h-5" />
+              </span>
+              <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+                Автономный Оркестратор: Порядок выбора навыков, плагинов и инструментов
+              </h1>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-3xl">
+              Живой синтез 5-фазного графа (Kahn Topological Sort), матрица приоритетов с настраиваемыми весами, журнал отклонённых кандидатов, тестирование отказов (Chaos Fallback) и реальное исполнение без заглушек.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleRunWorkspaceAutoSense}
+              disabled={autoSenseLoading}
+              className="inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg border border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/20 transition-colors"
+            >
+              <Sparkles className="w-4 h-4" />
+              {autoSenseLoading ? 'Сканирую...' : 'Авто-скан репо'}
+            </button>
+            <button
+              type="button"
+              onClick={handleRunZeroStubAudit}
+              disabled={auditLoading}
+              className="inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/20 transition-colors"
+            >
+              <ShieldCheck className="w-4 h-4" />
+              {auditLoading ? 'Проверка...' : 'Сертификация Zero-Stub'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowDirective((v) => !v)}
+              className="inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
+            >
+              <FileCode2 className="w-4 h-4" />
+              Директива кодера
+            </button>
+            {onDispatchToFleet && dag && (
+              <button
+                type="button"
+                onClick={() => onDispatchToFleet(dag.userPrompt)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300 hover:bg-blue-500/20 transition-colors"
+              >
+                <Zap className="w-3.5 h-3.5" />
+                В задачу Роя
+              </button>
+            )}
+            {onOpenDiskInspector && (
+              <button
+                type="button"
+                onClick={() => onOpenDiskInspector('.omni/orchestrator')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              >
+                <Eye className="w-3.5 h-3.5" />
+                Файлы .omni
+              </button>
+            )}
+          </div>
+        </div>
+
+        {autoSense && (
+          <div className="mt-4 p-4 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-indigo-500/30 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="font-semibold text-slate-900 dark:text-slate-100">
+                Живой авто-скан репозитория ({autoSense.workspaceName})
+              </div>
+              <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                <span>TS: {autoSense.counts.tsFiles}</span>
+                <span>·</span>
+                <span>Rust: {autoSense.counts.rustFiles}</span>
+                <span>·</span>
+                <span>SKILL.md: {autoSense.counts.skillDirs}</span>
+                <span>·</span>
+                <span>Patches: {autoSense.counts.patchFiles}</span>
+                <span>·</span>
+                <span>.omni: {autoSense.counts.omniArtifacts}</span>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+              {autoSense.suggestedTasks.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => {
+                    setPrompt(t.prompt);
+                    setSelectedCoder(t.coder);
+                    setPolicyProfile(t.profile);
+                    void handleGenerateDAG(t.prompt, t.coder, t.profile, weights);
+                  }}
+                  className="text-left p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E131F] hover:border-indigo-500 transition-colors space-y-1"
+                >
+                  <div className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">{t.title}</div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">{t.reason}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {notice && (
+          <div className="mt-3 p-3 text-xs rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-3">
+            <span>{notice}</span>
+            <button type="button" onClick={() => setNotice(null)} className="shrink-0 font-semibold hover:underline">
+              Закрыть
+            </button>
+          </div>
+        )}
+        {error && (
+          <div className="mt-3 p-3 text-xs rounded-lg border border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300 flex items-center justify-between gap-3">
+            <span>{error}</span>
+            <button type="button" onClick={() => setError(null)} className="shrink-0 font-semibold hover:underline">
+              Закрыть
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* 10 Production Presets + 4 Policy Profiles */}
+      <div className="bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-slate-800 rounded-xl p-4 shadow-sm space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+            10 готовых сценариев оркестрации
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {profiles.map((prof) => {
+              const active = prof.id === policyProfile;
+              return (
+                <button
+                  key={prof.id}
+                  type="button"
+                  onClick={() => handleSelectProfile(prof.id)}
+                  className={`px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors ${
+                    active
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-blue-400'
+                  }`}
+                >
+                  {prof.name.split(' ')[0]}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => setShowWeightsPanel((v) => !v)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <Sliders className="w-3 h-3" />
+              Веса
+            </button>
+          </div>
+        </div>
+
+        {/* Tunable Priority Weight Sliders */}
+        {showWeightsPanel && (
+          <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+            {(
+              [
+                ['semantic', 'Семантика', 0, 1],
+                ['latency', 'Скорость (мс)', 0, 1],
+                ['tokenEconomy', 'Экономия токенов', 0, 1],
+                ['security', 'Безопасность', 0, 1],
+                ['errorBoost', 'Бонус ошибок', 0, 1.5],
+              ] as const
+            ).map(([key, label, min, max]) => (
+              <label key={key} className="space-y-1">
+                <div className="flex justify-between font-mono text-[11px]">
+                  <span className="text-slate-600 dark:text-slate-300">{label}</span>
+                  <span className="font-semibold text-indigo-600 dark:text-indigo-400">{weights[key].toFixed(2)}</span>
+                </div>
+                <input
+                  type="range"
+                  min={min}
+                  max={max}
+                  step={0.05}
+                  value={weights[key]}
+                  onChange={(e) => {
+                    const next = { ...weights, [key]: Number(e.target.value) };
+                    setWeights(next);
+                  }}
+                  onMouseUp={() => void handleGenerateDAG(prompt, selectedCoder, policyProfile, weights)}
+                  className="w-full accent-indigo-600"
+                />
+              </label>
+            ))}
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
+          {presets.map((p) => {
+            const active = p.id === activeRecipeId;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => handleSelectPreset(p)}
+                className={`text-left p-2.5 rounded-lg border text-xs transition-colors ${
+                  active
+                    ? 'border-indigo-500 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 font-medium'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/40 text-slate-600 dark:text-slate-400 hover:border-slate-300 dark:hover:border-slate-700'
+                }`}
+              >
+                <div className="font-semibold truncate">{p.title.split(':')[0]}</div>
+                <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">{p.category}</div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Prompt Input & Synthesize Bar */}
+      <div className="bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm space-y-4">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+          <div className="lg:col-span-6 space-y-1">
+            <label htmlFor="orchestrator-prompt" className="text-xs font-medium text-slate-600 dark:text-slate-400">
+              Задача для автономного выбора навыков, плагинов и MCP:
+            </label>
+            <input
+              id="orchestrator-prompt"
+              type="text"
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              placeholder="Опишите задачу (биомеханика 3D, безопасность, AST рефакторинг, STORM поиск...)"
+              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono"
+            />
+          </div>
+
+          <div className="lg:col-span-3 space-y-1">
+            <label htmlFor="orchestrator-errsig" className="text-xs font-medium text-slate-600 dark:text-slate-400">
+              Сигнатура ошибки (опционально):
+            </label>
+            <input
+              id="orchestrator-errsig"
+              type="text"
+              value={errorSignatureInput}
+              onChange={(e) => setErrorSignatureInput(e.target.value)}
+              placeholder="E0597, knee valgus, 429..."
+              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100 font-mono"
+            />
+          </div>
+
+          <div className="lg:col-span-3 flex items-end gap-2">
+            <div className="flex-1 space-y-1">
+              <label htmlFor="orchestrator-coder" className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                Кодер:
+              </label>
+              <select
+                id="orchestrator-coder"
+                value={selectedCoder}
+                onChange={(e) => {
+                  setSelectedCoder(e.target.value);
+                  void handleGenerateDAG(prompt, e.target.value, policyProfile, weights);
+                }}
+                className="w-full px-2.5 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100"
+              >
+                <option value="claude_code">Claude Code</option>
+                <option value="cursor">Cursor</option>
+                <option value="windsurf">Windsurf</option>
+                <option value="antigravity">Antigravity</option>
+                <option value="codex">Codex CLI</option>
+                <option value="opencode">OpenCode</option>
+                <option value="omnicoder">OmniCoder</option>
+              </select>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleGenerateDAG()}
+              disabled={loading}
+              className="px-4 py-2 text-sm font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white transition-colors flex items-center gap-1.5 shrink-0"
+            >
+              <Sparkles className="w-4 h-4" />
+              {loading ? '...' : 'Синтез'}
+            </button>
+          </div>
+        </div>
+
+        {/* Summary Metrics Strip */}
+        {dag && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-3 border-t border-slate-200 dark:border-slate-800 text-xs">
+            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800">
+              <span className="text-slate-400 block text-[11px]">Домен и фаза ЖЦ:</span>
+              <span className="font-semibold text-slate-800 dark:text-slate-200 truncate block mt-0.5">{dag.detectedDomain}</span>
+              <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono">
+                Фаза: {dag.detectedPhase} · Уверенность {dag.confidenceScore}%
+              </span>
+            </div>
+
+            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800">
+              <span className="text-slate-400 block text-[11px]">Топологический граф (Kahn):</span>
+              <span className="font-semibold text-slate-800 dark:text-slate-200 block mt-0.5">
+                {dag.nodes.length} шагов · {dag.routedSkillIds.length} навыков · {dag.activatedMcpIds.length} MCP
+              </span>
+              <span className="text-[10px] text-indigo-600 dark:text-indigo-400 font-mono">
+                {dag.cycleCheckPassed ? 'Циклы не обнаружены (DAG OK)' : 'Обнаружен цикл'}
+              </span>
+            </div>
+
+            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800">
+              <span className="text-slate-400 block text-[11px]">Экономия контекстного окна:</span>
+              <div className="flex items-center justify-between mt-0.5">
+                <span className="font-semibold text-emerald-600 dark:text-emerald-400">−{dag.estimatedTokenSavingsPct}% токенов</span>
+                <span className="text-[10px] text-slate-500 font-mono">{dag.totalEstimatedTokens.toLocaleString()} ток.</span>
+              </div>
+              <div className="w-full bg-slate-200 dark:bg-slate-700 h-1.5 rounded-full mt-1.5 overflow-hidden">
+                <div
+                  className="bg-emerald-500 h-full rounded-full"
+                  style={{ width: `${Math.min(100, dag.estimatedTokenSavingsPct)}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800">
+              <span className="text-slate-400 block text-[11px]">Контроль целостности (BLAKE3 Merkle):</span>
+              <span className="font-mono text-[11px] font-semibold text-slate-800 dark:text-slate-200 truncate block mt-0.5">
+                {dag.merkleRootBlake3 ? `${dag.merkleRootBlake3.slice(0, 22)}...` : 'Ожидает запуска'}
+              </span>
+              <span className="text-[10px] text-slate-500 font-mono">
+                RTK: {dag.rtkClusteringEnabled ? 'ON' : 'OFF'} · Spill: {dag.spillToFileScheduled ? 'ON' : 'STANDBY'}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* Interactive Topological Phase Map */}
+        {dag && dag.nodes.length > 0 && (
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800">
+            <div className="flex items-center justify-between text-[11px] text-slate-500 mb-2">
+              <span className="font-semibold uppercase tracking-wider">Карта топологического потока (Фаза 0 → Фаза 4)</span>
+              <span className="font-mono">{streamingStepId ? `Идёт шаг: ${streamingStepId}` : 'Кликните узел для инспекции'}</span>
+            </div>
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              {dag.nodes.map((node, idx) => {
+                const isRunningNow = streamingStepId === node.id || executingStepIdx === node.sequence;
+                const active = inspectedNode?.id === node.id;
+                const statusColor = isRunningNow
+                  ? 'border-blue-500 bg-blue-500/15 text-blue-600 dark:text-blue-300 animate-pulse'
+                  : node.state === 'succeeded'
+                    ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    : node.state === 'fallback_invoked'
+                      ? 'border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                      : node.state === 'failed'
+                        ? 'border-red-500/50 bg-red-500/10 text-red-700 dark:text-red-300'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 text-slate-600 dark:text-slate-300';
+                return (
+                  <React.Fragment key={node.id}>
+                    <button
+                      type="button"
+                      onClick={() => setInspectedNodeId(node.id)}
+                      className={`px-2.5 py-1.5 rounded-lg border text-left shrink-0 transition-all ${statusColor} ${
+                        active ? 'ring-2 ring-indigo-500/60' : ''
+                      }`}
+                    >
+                      <div className="font-mono text-[10px] opacity-80">#{node.sequence} · {node.phase.replace('Phase', 'P').split('_')[0]}</div>
+                      <div className="text-[11px] font-semibold truncate max-w-[140px]">{node.tool.id}</div>
+                    </button>
+                    {idx < dag.nodes.length - 1 && (
+                      <span className="text-slate-400 font-mono text-xs shrink-0" aria-hidden="true">→</span>
+                    )}
+                  </React.Fragment>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Sub-Navigation: DAG Pipeline / Decision Log / Run History */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setWorkspaceSubTab('dag')}
+            className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+              workspaceSubTab === 'dag'
+                ? 'bg-blue-600 text-white'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            Топологический DAG ({dag?.nodes.length ?? 0})
+          </button>
+          <button
+            type="button"
+            onClick={() => setWorkspaceSubTab('decisions')}
+            className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+              workspaceSubTab === 'decisions'
+                ? 'bg-blue-600 text-white'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            Журнал решений ({dag?.decisionLog.length ?? 0})
+          </button>
+          <button
+            type="button"
+            onClick={() => setWorkspaceSubTab('history')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+              workspaceSubTab === 'history'
+                ? 'bg-blue-600 text-white'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <History className="w-3.5 h-3.5" />
+            История прогонов ({runsHistory.length})
+          </button>
+        </div>
+
+        {dag && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handlePromoteToDistill}
+              className="px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              В OmniDistill
+            </button>
+            <button
+              type="button"
+              onClick={handleExportReport}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Экспорт MD
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Sub-Tab 1: DAG Visualizer + Live Step Inspector */}
+      {workspaceSubTab === 'dag' && dag && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-7 space-y-4">
+            <div className="bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Layers className="w-4 h-4 text-indigo-500" />
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    Порядок автоматического вызова (Фаза 0 → Фаза 4)
+                  </h2>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowInjectForm((v) => !v)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Добавить шаг
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExecuteNextStep}
+                    disabled={executingAll || executingStepIdx !== null}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+                  >
+                    <Play className="w-3.5 h-3.5 text-emerald-500" />
+                    Шаг
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExecuteAll}
+                    disabled={executingAll || executingStepIdx !== null}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white"
+                  >
+                    <Zap className="w-3.5 h-3.5" />
+                    {executingAll ? 'Выполнение...' : 'Запустить весь DAG'}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Сбросить состояние DAG"
+                    onClick={handleResetDAG}
+                    className="p-1.5 text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Inline Inject Custom Skill/MCP Form */}
+              {showInjectForm && (
+                <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
+                  <select
+                    value={injectKind}
+                    onChange={(e) => {
+                      const k = e.target.value as 'skill' | 'mcp_tool';
+                      setInjectKind(k);
+                      setInjectTargetId('');
+                    }}
+                    className="px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0B0F17]"
+                  >
+                    <option value="skill">Навык SKILL.md (52)</option>
+                    <option value="mcp_tool">MCP Сервер (72)</option>
+                  </select>
+                  <select
+                    value={injectTargetId}
+                    onChange={(e) => setInjectTargetId(e.target.value)}
+                    className="px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0B0F17]"
+                  >
+                    {injectKind === 'skill'
+                      ? state.skills.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.id}
+                          </option>
+                        ))
+                      : state.mcpServers.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.id}
+                          </option>
+                        ))}
+                  </select>
+                  <select
+                    value={injectPhase}
+                    onChange={(e) => setInjectPhase(e.target.value as OrchestrationPhase)}
+                    className="px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0B0F17]"
+                  >
+                    <option value="Phase1_DiscoveryAndContext">Фаза 1 · Контекст</option>
+                    <option value="Phase2_CoreExecution">Фаза 2 · Ядро</option>
+                    <option value="Phase3_VerificationAndImpact">Фаза 3 · Верификация</option>
+                    <option value="Phase4_CommitAndSeal">Фаза 4 · Фиксация</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleInjectCustomStep}
+                    className="px-3 py-1.5 rounded bg-indigo-600 text-white font-semibold hover:bg-indigo-700"
+                  >
+                    Встроить в DAG
+                  </button>
+                </div>
+              )}
+
+              {/* DAG Step Nodes */}
+              <div className="space-y-3">
+                {dag.nodes.map((node, idx) => {
+                  const isInspected = node.id === inspectedNode?.id;
+                  const isRunning = executingStepIdx === node.sequence;
+                  const badge = getPhaseBadge(node.phase);
+                  const isDisabled = node.enabled === false;
+
+                  return (
+                    <div key={node.id}>
+                      <div
+                        className={`p-4 rounded-xl border transition-colors ${
+                          isDisabled ? 'opacity-55' : ''
+                        } ${
+                          isInspected
+                            ? 'border-indigo-500 bg-indigo-50/40 dark:bg-indigo-950/20'
+                            : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/30'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <button
+                            type="button"
+                            onClick={() => setInspectedNodeId(node.id)}
+                            className="flex-1 text-left space-y-1 min-w-0"
+                          >
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="w-5 h-5 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-xs font-mono font-bold text-slate-700 dark:text-slate-300">
+                                {node.sequence}
+                              </span>
+                              <span className={`text-[10px] font-semibold px-2 py-0.5 rounded border ${badge.cls}`}>
+                                {badge.label}
+                              </span>
+                              <span className="text-[10px] font-mono text-slate-400">{node.tool.kind}</span>
+                            </div>
+                            <div className="text-sm font-bold text-slate-900 dark:text-slate-100">{node.tool.name}</div>
+                            <div className="text-xs text-slate-500 dark:text-slate-400">{node.tool.summary}</div>
+                          </button>
+
+                          <div className="flex flex-col items-end gap-1.5 shrink-0">
+                            <span
+                              className={`text-xs font-semibold px-2 py-0.5 rounded border ${
+                                isRunning
+                                  ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30'
+                                  : node.state === 'succeeded'
+                                    ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
+                                    : node.state === 'fallback_invoked'
+                                      ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30'
+                                      : node.state === 'failed'
+                                        ? 'bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/30'
+                                        : 'bg-slate-100 dark:bg-slate-800 text-slate-500 border-slate-200 dark:border-slate-700'
+                              }`}
+                            >
+                              {isRunning
+                                ? 'Работает...'
+                                : node.state === 'succeeded'
+                                  ? `Успешно · ${node.durationMs ?? 0} мс`
+                                  : node.state === 'fallback_invoked'
+                                    ? 'Резервный путь'
+                                    : node.state === 'skipped'
+                                      ? 'Пропущен'
+                                      : node.state === 'failed'
+                                        ? 'Ошибка'
+                                        : 'В очереди'}
+                            </span>
+                            <div className="flex items-center gap-2 text-[10px] font-mono text-slate-400">
+                              <span>Вес: {node.tool.priorityScore}/100</span>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleNodeEnabled(node.id)}
+                                className="underline hover:text-slate-700 dark:hover:text-slate-200"
+                              >
+                                {isDisabled ? 'Включить' : 'Пропустить'}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-800/60">
+                          <ExplainDisclosure
+                            title="Обоснование выбора и приоритета"
+                            what={node.tool.summary}
+                            why={node.tool.explanation}
+                            compact
+                          />
+                        </div>
+                      </div>
+
+                      {idx < dag.nodes.length - 1 && (
+                        <div className="flex justify-center my-1 text-slate-300 dark:text-slate-700">
+                          <ArrowDown className="w-4 h-4" />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Right Column: Live Step Inspector, Parameter Editor & Chaos Fallback */}
+          <div className="lg:col-span-5 space-y-4">
+            {inspectedNode && (
+              <div className="bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm space-y-4">
+                <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+                  <div className="min-w-0">
+                    <span className="text-[10px] font-mono text-slate-400 uppercase">Инспектор шага #{inspectedNode.sequence}</span>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">{inspectedNode.tool.name}</h3>
+                    <span className="text-[11px] font-mono text-slate-500">{inspectedNode.tool.id}</span>
+                  </div>
+                  <div className="flex flex-col gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void handleExecuteStep(inspectedNode, false)}
+                      disabled={executingStepIdx !== null}
+                      className="inline-flex items-center justify-center gap-1 px-2.5 py-1 text-xs font-semibold rounded bg-emerald-600 hover:bg-emerald-700 text-white"
+                    >
+                      <Play className="w-3 h-3" /> Запустить
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleExecuteStep(inspectedNode, true)}
+                      disabled={executingStepIdx !== null}
+                      className="inline-flex items-center justify-center gap-1 px-2.5 py-1 text-xs font-semibold rounded border border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20"
+                    >
+                      <Flame className="w-3 h-3" /> Тест отказа
+                    </button>
+                  </div>
+                </div>
+
+                {/* Scoring Factors */}
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div className="p-2 rounded bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
+                    <span className="text-slate-400 text-[10px] block">Семантика:</span>
+                    <span className="font-semibold font-mono">{inspectedNode.tool.factors.semanticMatch}%</span>
+                  </div>
+                  <div className="p-2 rounded bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
+                    <span className="text-slate-400 text-[10px] block">Сигнатура ошибки:</span>
+                    <span className="font-semibold text-emerald-500 font-mono">+{inspectedNode.tool.factors.errorSignatureMatch}</span>
+                  </div>
+                  <div className="p-2 rounded bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
+                    <span className="text-slate-400 text-[10px] block">Скорость:</span>
+                    <span className="font-semibold font-mono">{inspectedNode.tool.factors.latencyScore}%</span>
+                  </div>
+                  <div className="p-2 rounded bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
+                    <span className="text-slate-400 text-[10px] block">Безопасность / Токены:</span>
+                    <span className="font-semibold font-mono">
+                      {inspectedNode.tool.factors.securityClearance}% / {inspectedNode.tool.factors.tokenEfficiencyScore}%
+                    </span>
+                  </div>
+                </div>
+
+                {/* Fallback Chain */}
+                <div className="space-y-1 p-3 rounded-lg bg-amber-500/5 border border-amber-500/20 text-xs">
+                  <div className="flex items-center gap-1.5 font-semibold text-amber-700 dark:text-amber-400">
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                    Цепочка самовосстановления (Fallback):
+                  </div>
+                  <div className="text-slate-600 dark:text-slate-400 font-mono text-[11px] space-y-0.5">
+                    <div>1. Основной: {inspectedNode.tool.id}</div>
+                    {inspectedNode.tool.fallbackChain.map((fb, i) => (
+                      <div key={fb}>
+                        {i + 2}. Резерв: {fb}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Editable JSON Input Args */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="step-args-editor" className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Параметры вызова (редактируемый JSON):
+                    </label>
+                    {argsDirty && (
+                      <button
+                        type="button"
+                        onClick={handleSaveNodeArgs}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded bg-blue-600 text-white hover:bg-blue-700"
+                      >
+                        <Save className="w-3 h-3" /> Применить
+                      </button>
+                    )}
+                  </div>
+                  <textarea
+                    id="step-args-editor"
+                    rows={4}
+                    value={argsDraft}
+                    onChange={(e) => {
+                      setArgsDraft(e.target.value);
+                      setArgsDirty(true);
+                    }}
+                    className="w-full p-2.5 rounded-lg bg-slate-950 text-slate-200 text-xs font-mono border border-slate-800 focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+
+                {/* Live Verified Output */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">Живой вывод движка:</span>
+                    {inspectedNode.blake3Checksum && (
+                      <span className="text-[10px] font-mono text-emerald-500">
+                        BLAKE3: {inspectedNode.blake3Checksum.slice(0, 16)}...
+                      </span>
+                    )}
+                  </div>
+                  {inspectedNode.outputResult ? (
+                    <pre className="p-3 rounded-lg bg-slate-950 text-emerald-400 text-xs font-mono overflow-x-auto max-h-60">
+                      {JSON.stringify(inspectedNode.outputResult, null, 2)}
+                    </pre>
+                  ) : (
+                    <div className="p-4 rounded-lg bg-slate-50 dark:bg-slate-900/40 border border-dashed border-slate-300 dark:border-slate-800 text-center text-xs text-slate-400">
+                      Нажмите «Запустить» или «Тест отказа» для проверки живого выполнения.
+                    </div>
+                  )}
+                </div>
+
+                {inspectedNode.tool.id.includes('allsports') && onNavigateTab && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('studio')}
+                    className="w-full py-2 px-3 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white flex items-center justify-center gap-1.5"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    Открыть 3D анатомию AllSports (Вкладка «Студия, 3D и Наука»)
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Sub-Tab 2: Explainable Decision Log (Selected vs Rejected Candidates) */}
+      {workspaceSubTab === 'decisions' && dag && (
+        <div className="bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm space-y-4">
+          <div>
+            <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              Объяснимый журнал отбора навыков, плагинов и MCP (Selected vs Rejected)
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Показывает, какие навыки агент включил через SkillRouter v2, а какие отсеял из-за конфликтов, низкой релевантности или режима AIRGAPPED.
+            </p>
+          </div>
+          <div className="space-y-2">
+            {dag.decisionLog.map((entry, idx) => {
+              const selected = entry.decision === 'selected' || entry.decision === 'auto_injected_dependency';
+              return (
+                <div
+                  key={`${entry.candidateId}-${idx}`}
+                  className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                >
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      {selected ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                      ) : (
+                        <ShieldAlert className="w-4 h-4 text-amber-500 shrink-0" />
+                      )}
+                      <span className="font-bold text-slate-900 dark:text-slate-100">{entry.candidateName}</span>
+                      <span className="font-mono text-[10px] text-slate-400">({entry.candidateId})</span>
+                    </div>
+                    <div className="text-slate-600 dark:text-slate-400 pl-6">{entry.reason}</div>
+                  </div>
+                  <div className="flex items-center gap-2 pl-6 sm:pl-0 shrink-0 font-mono text-[11px]">
+                    <span
+                      className={`px-2 py-0.5 rounded border ${
+                        selected
+                          ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
+                          : 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30'
+                      }`}
+                    >
+                      {entry.decision}
+                    </span>
+                    <span className="text-slate-500">{entry.score}/100</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Sub-Tab 3: Persistent Execution History */}
+      {workspaceSubTab === 'history' && (
+        <div className="bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                История выполненных DAG-прогонов (.omni/orchestrator/runs.json)
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Каждый завершённый пайплайн запечатывается BLAKE3 Merkle-корнем и доступен для повторной загрузки.
+              </p>
+            </div>
+          </div>
+
+          {runsHistory.length === 0 ? (
+            <div className="p-6 text-center text-xs text-slate-400 border border-dashed border-slate-300 dark:border-slate-800 rounded-lg">
+              Сохранённых прогонов пока нет. Нажмите «Запустить весь DAG», чтобы записать первый проверенный прогон.
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {runsHistory.map((run) => (
+                <div
+                  key={run.runId}
+                  className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">{run.runId}</span>
+                      <span className="font-semibold text-slate-900 dark:text-slate-100">{run.detectedDomain}</span>
+                      <span className="font-mono text-[10px] text-slate-400">{run.policyProfile}</span>
+                    </div>
+                    <div className="text-slate-500 truncate">{run.userPrompt}</div>
+                    <div className="font-mono text-[10px] text-slate-400">
+                      Шагов: {run.stepsSucceeded}/{run.stepsTotal} · {run.totalDurationMs} мс · {run.totalTokensUsed} ток. · Merkle: {run.merkleRootBlake3.slice(0, 16)}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDag(run.dag);
+                        setPrompt(run.userPrompt);
+                        setWorkspaceSubTab('dag');
+                        setNotice(`Загружен исторический прогон ${run.runId}.`);
+                      }}
+                      className="px-3 py-1.5 rounded bg-indigo-600 text-white font-semibold hover:bg-indigo-700"
+                    >
+                      Загрузить
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Удалить прогон ${run.runId}`}
+                      onClick={() => void handleDeleteRun(run.runId)}
+                      className="p-1.5 rounded border border-slate-300 dark:border-slate-700 text-slate-500 hover:text-red-500"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Coder Directive Panel */}
+      {showDirective && dag && (
+        <div className="bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                Директива автономного порядка инструментов для {selectedCoder}
+              </h3>
+              <p className="text-xs text-slate-500">Можно скопировать или сохранить прямо на диск в .omni/orchestrator/directives/.</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleApplyDirectiveToDisk}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white"
+              >
+                <Save className="w-3.5 h-3.5" />
+                Записать на диск
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyDirective}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                {copiedDirective ? 'Скопировано!' : 'Копировать'}
+              </button>
+            </div>
+          </div>
+          <pre className="p-4 rounded-lg bg-slate-950 text-slate-200 text-xs font-mono overflow-x-auto whitespace-pre-wrap max-h-80">
+            {dag.coderDirectives[selectedCoder] ?? Object.values(dag.coderDirectives)[0]}
+          </pre>
+        </div>
+      )}
+
+      {/* Real Zero-Stub Certification Panel */}
+      {zeroStubAudit && (
+        <div className="bg-white dark:bg-[#0E131F] border border-emerald-500/30 rounded-xl p-5 shadow-sm space-y-4">
+          <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
+            <div className="flex items-center gap-2">
+              <span className="p-2 rounded-lg bg-emerald-500/10 text-emerald-500">
+                <ShieldCheck className="w-5 h-5" />
+              </span>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  Живая сертификация Zero-Stub: {zeroStubAudit.certifiedZeroStubs ? 'ПОДТВЕРЖДЕНО (100%)' : 'ТРЕБУЕТ ВНИМАНИЯ'}
+                </h3>
+                <span className="text-xs text-slate-500 font-mono">
+                  Merkle Digest: {zeroStubAudit.merkleAuditDigest.slice(0, 20)} · Папок skills/ на диске: {zeroStubAudit.diskSkillFoldersFound} · Патчей patches/: {zeroStubAudit.diskPatchesFound}
+                </span>
+              </div>
+            </div>
+            <button type="button" onClick={() => setZeroStubAudit(null)} className="text-xs text-slate-500 hover:underline">
+              Скрыть
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div className="p-3 rounded-lg bg-emerald-500/5 border border-emerald-500/20">
+              <span className="text-slate-400 block text-[11px]">Франкенштейн Self-Test:</span>
+              <span className="font-bold text-emerald-600 dark:text-emerald-400 text-base font-mono">
+                {zeroStubAudit.passedFranksCount} / {zeroStubAudit.totalFranksChecked} OK
+              </span>
+            </div>
+            <div className="p-3 rounded-lg bg-emerald-500/5 border border-emerald-500/20">
+              <span className="text-slate-400 block text-[11px]">Навыки SKILL.md (реестр / диск):</span>
+              <span className="font-bold text-emerald-600 dark:text-emerald-400 text-base font-mono">
+                {zeroStubAudit.totalSkillsChecked} / {zeroStubAudit.diskSkillFoldersFound}
+              </span>
+            </div>
+            <div className="p-3 rounded-lg bg-emerald-500/5 border border-emerald-500/20">
+              <span className="text-slate-400 block text-[11px]">MCP Серверы (10 доменов):</span>
+              <span className="font-bold text-emerald-600 dark:text-emerald-400 text-base font-mono">
+                {zeroStubAudit.totalMcpsChecked} активны
+              </span>
+            </div>
+          </div>
+
+          <div className="space-y-1.5 max-h-56 overflow-y-auto font-mono text-xs">
+            {zeroStubAudit.verifications.map((v, i) => (
+              <div
+                key={i}
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 p-2 rounded bg-slate-50 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-800"
+              >
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                  <span className="font-semibold text-slate-800 dark:text-slate-200">{v.target}</span>
+                  <span className="text-[10px] text-slate-500">[{v.contour}]</span>
+                </div>
+                <span className="text-[11px] text-slate-400 truncate max-w-md">{v.detail}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

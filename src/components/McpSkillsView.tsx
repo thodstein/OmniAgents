@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, CheckSquare, Download, FileCode2, FolderInput, FolderSearch, Import, Play, Plus, Search, Send, ShieldCheck, XCircle } from 'lucide-react';
-import { apiGet, apiPost, type DiscoveredAssetItem, type OmniAppState } from '../api/client';
+import { Activity, CheckCircle2, CheckSquare, Download, Edit3, FileCode2, FolderInput, FolderSearch, Import, Play, Plus, Save, Search, Send, ShieldCheck, X, XCircle } from 'lucide-react';
+import { apiGet, apiPost, apiPut, type DiscoveredAssetItem, type OmniAppState } from '../api/client';
 import { ExplainDisclosure } from './ExplainDisclosure';
+import type { SkillDiskFileBundle, SkillSaveResult } from '../engine/workspace_inspector';
 
 interface Props {
   state: OmniAppState;
@@ -125,6 +126,78 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
   const [selectedRpcTool, setSelectedRpcTool] = useState<string>('omni_rg_search');
   const [rpcArgsJson, setRpcArgsJson] = useState<string>('{\n  "query": "executeRealWorkerPipeline",\n  "subDir": "src/engine"\n}');
   const [rpcLatencyMs, setRpcLatencyMs] = useState<number | null>(null);
+
+  // Live 12-Tool MCP Benchmark Matrix
+  const [benchBusy, setBenchBusy] = useState(false);
+  const [benchReport, setBenchReport] = useState<{
+    ranAt: string;
+    totalTools: number;
+    passed: number;
+    totalDurationMs: number;
+    avgLatencyMs: number;
+    merkleBlake3: string;
+    results: Array<{ tool: string; category: string; ok: boolean; latencyMs: number; payloadBytes: number; blake3: string; preview: string; error?: string }>;
+  } | null>(null);
+
+  // Live SKILL.md Disk Inspector & Editor
+  const [editingSkill, setEditingSkill] = useState<SkillDiskFileBundle | null>(null);
+  const [editSkillMd, setEditSkillMd] = useState('');
+  const [editCompactMd, setEditCompactMd] = useState('');
+  const [editBusy, setEditBusy] = useState(false);
+  const [editSaveNotice, setEditSaveNotice] = useState<string | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
+
+  const handleRunMcpBenchmark = async () => {
+    setBenchBusy(true);
+    setInvokeError(null);
+    try {
+      const res = await apiPost<NonNullable<typeof benchReport>>('/api/mcp/benchmark', {});
+      setBenchReport(res);
+    } catch (err) {
+      setInvokeError((err as Error).message);
+    } finally {
+      setBenchBusy(false);
+    }
+  };
+
+  const handleOpenSkillEditor = async (skillId: string) => {
+    setEditBusy(true);
+    setEditError(null);
+    setEditSaveNotice(null);
+    try {
+      const bundle = await apiGet<SkillDiskFileBundle>(`/api/skills/${encodeURIComponent(skillId)}/files`);
+      setEditingSkill(bundle);
+      setEditSkillMd(bundle.skillMdContent);
+      setEditCompactMd(bundle.compactMdContent);
+    } catch (err) {
+      setEditError((err as Error).message);
+    } finally {
+      setEditBusy(false);
+    }
+  };
+
+  const handleSaveSkillEditor = async () => {
+    if (!editingSkill) return;
+    setEditBusy(true);
+    setEditError(null);
+    setEditSaveNotice(null);
+    try {
+      const saved = await apiPut<SkillSaveResult>(`/api/skills/${encodeURIComponent(editingSkill.skillId)}/files`, {
+        skillMdContent: editSkillMd,
+        compactMdContent: editCompactMd,
+      });
+      const refreshed = await apiGet<SkillDiskFileBundle>(`/api/skills/${encodeURIComponent(editingSkill.skillId)}/files`);
+      setEditingSkill(refreshed);
+      setEditSaveNotice(
+        `Сохранено на диск (${saved.writtenPaths.join(', ')}). BLAKE3: ${saved.blake3.slice(0, 14)}…${saved.backupPath ? ` · Бэкап: ${saved.backupPath}` : ''}`,
+      );
+      await onRefresh();
+    } catch (err) {
+      setEditError((err as Error).message);
+    } finally {
+      setEditBusy(false);
+    }
+  };
 
   const DEFAULT_RPC_ARGS: Record<string, Record<string, unknown>> = {
     omni_discover_tools: { query: 'rust', limit: 6 },
@@ -955,6 +1028,15 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
             >
               tools/list
             </button>
+            <button
+              type="button"
+              disabled={benchBusy}
+              onClick={handleRunMcpBenchmark}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-medium hover:bg-emerald-500/20 disabled:opacity-50"
+            >
+              <Activity className="w-3.5 h-3.5" />
+              {benchBusy ? 'Тестирую 12 тулов…' : 'Бенчмарк MCP (12 тулов)'}
+            </button>
           </div>
           {rpcLatencyMs !== null && (
             <span className="font-mono text-emerald-700 dark:text-emerald-400 tabular-nums">
@@ -962,6 +1044,45 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
             </span>
           )}
         </div>
+
+        {benchReport && (
+          <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-emerald-500/30 space-y-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-semibold text-emerald-700 dark:text-emerald-400">
+                Живой MCP-бенчмарк: {benchReport.passed} / {benchReport.totalTools} OK · Среднее {benchReport.avgLatencyMs} мс · Всего {benchReport.totalDurationMs} мс
+              </div>
+              <div className="flex items-center gap-2 font-mono text-[11px] text-slate-500">
+                <span>Merkle BLAKE3: {benchReport.merkleBlake3.slice(0, 14)}…</span>
+                <button type="button" onClick={() => setBenchReport(null)} className="text-slate-400 hover:text-slate-200">
+                  Скрыть
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              {benchReport.results.map((r) => (
+                <div
+                  key={r.tool}
+                  className={`p-2 rounded border font-mono text-[11px] ${
+                    r.ok
+                      ? 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]'
+                      : 'border-red-400/50 bg-red-50 dark:bg-red-950/30'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">{r.tool}</span>
+                    <span className={r.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-500'}>
+                      {r.ok ? `${r.latencyMs} мс` : 'ERR'}
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-slate-500 flex justify-between mt-0.5">
+                    <span>{r.category}</span>
+                    <span>{r.payloadBytes} Б · {r.blake3.slice(0, 8)}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-start text-xs">
           <div className="lg:col-span-5 space-y-1">
@@ -1226,6 +1347,89 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
             </div>
           </div>
 
+          {/* Live SKILL.md & compact.md Disk Editor */}
+          {editingSkill && (
+            <section className="p-5 rounded-xl bg-white dark:bg-[#0E131F] border-2 border-indigo-500/40 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 font-mono">
+                    Редактор диска: {editingSkill.skillMdRel} + compact.md
+                  </h3>
+                  <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+                    BLAKE3: {editingSkill.blake3.slice(0, 18)}… · Antigravity 24 КБ лимит:{' '}
+                    <span className={editingSkill.withinByteBudget ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-red-500 font-semibold'}>
+                      {editingSkill.withinByteBudget ? 'OK' : 'ПРЕВЫШЕН'}
+                    </span>{' '}
+                    ({new TextEncoder().encode(editSkillMd).length} Б / {editingSkill.antigravityLimitBytes} Б)
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={editBusy}
+                    onClick={handleSaveSkillEditor}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    {editBusy ? 'Сохранение…' : 'Сохранить на диск (+CAS бэкап)'}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Закрыть редактор SKILL.md"
+                    onClick={() => setEditingSkill(null)}
+                    className="p-1.5 rounded border border-slate-300 dark:border-slate-700 text-slate-500 hover:text-slate-900 dark:hover:text-slate-100"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {editSaveNotice && (
+                <div role="status" className="p-2.5 text-xs rounded-md bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-300">
+                  {editSaveNotice}
+                </div>
+              )}
+              {editError && (
+                <div role="alert" className="p-2.5 text-xs rounded-md bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300">
+                  {editError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label htmlFor="edit-skill-md" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {editingSkill.skillMdRel} (~{Math.ceil(editSkillMd.length / 3.8)} ток.)
+                  </label>
+                  <textarea
+                    id="edit-skill-md"
+                    rows={10}
+                    value={editSkillMd}
+                    onChange={(e) => setEditSkillMd(e.target.value)}
+                    className="w-full p-3 text-xs font-mono rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label htmlFor="edit-compact-md" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {editingSkill.compactMdRel} (~{Math.ceil(editCompactMd.length / 3.8)} ток. · Tier 0/1)
+                  </label>
+                  <textarea
+                    id="edit-compact-md"
+                    rows={10}
+                    value={editCompactMd}
+                    onChange={(e) => setEditCompactMd(e.target.value)}
+                    className="w-full p-3 text-xs font-mono rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+              </div>
+
+              {editingSkill.backups.length > 0 && (
+                <div className="text-[11px] text-slate-500 font-mono">
+                  Последние CAS-бэкапы в .omni/skill-backups/: {editingSkill.backups.slice(0, 3).map((b) => b.filename).join(' · ')}
+                </div>
+              )}
+            </section>
+          )}
+
           {/* 50+ SKILL.md Core Pack Table */}
           <div className="rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm">
@@ -1236,6 +1440,7 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
                   <th className="py-2.5 px-4 font-medium">Категория</th>
                   <th className="py-2.5 px-4 font-medium">Описание</th>
                   <th className="py-2.5 px-4 font-medium">Активирует MCP</th>
+                  <th className="py-2.5 px-4 font-medium text-right">Диск</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -1267,6 +1472,17 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
                       </td>
                       <td className="py-2.5 px-4 text-xs font-mono text-slate-500 dark:text-slate-400">
                         {sk.activatesMcp.join(', ')}
+                      </td>
+                      <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => void handleOpenSkillEditor(sk.id)}
+                          aria-label={`Редактировать SKILL.md для ${sk.id}`}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-indigo-500 hover:text-indigo-600 dark:hover:text-indigo-400"
+                        >
+                          <Edit3 className="w-3 h-3" />
+                          SKILL.md
+                        </button>
                       </td>
                     </tr>
                   );

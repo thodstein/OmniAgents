@@ -32,10 +32,11 @@ interface Props {
   privacyScope: string;
   onRefresh: () => Promise<void>;
   onLinkToAst?: (dossierId: string, topic: string) => void;
+  initialTopic?: string;
 }
 
-export const OpenResearchPanel: React.FC<Props> = ({ privacyScope, onRefresh, onLinkToAst }) => {
-  const [topic, setTopic] = useState('Rust BLAKE3 CAS rollback architecture');
+export const OpenResearchPanel: React.FC<Props> = ({ privacyScope, onRefresh, onLinkToAst, initialTopic }) => {
+  const [topic, setTopic] = useState(initialTopic?.trim() || 'Rust BLAKE3 CAS rollback architecture');
   const [mode, setMode] = useState<OpenResearchMode>('deep_academic_code');
   const [depth, setDepth] = useState<2 | 3>(2);
   const [customUrlsText, setCustomUrlsText] = useState('');
@@ -66,6 +67,12 @@ export const OpenResearchPanel: React.FC<Props> = ({ privacyScope, onRefresh, on
   useEffect(() => {
     void loadHistory();
   }, []);
+
+  useEffect(() => {
+    if (initialTopic && initialTopic.trim()) {
+      setTopic(initialTopic.trim());
+    }
+  }, [initialTopic]);
 
   const handleRun = async (e?: React.FormEvent, overrideTopic?: string) => {
     if (e) e.preventDefault();

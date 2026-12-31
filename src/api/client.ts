@@ -180,3 +180,27 @@ export async function apiPost<T>(url: string, body: Record<string, unknown> = {}
   }
   return data as T;
 }
+
+export async function apiDelete<T>(url: string): Promise<T> {
+  const res = await fetch(url, { method: 'DELETE' });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data?.error || `HTTP ${res.status}`);
+  }
+  return data as T;
+}
+
+export async function apiPut<T>(url: string, body: Record<string, unknown> = {}): Promise<T> {
+  const res = await fetch(url, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data?.error || `HTTP ${res.status}`);
+  }
+  return data as T;
+}
+
+

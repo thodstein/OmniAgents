@@ -974,6 +974,8 @@ export function runSelfTestTs() {
   };
 }
 
+export const FRANKENSTEIN_ENGINES_COUNT = 25;
+
 export function runFrankensteinTs(subcommand: string, input = '', args: string[] = []): { exitCode: number; output: string } {
   const payload = parseJsonOrObj(input);
   switch (subcommand) {
@@ -985,10 +987,10 @@ export function runFrankensteinTs(subcommand: string, input = '', args: string[]
       return {
         exitCode: 0,
         output: JSON.stringify({
-          totalModules: 24,
+          totalModules: 25,
           patchBackedModules: 20,
-          bonusModules: 4,
-          pipelines: ['safety-audit', 'web-rag-clean', 'gpu-pack', 'sync-pack', 'deep-research'],
+          bonusModules: 5,
+          pipelines: ['safety-audit', 'web-rag-clean', 'gpu-pack', 'sync-pack', 'deep-research', 'biomechanics-audit'],
         }),
       };
     case 'pipeline':

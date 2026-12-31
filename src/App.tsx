@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Blocks,
+  Command,
   Cpu,
   FlaskConical,
+  HardDrive,
   HardDriveDownload,
   Layers,
   Menu,
@@ -12,10 +14,12 @@ import {
   Smartphone,
   Sun,
   Terminal,
+  Workflow,
   X,
 } from 'lucide-react';
 import { apiGet, type OmniAppState } from './api/client';
 import { FleetView } from './components/FleetView';
+import { AgentOrchestratorView } from './components/AgentOrchestratorView';
 import { CoderEconomyView } from './components/CoderEconomyView';
 import { ResearchQaLabView } from './components/ResearchQaLabView';
 import { McpSkillsView } from './components/McpSkillsView';
@@ -24,18 +28,31 @@ import { DistillView } from './components/DistillView';
 import { ReleasesRegistryView } from './components/ReleasesRegistryView';
 import { StudioScienceView } from './components/StudioScienceView';
 import { MobileApkView } from './components/MobileApkView';
+import { GlobalCommandPalette } from './components/GlobalCommandPalette';
+import { WorkspaceInspectorModal } from './components/WorkspaceInspectorModal';
 
-type TabId = 'fleet' | 'coder' | 'research_qa' | 'mcp' | 'sync' | 'distill' | 'releases' | 'studio' | 'mobile';
+type TabId =
+  | 'fleet'
+  | 'orchestrator'
+  | 'coder'
+  | 'research_qa'
+  | 'mcp'
+  | 'sync'
+  | 'distill'
+  | 'releases'
+  | 'studio'
+  | 'mobile';
 
 const NAV_ITEMS: Array<{ id: TabId; label: string; breadcrumb: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'fleet', label: 'Флот и Рой', breadcrumb: 'Оркестратор / Флот и 48 фич', icon: Layers },
+  { id: 'orchestrator', label: 'Авто-Оркестратор', breadcrumb: 'Автономный агент / Порядок навыков, плагинов и MCP (DAG)', icon: Workflow },
   { id: 'coder', label: 'OmniCoder и Контекст', breadcrumb: 'Ядро / SkillRouter v2 и Экономия', icon: Terminal },
   { id: 'research_qa', label: 'Поиск, CDP и OmniQA', breadcrumb: 'Этапы A2 & A6 / Поиск, Context7, QA Lab', icon: Search },
-  { id: 'mcp', label: 'MCP и 50 Навыков', breadcrumb: 'Инструменты / 72 MCP и SKILL.md', icon: Blocks },
+  { id: 'mcp', label: 'MCP и 52 Навыка', breadcrumb: 'Инструменты / 72 MCP и SKILL.md', icon: Blocks },
   { id: 'sync', label: 'OmniSync и Сеть', breadcrumb: 'Кодеры / OmniSync, Switch, RoadShield', icon: Cpu },
   { id: 'distill', label: 'OmniDistill Trainer', breadcrumb: 'Модели / Дистилляция и LoRA', icon: FlaskConical },
   { id: 'releases', label: 'Релизы, Доноры и GC', breadcrumb: 'Реестр / Release Factory и 74 донора', icon: HardDriveDownload },
-  { id: 'studio', label: 'Студия, 3D и Наука', breadcrumb: 'Студия / OmniSlides, 3D/Видео и MedVerify', icon: Presentation },
+  { id: 'studio', label: 'Студия, 3D и Наука', breadcrumb: 'Студия / AllSports 3D, OmniSlides и MedVerify', icon: Presentation },
   { id: 'mobile', label: 'Android APK Пульт', breadcrumb: 'Мобильный клиент / OmniAgents APK', icon: Smartphone },
 ];
 
@@ -45,6 +62,12 @@ export default function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [darkMode, setDarkMode] = useState(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [diskInspectorOpen, setDiskInspectorOpen] = useState(false);
+  const [diskInspectorDir, setDiskInspectorDir] = useState('.omni');
+  const [orchestratorPrompt, setOrchestratorPrompt] = useState<string | undefined>(undefined);
+  const [fleetTaskPrompt, setFleetTaskPrompt] = useState<string | undefined>(undefined);
+  const [researchTopic, setResearchTopic] = useState<string | undefined>(undefined);
 
   const fetchState = useCallback(async () => {
     try {
@@ -69,6 +92,17 @@ export default function App() {
     }
   }, [darkMode]);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const activeNav = NAV_ITEMS.find((n) => n.id === activeTab) ?? NAV_ITEMS[0];
 
   const handleNavigate = (tab: string) => {
@@ -76,6 +110,29 @@ export default function App() {
       setActiveTab(tab as TabId);
       setMobileMenuOpen(false);
     }
+  };
+
+  const handleOpenOrchestratorWithPrompt = (promptText: string) => {
+    setOrchestratorPrompt(promptText);
+    setActiveTab('orchestrator');
+    setMobileMenuOpen(false);
+  };
+
+  const handleDispatchToFleet = (promptText: string) => {
+    setFleetTaskPrompt(promptText);
+    setActiveTab('fleet');
+    setMobileMenuOpen(false);
+  };
+
+  const handleOpenResearchTopic = (topicText: string) => {
+    setResearchTopic(topicText);
+    setActiveTab('research_qa');
+    setMobileMenuOpen(false);
+  };
+
+  const handleOpenDiskInspector = (dir = '.omni') => {
+    setDiskInspectorDir(dir);
+    setDiskInspectorOpen(true);
   };
 
   return (
@@ -186,7 +243,26 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleOpenDiskInspector('.omni')}
+              aria-label="Открыть инспектор диска и артефактов .omni"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-blue-500 transition-colors"
+            >
+              <HardDrive className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Диск и .omni</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              aria-label="Открыть быстрый поиск и команды (Ctrl+K)"
+              className="inline-flex items-center gap-2 px-3 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-blue-500 transition-colors"
+            >
+              <Command className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Поиск и DAG</span>
+              <span className="font-mono text-[10px] text-slate-400 hidden md:inline">Ctrl+K</span>
+            </button>
             <button
               type="button"
               aria-label={darkMode ? 'Переключить на светлую тему Daylight Paper' : 'Переключить на тёмную тему Dark Obsidian'}
@@ -198,7 +274,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => handleNavigate('releases')}
-              className="px-4 py-2 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0"
+              className="px-3 sm:px-4 py-2 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0"
             >
               Релизы и Доноры
             </button>
@@ -217,17 +293,41 @@ export default function App() {
             </div>
           ) : (
             <>
-              {activeTab === 'fleet' && <FleetView state={state} onRefresh={fetchState} onNavigateTab={handleNavigate} />}
+              {activeTab === 'fleet' && (
+                <FleetView
+                  state={state}
+                  onRefresh={fetchState}
+                  onNavigateTab={handleNavigate}
+                  onPlanInOrchestrator={handleOpenOrchestratorWithPrompt}
+                  initialTaskPrompt={fleetTaskPrompt}
+                />
+              )}
+              {activeTab === 'orchestrator' && (
+                <AgentOrchestratorView
+                  state={state}
+                  onRefresh={fetchState}
+                  onNavigateTab={handleNavigate}
+                  onDispatchToFleet={handleDispatchToFleet}
+                  onOpenDiskInspector={handleOpenDiskInspector}
+                  initialPrompt={orchestratorPrompt}
+                />
+              )}
               {activeTab === 'coder' && <CoderEconomyView state={state} onRefresh={fetchState} />}
-              {activeTab === 'research_qa' && <ResearchQaLabView state={state} onRefresh={fetchState} />}
+              {activeTab === 'research_qa' && (
+                <ResearchQaLabView
+                  state={state}
+                  onRefresh={fetchState}
+                  initialResearchTopic={researchTopic}
+                />
+              )}
               {activeTab === 'mcp' && <McpSkillsView state={state} onRefresh={fetchState} />}
               {activeTab === 'sync' && <SyncSwitchView state={state} onRefresh={fetchState} />}
               {activeTab === 'distill' && <DistillView state={state} onRefresh={fetchState} />}
               {activeTab === 'releases' && <ReleasesRegistryView state={state} onRefresh={fetchState} />}
               {activeTab === 'studio' && (
                 <StudioScienceView
-                  onLinkToResearch={() => handleNavigate('research_qa')}
-                  onDispatchWorkerTask={() => handleNavigate('fleet')}
+                  onLinkToResearch={(topic) => handleOpenResearchTopic(topic)}
+                  onDispatchWorkerTask={(title, prompt) => handleDispatchToFleet(`${title}: ${prompt}`)}
                 />
               )}
               {activeTab === 'mobile' && <MobileApkView state={state} onRefresh={fetchState} />}
@@ -235,6 +335,23 @@ export default function App() {
           )}
         </main>
       </div>
+
+      <GlobalCommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        state={state}
+        navItems={NAV_ITEMS.map(({ id, label, breadcrumb }) => ({ id, label, breadcrumb }))}
+        onNavigateTab={handleNavigate}
+        onOpenOrchestratorWithPrompt={handleOpenOrchestratorWithPrompt}
+        onOpenDiskInspector={handleOpenDiskInspector}
+        onToggleTheme={() => setDarkMode((d) => !d)}
+      />
+
+      <WorkspaceInspectorModal
+        open={diskInspectorOpen}
+        initialDir={diskInspectorDir}
+        onClose={() => setDiskInspectorOpen(false)}
+      />
     </div>
   );
 }

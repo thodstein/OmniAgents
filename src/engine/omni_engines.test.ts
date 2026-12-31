@@ -1228,8 +1228,109 @@ test('AllSports 3D Biomechanics & Motion Refinement (Frankenstein #25, 25 muscle
   assert.ok(Array.isArray(pipeParsed.steps) && pipeParsed.steps.length === 3);
 });
 
+test('Autonomous Agent Orchestrator: Kahn DAG, 4 policy profiles, live zero-stub execution, Chaos Fallback & Merkle root', async () => {
+  const orch = await import('./agent_orchestrator');
+  const root = process.cwd();
 
+  assert.equal(orch.PRESET_RECIPES.length, 10);
+  assert.equal(Object.keys(orch.POLICY_PROFILES).length, 4);
 
+  // 1. Synthesize DAG with AIRGAPPED security profile
+  const airgapDag = orch.buildAutonomousTaskDAG('Проверить утечки gitleaks и запечатать секреты в VaultCore', {
+    coder: 'claude_code',
+    policyProfile: 'max_security_airgap',
+  });
+  assert.equal(airgapDag.cycleCheckPassed, true);
+  assert.ok(airgapDag.nodes.length >= 5);
+  assert.equal(airgapDag.nodes[0].phase, 'Phase0_SafetyAndPolicy');
+  assert.ok(airgapDag.decisionLog.some((d) => d.decision === 'rejected_airgap'));
+  assert.ok(airgapDag.estimatedTokenSavingsPct >= 80);
 
+  // 2. Synthesize AllSports DAG & execute every node LIVE
+  const sportsDag = orch.buildAutonomousTaskDAG('Провести аудит приседаний powerlifting_back_squat и исправить вальгус allsports', {
+    coder: 'claude_code',
+    policyProfile: 'balanced_standard',
+  });
+  assert.equal(sportsDag.cycleCheckPassed, true);
+  assert.ok(sportsDag.detectedDomain.includes('AllSports'));
 
+  const executed = [];
+  for (const n of sportsDag.nodes) {
+    const res = await orch.executeStepNode(n, { workspaceRoot: root, dagContext: sportsDag });
+    assert.equal(res.state, 'succeeded');
+    assert.equal(res.blake3Checksum?.length, 64);
+    executed.push(res);
+  }
+  const merkle = orch.computeDagMerkleRoot(executed);
+  assert.equal(merkle.length, 64);
+
+  // 3. Chaos Failure Simulation triggers real fallback chain
+  const chaos = await orch.executeStepNode(sportsDag.nodes[2], {
+    workspaceRoot: root,
+    simulateFailure: true,
+    dagContext: sportsDag,
+  });
+  assert.equal(chaos.state, 'fallback_invoked');
+  assert.equal((chaos.outputResult as { verifiedRecovery?: boolean })?.verifiedRecovery, true);
+
+  // 4. Real Zero-Stub Certification Audit
+  const audit = orch.runDeepZeroStubAudit(root);
+  assert.equal(audit.certifiedZeroStubs, true);
+  assert.equal(audit.passedFranksCount, 25);
+  assert.ok(audit.diskSkillFoldersFound >= 50);
+  assert.ok(audit.diskPatchesFound >= 20);
+  assert.equal(audit.merkleAuditDigest.length, 64);
+});
+
+test('Workspace Inspector, SKILL.md Disk Editor (CAS backup + secret redaction) & Workspace Auto-Sense', async () => {
+  const wi = await import('./workspace_inspector');
+  const root = process.cwd();
+
+  // 1. Security containment: block traversal, .env, .key, unknown root
+  assert.throws(() => wi.resolveSafeWorkspacePath(root, '../etc/passwd'));
+  assert.throws(() => wi.resolveSafeWorkspacePath(root, '.env'));
+  assert.throws(() => wi.resolveSafeWorkspacePath(root, 'src/private.key'));
+
+  // 2. Real workspace browsing & BLAKE3 file reading
+  const dirList = wi.browseWorkspaceDirectory(root, 'src/engine');
+  assert.ok(dirList.totalFiles >= 10);
+  const pkgRead = wi.readSafeWorkspaceFile(root, 'package.json');
+  assert.equal(pkgRead.blake3.length, 64);
+  assert.ok(pkgRead.content.includes('"dependencies"'));
+
+  // 3. SKILL.md disk read + edit + CAS backup + secret redaction in isolated tmpDir
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-skill-edit-'));
+  try {
+    fs.mkdirSync(path.join(tmpDir, 'skills', 'test-skill'), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, 'skills', 'test-skill', 'SKILL.md'), '# Original Skill\nVersion 1', 'utf8');
+
+    const before = wi.readSkillFilesFromDisk(tmpDir, 'test-skill');
+    assert.equal(before.existsOnDisk, true);
+    assert.equal(before.withinByteBudget, true);
+
+    const saved = wi.saveSkillFilesToDisk(
+      tmpDir,
+      'test-skill',
+      '# Updated Skill\nLeaked key=sk-ant-testsecret1234567890',
+      '# Compact\nSafe rules',
+    );
+    assert.equal(saved.ok, true);
+    assert.ok(saved.backupPath && saved.backupPath.includes('.omni/skill-backups/'));
+    assert.ok(saved.redactedSecrets >= 1);
+
+    const after = wi.readSkillFilesFromDisk(tmpDir, 'test-skill');
+    assert.ok(after.skillMdContent.includes('[REDACTED_SECRET]'));
+    assert.equal(after.skillMdContent.includes('sk-ant-testsecret'), false);
+    assert.equal(after.backups.length, 1);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 4. Real Workspace Auto-Sense probe
+  const sense = wi.runWorkspaceAutoSense(root, 'STANDARD_CLOUD_ALLOWED');
+  assert.ok(sense.counts.tsFiles >= 20);
+  assert.ok(sense.counts.skillDirs >= 50);
+  assert.ok(sense.counts.patchFiles >= 20);
+  assert.equal(sense.suggestedTasks.length, 3);
+});
 

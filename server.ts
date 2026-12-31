@@ -37,6 +37,30 @@ import {
   generateBoocaEditsDiff,
   type MotionRefinementEdit,
 } from './src/engine/allsports_biomechanics';
+import {
+  buildAutonomousTaskDAG,
+  computeDagMerkleRoot,
+  deleteOrchestratorRun,
+  executeStepNode,
+  listOrchestratorRuns,
+  POLICY_PROFILES,
+  PRESET_RECIPES,
+  runDeepZeroStubAudit,
+  saveOrchestratorRun,
+  writeCoderDirectiveToDisk,
+  type OrchestrationDAG,
+  type OrchestrationStepNode,
+  type OrchestratorPolicyProfileId,
+  type PriorityWeights,
+} from './src/engine/agent_orchestrator';
+import {
+  browseWorkspaceDirectory,
+  readSafeWorkspaceFile,
+  readSkillFilesFromDisk,
+  resolveSafeWorkspacePath,
+  runWorkspaceAutoSense,
+  saveSkillFilesToDisk,
+} from './src/engine/workspace_inspector';
 
 const execFileAsync = promisify(execFile);
 
@@ -2056,6 +2080,147 @@ async function startServer() {
     }
   });
 
+  // Live 12-tool JSON-RPC 2.0 MCP Benchmark & Health Matrix
+  app.post('/api/mcp/benchmark', async (_req, res) => {
+    const suite: Array<{ tool: string; category: string; args: Record<string, unknown> }> = [
+      { tool: 'omni_discover_tools', category: 'Discovery', args: { query: 'rust', limit: 5 } },
+      { tool: 'omni_rg_search', category: 'Code Search', args: { query: 'blake3Hex', subDir: 'src/engine' } },
+      { tool: 'omni_fd_find', category: 'File Tree', args: { pattern: 'engine', ext: 'ts' } },
+      { tool: 'omni_bat_read', category: 'File Read', args: { path: 'package.json', startLine: 1, endLine: 20 } },
+      { tool: 'omni_dcg_evaluate', category: 'Security DCG', args: { command: 'rm -rf /' } },
+      { tool: 'omni_ast_skeleton', category: 'AST Economy', args: { source: 'pub fn verify(x: i32) -> bool { x > 0 }' } },
+      { tool: 'omni_allsports_biomechanics_audit', category: 'AllSports 3D', args: { motionId: 'powerlifting_back_squat' } },
+      { tool: 'omni_gitleaks_scan', category: 'Secret Audit', args: { subDir: 'src/engine' } },
+      { tool: 'omni_secret_redact', category: 'PrivacyGate', args: { text: 'token=sk-ant-benchmark1234567890' } },
+      { tool: 'omni_frankenstein_run', category: 'Frankenstein', args: { subcommand: 'self-test' } },
+      { tool: 'omni_d2_render', category: 'Diagrams D2', args: { source: 'Agent -> DAG -> Verify' } },
+      { tool: 'omni_3d_inspect', category: '3D Meshopt', args: { preset: 'omni_drone' } },
+    ];
+    const startedAll = Date.now();
+    const results: Array<{
+      tool: string;
+      category: string;
+      ok: boolean;
+      latencyMs: number;
+      payloadBytes: number;
+      blake3: string;
+      preview: string;
+      error?: string;
+    }> = [];
+
+    for (const item of suite) {
+      const t0 = Date.now();
+      try {
+        const out = await executeLiveMcpTool(item.tool, item.args);
+        const serialized = JSON.stringify(out);
+        results.push({
+          tool: item.tool,
+          category: item.category,
+          ok: true,
+          latencyMs: Math.max(1, Date.now() - t0),
+          payloadBytes: Buffer.byteLength(serialized, 'utf8'),
+          blake3: blake3Hex(serialized).slice(0, 16),
+          preview: serialized.slice(0, 140),
+        });
+      } catch (err) {
+        results.push({
+          tool: item.tool,
+          category: item.category,
+          ok: false,
+          latencyMs: Math.max(1, Date.now() - t0),
+          payloadBytes: 0,
+          blake3: '',
+          preview: '',
+          error: (err as Error).message,
+        });
+      }
+    }
+
+    const passed = results.filter((r) => r.ok).length;
+    res.json({
+      ranAt: new Date().toISOString(),
+      totalTools: results.length,
+      passed,
+      totalDurationMs: Math.max(1, Date.now() - startedAll),
+      avgLatencyMs: Number((results.reduce((a, r) => a + r.latencyMs, 0) / Math.max(1, results.length)).toFixed(1)),
+      merkleBlake3: blake3Hex(results.map((r) => `${r.tool}:${r.blake3}`).join('|')),
+      results,
+    });
+  });
+
+  // Live SKILL.md Disk Reader & CAS-Backed Editor
+  app.get('/api/skills/:id/files', (req, res) => {
+    try {
+      const bundle = readSkillFilesFromDisk(WORKSPACE_ROOT, String(req.params.id ?? ''));
+      res.json(bundle);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.put('/api/skills/:id/files', (req, res) => {
+    try {
+      const skillId = String(req.params.id ?? '');
+      const skillMd = String(req.body?.skillMdContent ?? '');
+      const compactMd = typeof req.body?.compactMdContent === 'string' ? req.body.compactMdContent : undefined;
+      if (!skillMd.trim()) {
+        res.status(400).json({ error: 'Содержимое SKILL.md не может быть пустым.' });
+        return;
+      }
+      const saved = saveSkillFilesToDisk(WORKSPACE_ROOT, skillId, skillMd, compactMd);
+      broadcastFleetEvent({
+        level: 'ok',
+        step: 'skill-disk-edit',
+        message: `Навык ${saved.skillId} обновлён на диске (${saved.skillMdBytes} Б · BLAKE3 ${saved.blake3.slice(0, 12)})`,
+      });
+      res.json(saved);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // Live Safe Workspace & .omni Artifacts Explorer
+  app.get('/api/workspace/browse', (req, res) => {
+    try {
+      const relDir = String(req.query.dir ?? '.omni');
+      res.json(browseWorkspaceDirectory(WORKSPACE_ROOT, relDir));
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.get('/api/workspace/read', (req, res) => {
+    try {
+      const relPath = String(req.query.path ?? '');
+      if (!relPath) {
+        res.status(400).json({ error: 'Укажите параметр path.' });
+        return;
+      }
+      res.json(readSafeWorkspaceFile(WORKSPACE_ROOT, relPath));
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.get('/api/workspace/download', (req, res) => {
+    try {
+      const relPath = String(req.query.path ?? '');
+      if (!relPath) {
+        res.status(400).json({ error: 'Укажите параметр path.' });
+        return;
+      }
+      const { abs } = resolveSafeWorkspacePath(WORKSPACE_ROOT, relPath);
+      if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
+        res.status(404).json({ error: 'Файл не найден.' });
+        return;
+      }
+      res.setHeader('Content-Disposition', `attachment; filename="${path.basename(abs)}"`);
+      res.send(fs.readFileSync(abs));
+    } catch (err) {
+      res.status(403).json({ error: (err as Error).message });
+    }
+  });
+
   app.post('/api/knowledge/add-skill', (req, res) => {
     const { id, category, title, keywords = [], activatesMcp = ['omni-ast-mcp'], compactBody } = req.body ?? {};
     if (!id || !title) {
@@ -3510,6 +3675,65 @@ async function startServer() {
     res.json({ ok: true, worker, workers: state.workers, sessionSteps: state.sessionSteps });
   });
 
+  app.delete('/api/fleet/tasks/:id', (req, res) => {
+    const id = String(req.params.id ?? '');
+    const before = state.workers.length;
+    state.workers = state.workers.filter((w) => w.id !== id);
+    if (state.workers.length === before) {
+      res.status(404).json({ error: 'Воркер не найден' });
+      return;
+    }
+    saveState(state);
+    broadcastFleetEvent({ level: 'info', workerId: id, step: 'worker-delete', message: `Воркер ${id} удалён из активного реестра Флота.` });
+    res.json({ ok: true, deletedId: id, workers: state.workers });
+  });
+
+  app.post('/api/fleet/run-wave', async (_req, res) => {
+    const targets = state.workers.filter((w) => w.status === 'running').slice(0, 6);
+    const results: Array<{ workerId: string; title: string; durationMs: number; matchedFiles: number; secretsFound: number }> = [];
+    const combinedMcps = [...MCP_SERVERS_72, ...(state.customMcps ?? [])];
+
+    for (const worker of targets) {
+      const t0 = Date.now();
+      const proj = state.projects.find((p) => p.id === worker.projectId) ?? state.projects[0];
+      const report = await executeRealWorkerPipeline({
+        workspaceRoot: WORKSPACE_ROOT,
+        title: worker.title,
+        project: proj,
+        coder: worker.coder,
+        modelId: worker.modelId || proj?.defaultModel || 'claude-sonnet-4-6',
+        providerId: 'prov-ollama',
+        slashCommand: worker.slashCommand ?? null,
+        privacyScope: state.privacyScope,
+        skills: state.skills,
+        mcpServers: combinedMcps,
+        routedSkillIds: worker.executionReport?.routedSkills ?? [],
+      });
+      worker.executionReport = report;
+      worker.phase = 'Verify';
+      results.push({
+        workerId: worker.id,
+        title: worker.title,
+        durationMs: Math.max(1, Date.now() - t0),
+        matchedFiles: report.matchedFiles?.length ?? 0,
+        secretsFound: report.secretFindingsCount ?? 0,
+      });
+      broadcastFleetEvent({
+        level: 'ok',
+        workerId: worker.id,
+        step: 'swarm-wave',
+        message: `Волна Роя: ${worker.id} (${worker.coder}) проверил ${report.matchedFiles?.length ?? 0} совпадений, секретов: ${report.secretFindingsCount ?? 0}`,
+      });
+    }
+    saveState(state);
+    res.json({
+      ok: true,
+      executedCount: results.length,
+      results,
+      workers: state.workers,
+    });
+  });
+
   app.post('/api/session/fork', (req, res) => {
     const step = Number(req.body?.step ?? 1);
     const targetCoder = String(req.body?.targetCoder ?? 'Claude Code');
@@ -4262,6 +4486,251 @@ async function startServer() {
       }
     }
     res.json({ exists: false, data: null });
+  });
+
+  // -------------------------------------------------------------
+  // Autonomous Agent Tool, Skill & Plugin Orchestrator Endpoints
+  // -------------------------------------------------------------
+  app.get('/api/orchestrator/presets', (_req, res) => {
+    res.json({
+      presets: PRESET_RECIPES,
+      profiles: Object.values(POLICY_PROFILES),
+    });
+  });
+
+  app.post('/api/orchestrator/dag', (req, res) => {
+    const prompt = String(req.body?.prompt ?? 'Проверить безопасность репозитория и провести рефакторинг');
+    const coder = String(req.body?.coder ?? 'omnicoder');
+    const policyProfile = (req.body?.policyProfile as OrchestratorPolicyProfileId | undefined) ?? 'balanced_standard';
+    const customWeights = (req.body?.customWeights as Partial<PriorityWeights> | undefined);
+    const maxContextTokens = req.body?.maxContextTokens ? Number(req.body.maxContextTokens) : undefined;
+    const privacyScope = req.body?.privacyScope ? String(req.body.privacyScope) : undefined;
+    const errorOutput = String(req.body?.errorOutput ?? '');
+
+    const dag = buildAutonomousTaskDAG(prompt, {
+      coder,
+      policyProfile,
+      customWeights,
+      maxContextTokens,
+      privacyScope,
+      errorOutput,
+    });
+
+    broadcastFleetEvent({
+      level: 'ok',
+      step: 'orchestrator-dag',
+      message: `Построен DAG «${dag.detectedDomain}» (${dag.policyProfile}): ${dag.nodes.length} фаз, экономия контекста ${dag.estimatedTokenSavingsPct}%`,
+    });
+
+    res.json(dag);
+  });
+
+  app.post('/api/orchestrator/step', async (req, res) => {
+    const node = req.body?.node as OrchestrationStepNode;
+    const dagContext = req.body?.dagContext as Partial<OrchestrationDAG>;
+    const simulateFailure = Boolean(req.body?.simulateFailure);
+
+    if (!node || !node.tool) {
+      res.status(400).json({ error: 'node with tool definition is required' });
+      return;
+    }
+
+    const executed = await executeStepNode(node, {
+      workspaceRoot: WORKSPACE_ROOT,
+      simulateFailure,
+      dagContext,
+    });
+
+    broadcastFleetEvent({
+      level: executed.state === 'succeeded' ? 'ok' : 'warn',
+      step: `exec-step-${executed.sequence}`,
+      message: `Шаг ${executed.sequence} (${executed.tool.name}): ${executed.state} (${executed.durationMs ?? 0} мс, BLAKE3 ${executed.blake3Checksum?.slice(0, 12)})`,
+    });
+
+    res.json(executed);
+  });
+
+  app.post('/api/orchestrator/execute', async (req, res) => {
+    const dag = req.body?.dag as OrchestrationDAG;
+    const coder = String(req.body?.coder ?? 'omnicoder');
+    if (!dag || !Array.isArray(dag.nodes)) {
+      res.status(400).json({ error: 'dag with nodes array is required' });
+      return;
+    }
+
+    const executedNodes: OrchestrationStepNode[] = [];
+    for (const node of dag.nodes) {
+      const executed = await executeStepNode(node, {
+        workspaceRoot: WORKSPACE_ROOT,
+        dagContext: dag,
+      });
+      executedNodes.push(executed);
+    }
+
+    const merkleRootBlake3 = computeDagMerkleRoot(executedNodes);
+    const totalDurationMs = executedNodes.reduce((acc, n) => acc + (n.durationMs ?? 0), 0);
+    const totalTokensUsed = executedNodes.reduce((acc, n) => acc + (n.tokensUsed ?? 0), 0);
+    const allSucceeded = executedNodes.every((n) => n.state === 'succeeded' || n.state === 'fallback_invoked' || n.state === 'skipped');
+    const completedAt = new Date().toISOString();
+
+    const completedDag: OrchestrationDAG = {
+      ...dag,
+      nodes: executedNodes,
+      merkleRootBlake3,
+    };
+
+    const runId = `run-${Date.now().toString(36)}-${merkleRootBlake3.slice(0, 6)}`;
+    saveOrchestratorRun(WORKSPACE_ROOT, {
+      runId,
+      dagId: dag.dagId,
+      userPrompt: dag.userPrompt,
+      detectedDomain: dag.detectedDomain,
+      policyProfile: dag.policyProfile,
+      coder,
+      stepsTotal: executedNodes.length,
+      stepsSucceeded: executedNodes.filter((n) => n.state === 'succeeded').length,
+      stepsFallback: executedNodes.filter((n) => n.state === 'fallback_invoked').length,
+      totalDurationMs,
+      totalTokensUsed,
+      merkleRootBlake3,
+      completedAt,
+      dag: completedDag,
+    });
+
+    broadcastFleetEvent({
+      level: allSucceeded ? 'ok' : 'warn',
+      step: 'orchestrator-full-exec',
+      message: `DAG «${dag.detectedDomain}» завершён за ${totalDurationMs} мс · Merkle BLAKE3 ${merkleRootBlake3.slice(0, 14)}`,
+    });
+
+    res.json({
+      ...completedDag,
+      runId,
+      totalDurationMs,
+      totalTokensUsed,
+      allSucceeded,
+      completedAt,
+    });
+  });
+
+  app.get('/api/orchestrator/runs', (_req, res) => {
+    res.json({ runs: listOrchestratorRuns(WORKSPACE_ROOT) });
+  });
+
+  app.delete('/api/orchestrator/runs/:runId', (req, res) => {
+    const runId = String(req.params.runId ?? '');
+    const runs = deleteOrchestratorRun(WORKSPACE_ROOT, runId);
+    res.json({ ok: true, runs });
+  });
+
+  app.post('/api/orchestrator/apply-coder', (req, res) => {
+    const coder = String(req.body?.coder ?? 'claude_code');
+    const dag = req.body?.dag as OrchestrationDAG;
+    if (!dag || !dag.coderDirectives) {
+      res.status(400).json({ error: 'dag with coderDirectives is required' });
+      return;
+    }
+    const written = writeCoderDirectiveToDisk(WORKSPACE_ROOT, coder, dag);
+    broadcastFleetEvent({
+      level: 'ok',
+      step: 'orchestrator-apply-coder',
+      message: `Директива автономного выбора инструментов записана в ${written.savedRelPath} (${written.bytes} Б)`,
+    });
+    res.json({ ok: true, ...written });
+  });
+
+  app.get('/api/orchestrator/zero-stub-audit', (_req, res) => {
+    const audit = runDeepZeroStubAudit(WORKSPACE_ROOT);
+    res.json(audit);
+  });
+
+  app.get('/api/orchestrator/workspace-probe', (_req, res) => {
+    res.json(runWorkspaceAutoSense(WORKSPACE_ROOT, state.privacyScope));
+  });
+
+  app.post('/api/orchestrator/execute-stream', async (req, res) => {
+    const dag = req.body?.dag as OrchestrationDAG;
+    const coder = String(req.body?.coder ?? 'omnicoder');
+    if (!dag || !Array.isArray(dag.nodes)) {
+      res.status(400).json({ error: 'dag with nodes array is required' });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    const sendEvent = (payload: Record<string, unknown>) => {
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    try {
+      sendEvent({ type: 'dag_init', dagId: dag.dagId, totalSteps: dag.nodes.length });
+      const executedNodes: OrchestrationStepNode[] = [];
+      for (let i = 0; i < dag.nodes.length; i++) {
+        const node = dag.nodes[i];
+        sendEvent({ type: 'step_start', index: i, stepId: node.id, title: node.tool.name, phase: node.phase });
+        const executed = await executeStepNode(node, {
+          workspaceRoot: WORKSPACE_ROOT,
+          dagContext: dag,
+        });
+        executedNodes.push(executed);
+        sendEvent({ type: 'step_done', index: i, node: executed });
+      }
+
+      const merkleRootBlake3 = computeDagMerkleRoot(executedNodes);
+      const totalDurationMs = executedNodes.reduce((acc, n) => acc + (n.durationMs ?? 0), 0);
+      const totalTokensUsed = executedNodes.reduce((acc, n) => acc + (n.tokensUsed ?? 0), 0);
+      const allSucceeded = executedNodes.every((n) => n.state === 'succeeded' || n.state === 'fallback_invoked' || n.state === 'skipped');
+      const completedAt = new Date().toISOString();
+
+      const completedDag: OrchestrationDAG = {
+        ...dag,
+        nodes: executedNodes,
+        merkleRootBlake3,
+      };
+
+      const runId = `run-${Date.now().toString(36)}-${merkleRootBlake3.slice(0, 6)}`;
+      saveOrchestratorRun(WORKSPACE_ROOT, {
+        runId,
+        dagId: dag.dagId,
+        userPrompt: dag.userPrompt,
+        detectedDomain: dag.detectedDomain,
+        policyProfile: dag.policyProfile,
+        coder,
+        stepsTotal: executedNodes.length,
+        stepsSucceeded: executedNodes.filter((n) => n.state === 'succeeded').length,
+        stepsFallback: executedNodes.filter((n) => n.state === 'fallback_invoked').length,
+        totalDurationMs,
+        totalTokensUsed,
+        merkleRootBlake3,
+        completedAt,
+        dag: completedDag,
+      });
+
+      broadcastFleetEvent({
+        level: allSucceeded ? 'ok' : 'warn',
+        step: 'orchestrator-stream-exec',
+        message: `SSE DAG «${dag.detectedDomain}» завершён за ${totalDurationMs} мс · BLAKE3 ${merkleRootBlake3.slice(0, 14)}`,
+      });
+
+      sendEvent({
+        type: 'dag_complete',
+        result: {
+          ...completedDag,
+          runId,
+          totalDurationMs,
+          totalTokensUsed,
+          allSucceeded,
+          completedAt,
+        },
+      });
+    } catch (err) {
+      sendEvent({ type: 'error', message: (err as Error).message });
+    } finally {
+      res.end();
+    }
   });
 
   app.get('/api/research/openresearch/history', (_req, res) => {

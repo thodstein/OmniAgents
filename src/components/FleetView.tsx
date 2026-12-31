@@ -17,7 +17,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { apiGet, apiPost, type OmniAppState, type SlashCommandDef, type SwarmWorker } from '../api/client';
+import { apiDelete, apiGet, apiPost, type OmniAppState, type SlashCommandDef, type SwarmWorker } from '../api/client';
 import type { LifecyclePhase } from '../engine/catalog';
 import { ExplainDisclosure } from './ExplainDisclosure';
 
@@ -25,6 +25,8 @@ interface Props {
   state: OmniAppState;
   onRefresh: () => Promise<void>;
   onNavigateTab: (tab: string) => void;
+  onPlanInOrchestrator?: (prompt: string) => void;
+  initialTaskPrompt?: string;
 }
 
 type PopupTriggerKind = 'command' | 'skill' | 'mcp' | 'model';
@@ -39,9 +41,15 @@ interface PopupOption {
   modelId?: string;
 }
 
-export const FleetView: React.FC<Props> = ({ state, onRefresh, onNavigateTab }) => {
+export const FleetView: React.FC<Props> = ({
+  state,
+  onRefresh,
+  onNavigateTab,
+  onPlanInOrchestrator,
+  initialTaskPrompt,
+}) => {
   const [selectedProjectId, setSelectedProjectId] = useState<string>(state.projects[0]?.id ?? 'proj-omniagents-core');
-  const [taskTitle, setTaskTitle] = useState('');
+  const [taskTitle, setTaskTitle] = useState(initialTaskPrompt ?? '');
   const [topology, setTopology] = useState<'Parallel Worktree' | 'Pipeline' | 'Competitive Best-of-N' | 'Red-Team'>('Parallel Worktree');
   const [coder, setCoder] = useState<string>(state.projects[0]?.defaultCoder ?? 'omnicoder');
   const [modelId, setModelId] = useState<string>(state.projects[0]?.defaultModel ?? 'claude-sonnet-4-6');
@@ -67,10 +75,19 @@ export const FleetView: React.FC<Props> = ({ state, onRefresh, onNavigateTab }) 
 
   // Worker drawer & actions
   const [expandedWorkerId, setExpandedWorkerId] = useState<string | null>(state.workers[0]?.id ?? null);
+  const [workerFilter, setWorkerFilter] = useState<'all' | 'running' | 'completed'>('all');
+  const [waveBusy, setWaveBusy] = useState(false);
   const [featureFilter, setFeatureFilter] = useState('Все');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialTaskPrompt && initialTaskPrompt.trim()) {
+      setTaskTitle(initialTaskPrompt.trim());
+      setNotice('Задача передана из соседнего раздела — проверьте параметры проекта/модели и нажмите «Запустить воркер».');
+    }
+  }, [initialTaskPrompt]);
   const [auditBusy, setAuditBusy] = useState(false);
   const [auditReport, setAuditReport] = useState<{
     checkedAt: string;
@@ -369,6 +386,40 @@ export const FleetView: React.FC<Props> = ({ state, onRefresh, onNavigateTab }) 
             ? `Создан форк воркера ${workerId} на кодер ${targetCoder}.`
             : `Воркер ${workerId} переведён на следующую фазу жизненного цикла.`,
       );
+      await onRefresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRunSwarmWave = async () => {
+    setWaveBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiPost<{ ok: boolean; executedCount: number }>('/api/fleet/run-wave', {});
+      setNotice(
+        res.executedCount > 0
+          ? `Волна Роя завершена: прогнаны ${res.executedCount} активных воркеров через реальный пайплайн проекта.`
+          : 'Нет активных воркеров со статусом «В работе» для пакетного прогона.',
+      );
+      await onRefresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setWaveBusy(false);
+    }
+  };
+
+  const handleDeleteWorker = async (workerId: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await apiDelete(`/api/fleet/tasks/${encodeURIComponent(workerId)}`);
+      if (expandedWorkerId === workerId) setExpandedWorkerId(null);
+      setNotice(`Воркер ${workerId} удалён из реестра Флота.`);
       await onRefresh();
     } catch (err) {
       setError((err as Error).message);
@@ -903,14 +954,31 @@ export const FleetView: React.FC<Props> = ({ state, onRefresh, onNavigateTab }) 
               <span className="text-xs text-slate-500 dark:text-slate-400">
                 Budget Guard: <span className="font-mono tabular-nums">{state.budget.usedSteps}/{state.budget.maxSteps}</span> шагов · Контур: <span className="font-mono">{state.privacyScope}</span>
               </span>
-              <button
-                type="submit"
-                disabled={busy}
-                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
-              >
-                <Play className="w-4 h-4" />
-                Запустить воркер в проекте
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {onPlanInOrchestrator && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onPlanInOrchestrator(
+                        taskTitle.trim() ||
+                          'Провести аудит безопасности репозитория, проверить AST зависимости и подготовить CAS snapshot',
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md border border-indigo-500/40 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/20 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Планировать DAG
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+                >
+                  <Play className="w-4 h-4" />
+                  Запустить воркер в проекте
+                </button>
+              </div>
             </div>
           </form>
         </div>
@@ -1021,7 +1089,7 @@ export const FleetView: React.FC<Props> = ({ state, onRefresh, onNavigateTab }) 
 
       {/* Active Swarm Workers Table + Expandable Execution Report Drawer */}
       <section className="rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
               Сводка выполнения, воркеры и git worktree ({state.workers.length})
@@ -1030,13 +1098,36 @@ export const FleetView: React.FC<Props> = ({ state, onRefresh, onNavigateTab }) 
               Нажмите «Отчёт» у любого воркера, чтобы увидеть проект, подобранные навыки, MCP, модель и пошаговый таймлайн
             </p>
           </div>
-          <div className="max-w-md">
-            <ExplainDisclosure
-              compact
-              title="Что внутри сводки и отчёта каждого воркера?"
-              what="Показывает привязанный проект, проинспектированные файлы, активированные SKILL.md и MCP, выбранную модель/провайдер, вердикт PrivacyGate и кнопки управления фазами."
-              why="Превращает таблицу из сухого списка строк в прозрачную панель контроля выполнения задач."
-            />
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-md border border-slate-200 dark:border-slate-700 overflow-hidden text-xs">
+              {([
+                ['all', `Все (${state.workers.length})`],
+                ['running', `В работе (${runningWorkersCount})`],
+                ['completed', `Готово (${completedWorkersCount})`],
+              ] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setWorkerFilter(key)}
+                  className={`px-2.5 py-1.5 font-medium transition-colors ${
+                    workerFilter === key
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              disabled={waveBusy || runningWorkersCount === 0}
+              onClick={handleRunSwarmWave}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 whitespace-nowrap"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${waveBusy ? 'animate-spin' : ''}`} />
+              {waveBusy ? 'Волна Роя…' : 'Волна Роя (все активные)'}
+            </button>
           </div>
         </div>
 
@@ -1054,7 +1145,9 @@ export const FleetView: React.FC<Props> = ({ state, onRefresh, onNavigateTab }) 
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-              {state.workers.map((w) => {
+              {state.workers
+                .filter((w) => (workerFilter === 'all' ? true : w.status === workerFilter))
+                .map((w) => {
                 const isExpanded = expandedWorkerId === w.id;
                 const rep = w.executionReport;
                 return (
@@ -1114,6 +1207,14 @@ export const FleetView: React.FC<Props> = ({ state, onRefresh, onNavigateTab }) 
                               Фаза
                             </button>
                           )}
+                          <button
+                            type="button"
+                            aria-label={`Удалить воркер ${w.id}`}
+                            onClick={() => void handleDeleteWorker(w.id)}
+                            className="p-1.5 rounded border border-slate-300 dark:border-slate-700 text-slate-500 hover:text-red-500 hover:border-red-400"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
                         </div>
                       </td>
                     </tr>

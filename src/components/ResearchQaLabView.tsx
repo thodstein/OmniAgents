@@ -18,9 +18,10 @@ import type {
 interface Props {
   state: OmniAppState;
   onRefresh: () => Promise<void>;
+  initialResearchTopic?: string;
 }
 
-export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh }) => {
+export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh, initialResearchTopic }) => {
   const [linkedAst, setLinkedAst] = useState<{ dossierId: string; topic: string } | null>(null);
   // Stage A2: Search, CDP, Offline Context7
   const [searchQuery, setSearchQuery] = useState('rust zeroize blake3');
@@ -310,6 +311,7 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh }) => {
       <OpenResearchPanel
         privacyScope={state.privacyScope}
         onRefresh={onRefresh}
+        initialTopic={initialResearchTopic}
         onLinkToAst={(dossierId, topic) => setLinkedAst({ dossierId, topic })}
       />
 
