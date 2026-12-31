@@ -54,6 +54,7 @@ import {
 import {
   checkUpstreamGitHubDonors,
   fetchArticleFromUrl,
+  getDonorGlueCoverage,
   getRealHostPairingInfo,
   getRealInstalledDonorsAndToolchains,
   indexAndSearchWorkspaceDocs,
@@ -65,7 +66,11 @@ import {
   probeRealFfmpegAndPlan,
   readConfinedSyncedFile,
   readRealSpillSlice,
+  runLiveAstGrepSearch,
+  runLiveD2Render,
   runLiveMetaSearch,
+  runLiveTypstCompile,
+  runOmniFrankensteinModule,
   runRealDonorVersionProbe,
   runRealGitHistoryInspect,
   runRealOmniGcSweep,
@@ -940,6 +945,32 @@ async function startServer() {
       return;
     }
     res.json(await runRealDonorVersionProbe(WORKSPACE_ROOT, donorId));
+  });
+
+  app.post('/api/frankenstein/run', async (req, res) => {
+    const subcommand = String(req.body?.subcommand ?? 'self-test');
+    const input = typeof req.body?.input === 'string' ? req.body.input : undefined;
+    const args = Array.isArray(req.body?.args) ? req.body.args.map(String) : [];
+    res.json(await runOmniFrankensteinModule(WORKSPACE_ROOT, subcommand, input, args));
+  });
+
+  app.get('/api/donors/coverage', (_req, res) => {
+    res.json(getDonorGlueCoverage(WORKSPACE_ROOT, state.donors));
+  });
+
+  app.post('/api/tools/d2', async (req, res) => {
+    const source = String(req.body?.source ?? '');
+    res.json(await runLiveD2Render(WORKSPACE_ROOT, source));
+  });
+
+  app.post('/api/tools/ast-grep', async (req, res) => {
+    const pattern = String(req.body?.pattern ?? '');
+    res.json(await runLiveAstGrepSearch(WORKSPACE_ROOT, pattern));
+  });
+
+  app.post('/api/tools/typst', async (req, res) => {
+    const source = String(req.body?.source ?? '');
+    res.json(await runLiveTypstCompile(WORKSPACE_ROOT, source));
   });
 
   app.post('/api/switch/failover-429', (req, res) => {

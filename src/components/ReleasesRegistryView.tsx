@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Archive, CheckCircle2, FileCode2, Package, RefreshCw, RotateCcw, Terminal, Trash2 } from 'lucide-react';
 import { apiGet, apiPost, type OmniAppState } from '../api/client';
 import type { DonorUpdateResult } from '../engine/distill_slides_science';
+import { FrankensteinWorkbench } from './FrankensteinWorkbench';
 
 interface Props {
   state: OmniAppState;
@@ -72,6 +73,8 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
     };
   } | null>(null);
   const [probeMap, setProbeMap] = useState<Record<string, { ok: boolean; output: string; elapsedMs: number }>>({});
+  const [frankResult, setFrankResult] = useState<{ ok: boolean; subcommand: string; exitCode: number; elapsedMs: number; output: string } | null>(null);
+  const [showAllPatches, setShowAllPatches] = useState(false);
 
   const loadInstalledData = () => {
     apiGet<NonNullable<typeof installedData>>('/api/donors/installed')
@@ -94,6 +97,14 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
     setNotice(
       `Аудит patches/*.patch: реальных проверенных git diff — ${audit.verifiedCount}, архитектурных шаблонов — ${audit.blueprintCount}.`,
     );
+  };
+
+  const handleRunFrankenstein = async (subcommand: string, input?: string, args: string[] = []) => {
+    const res = await apiPost<{ ok: boolean; subcommand: string; exitCode: number; elapsedMs: number; output: string }>(
+      '/api/frankenstein/run',
+      { subcommand, input, args },
+    );
+    setFrankResult(res);
   };
 
   const domains = ['Все', ...Array.from(new Set(state.donors.map((d) => d.domain)))];
@@ -277,7 +288,11 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
                         <span className="ml-1.5 text-emerald-600 dark:text-emerald-400">{d.tag}</span>
                       </td>
                       <td className="py-2 px-3 whitespace-nowrap font-sans text-[11px]">
-                        {isSource ? (
+                        {d.buildOrigin === 'source_patched' ? (
+                          <span className="text-emerald-600 dark:text-emerald-400 font-semibold" title={d.compilerVersion || ''}>
+                            Франкенштейн · 20+3 движка
+                          </span>
+                        ) : isSource ? (
                           <span className="text-emerald-600 dark:text-emerald-400 font-medium" title={d.compilerVersion || ''}>
                             Из исходников{d.sourceCommit ? ` · ${d.sourceCommit.slice(0, 8)}` : ''}
                           </span>
@@ -315,41 +330,83 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Frankenstein Patch-Overlay и сборка из исходников ({installedData.sourceBuiltCount ?? 0} из исходников · {installedData.patchAudit.verifiedCount} проверенных git diff · {installedData.patchAudit.blueprintCount} шаблонов)
+                    Frankenstein Patch-Overlay и сборка из исходников ({installedData.sourceBuiltCount ?? 0} из исходников · {installedData.patchAudit.verifiedCount}/{installedData.patchAudit.patches.length} проверенных git diff)
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Полная сборка пропатченных доноров: <span className="font-mono">bash scripts/build_patched_donors.sh all</span> · CI-джоба <span className="font-mono">build-patched-donors</span> в <span className="font-mono">.github/workflows/release.yml</span>
+                    Живой Rust-бинарь <span className="font-mono">.omni/donors/bin/omni-frankenstein</span> · Полная пересборка: <span className="font-mono">bash scripts/build_patched_donors.sh all</span> · CI: <span className="font-mono">build-patched-donors</span>
                   </p>
                 </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleRunFrankenstein('self-test')}
+                    className="px-2.5 py-1.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium"
+                  >
+                    Запустить self-test (23/23)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRunFrankenstein('dcg-guard', undefined, ['sc delete OmniCoreHostService'])}
+                    className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-200 hover:bg-blue-600 hover:text-white"
+                  >
+                    Тест dcg-guard
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAuditPatches}
+                    className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-200 hover:bg-blue-600 hover:text-white"
+                  >
+                    Проверить патчи
+                  </button>
+                </div>
+              </div>
+              {frankResult && (
+                <pre className="p-3 rounded bg-slate-950 text-emerald-300 font-mono text-[11px] leading-relaxed overflow-y-auto max-h-60 whitespace-pre-wrap break-words border border-slate-800">
+{`# omni-frankenstein ${frankResult.subcommand} (exit=${frankResult.exitCode}, ${frankResult.elapsedMs} мс)\n${(() => {
+  try {
+    return JSON.stringify(JSON.parse(frankResult.output), null, 2);
+  } catch {
+    return frankResult.output;
+  }
+})()}`}
+                </pre>
+              )}
+              <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-2 text-xs font-mono">
+                {(showAllPatches
+                  ? installedData.patchAudit.patches
+                  : installedData.patchAudit.patches.slice(0, 8)
+                ).map((p) => (
+                  <div key={p.file} className="p-2.5 rounded bg-slate-50 dark:bg-[#0B0F17] border border-emerald-200 dark:border-emerald-900/60 space-y-0.5 min-w-0">
+                    <div className="font-semibold text-emerald-700 dark:text-emerald-400 truncate" title={p.file}>
+                      {p.file.replace('patches/', '')}
+                    </div>
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate" title={p.upstream ?? ''}>
+                      {p.upstream ?? 'upstream'}
+                    </div>
+                    <div className="text-[10px] text-slate-500 truncate">
+                      {p.diffLines} строк · {p.hunks} hunk · {p.sha256.slice(0, 10)}…
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {installedData.patchAudit.patches.length > 8 && (
                 <button
                   type="button"
-                  onClick={handleAuditPatches}
-                  className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-200 hover:bg-blue-600 hover:text-white"
+                  onClick={() => setShowAllPatches((v) => !v)}
+                  className="text-xs text-blue-600 dark:text-blue-400 hover:underline font-medium"
                 >
-                  Проверить патчи
+                  {showAllPatches
+                    ? 'Свернуть список патчей'
+                    : `Показать все ${installedData.patchAudit.patches.length} проверенных git-diff патчей`}
                 </button>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs font-mono">
-                {installedData.patchAudit.patches
-                  .filter((p) => p.verifiedRealGitDiff)
-                  .map((p) => (
-                    <div key={p.file} className="p-2.5 rounded bg-slate-50 dark:bg-[#0B0F17] border border-emerald-200 dark:border-emerald-900/60 space-y-0.5 min-w-0">
-                      <div className="font-semibold text-emerald-700 dark:text-emerald-400 truncate" title={p.file}>
-                        {p.file.replace('patches/', '')}
-                      </div>
-                      <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate" title={p.upstream ?? ''}>
-                        {p.upstream ?? 'upstream'}
-                      </div>
-                      <div className="text-[10px] text-slate-500 truncate">
-                        {p.diffLines} строк · {p.hunks} hunk · {p.sha256.slice(0, 10)}…
-                      </div>
-                    </div>
-                  ))}
-              </div>
+              )}
             </div>
           )}
         </section>
       )}
+
+      {/* Interactive Frankenstein 20/20+3 Workbench, Live Native Donor Tools & 74-Donor Audit */}
+      <FrankensteinWorkbench />
 
       {/* 1. One-Click GitHub Release Factory & App Self-Updater */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">

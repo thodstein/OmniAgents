@@ -258,6 +258,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "omni-frankenstein"
+version = "8.1.0"
+dependencies = [
+ "blake3",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "omni-gc"
 version = "8.1.0"
 dependencies = [

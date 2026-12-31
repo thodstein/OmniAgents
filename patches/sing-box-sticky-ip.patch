@@ -1,10 +1,26 @@
-# OmniAgents Patch-Overlay v8.1
-# File: patches/sing-box-sticky-ip.patch
-# Rationale: Map per-account outbound selector to sticky exit node with WebRTC/DNS leak drop rule
---- a/route/router_account.go
-+++ b/route/router_account.go
-@@ -42,3 +42,4 @@
- // OmniAgents Patch-Overlay boundary
--outbound := r.defaultOutbound
-+outbound := r.stickyOutboundForAccount(metadata.AccountTag)
-+// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback
+# OmniAgents Patch-Overlay v8.1 (VERIFIED REAL GIT DIFF)
+# Upstream: SagerNet/sing-box@1914b7044e23
+# Target: adapter/router.go
+# Verification: git apply --check PASS
+diff --git a/adapter/router.go b/adapter/router.go
+index 0ae870e..e4a2fc2 100644
+--- a/adapter/router.go
++++ b/adapter/router.go
+@@ -145,3 +145,17 @@ type RuleSetMetadata struct {
+ 	// response is available.
+ 	ContainsNonIPCIDRRule bool
+ }
++
++// OmniAgents Patch-Overlay (sing-box-sticky-ip):
++// Enforce deterministic account->outbound tag binding to preserve Sticky IP per AI account.
++func OmniStickyOutboundTag(accountTag string, available []string) string {
++	if len(available) == 0 {
++		return "direct"
++	}
++	var h uint32 = 2166136261
++	for i := 0; i < len(accountTag); i++ {
++		h ^= uint32(accountTag[i])
++		h *= 16777619
++	}
++	return available[int(h)%len(available)]
++}

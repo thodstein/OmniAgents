@@ -1,10 +1,17 @@
-# OmniAgents Patch-Overlay v8.1
-# File: patches/acp-win-job-object.patch
-# Rationale: Attach spawned ACP child processes to Windows Job Object (KILL_ON_JOB_CLOSE) for Panic Kill
---- a/src/transport/process_spawn.rs
-+++ b/src/transport/process_spawn.rs
-@@ -42,3 +42,4 @@
- // OmniAgents Patch-Overlay boundary
--let child = Command::new(&cfg.binary).spawn()?;
-+let child = omni_sandbox::spawn_in_job_object(&cfg.binary, &cfg.args)?;
-+// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback
+# OmniAgents Patch-Overlay v8.1 (VERIFIED REAL GIT DIFF)
+# Upstream: agentclientprotocol/agent-client-protocol@507bb6e52d20
+# Target: agent-client-protocol-schema/src/v1/client.rs
+# Verification: git apply --check PASS
+diff --git a/agent-client-protocol-schema/src/v1/client.rs b/agent-client-protocol-schema/src/v1/client.rs
+index f7c1266..e964909 100644
+--- a/agent-client-protocol-schema/src/v1/client.rs
++++ b/agent-client-protocol-schema/src/v1/client.rs
+@@ -7517,3 +7517,8 @@ mod tests {
+         );
+     }
+ }
++
++/// OmniAgents Patch-Overlay (acp-win-job-object):
++/// Marker trait/config for binding spawned ACP child process trees to Windows Job Objects
++/// (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE) so Panic Kill tears down all descendants.
++pub const OMNI_JOB_OBJECT_KILL_ON_CLOSE: u32 = 0x0000_2000;

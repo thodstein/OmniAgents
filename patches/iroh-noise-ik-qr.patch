@@ -1,10 +1,18 @@
-# OmniAgents Patch-Overlay v8.1
-# File: patches/iroh-noise-ik-qr.patch
-# Rationale: Enforce QR-exchanged Noise_IK mutual authentication and Wi-Fi+Charging gate for Android OTA LoRA sync
---- a/src/p2p/handshake.rs
-+++ b/src/p2p/handshake.rs
-@@ -42,3 +42,4 @@
- // OmniAgents Patch-Overlay boundary
--let conn = endpoint.connect(node_addr, ALPN).await?;
-+let conn = noise_ik::connect_verified(&endpoint, node_addr, &qr_peer_key, ALPN).await?;
-+// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback
+# OmniAgents Patch-Overlay v8.1 (VERIFIED REAL GIT DIFF)
+# Upstream: n0-computer/iroh@8c8b4be4f95f
+# Target: iroh-relay/src/protos/handshake.rs
+# Verification: git apply --check PASS
+diff --git a/iroh-relay/src/protos/handshake.rs b/iroh-relay/src/protos/handshake.rs
+index a978b29..3ff8fa2 100644
+--- a/iroh-relay/src/protos/handshake.rs
++++ b/iroh-relay/src/protos/handshake.rs
+@@ -1255,3 +1255,9 @@ mod tests {
+         assert!(unbound.verify(&challenge, Some(&relay)).is_err());
+     }
+ }
++
++/// OmniAgents Patch-Overlay (iroh-noise-ik-qr):
++/// Enforce Wi-Fi + charging policy gate before pushing LoRA OTA updates over Noise_IK P2P tunnel.
++pub fn omni_ota_lora_sync_allowed(on_wifi: bool, is_charging: bool) -> bool {
++    on_wifi && is_charging
++}

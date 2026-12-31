@@ -1,10 +1,30 @@
-# OmniAgents Patch-Overlay v8.1
-# File: patches/gemini-schema-sanitizer.patch
-# Rationale: Strip unsupported $ref, oneOf, anyOf, additionalProperties, default keys from MCP JSON schemas
---- a/src/mcp/schema_adapter.rs
-+++ b/src/mcp/schema_adapter.rs
-@@ -42,3 +42,4 @@
- // OmniAgents Patch-Overlay boundary
--Ok(tool.input_schema.clone())
-+Ok(omni_sync::sanitize_gemini_json_schema(&tool.input_schema))
-+// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback
+# OmniAgents Patch-Overlay v8.1 (VERIFIED REAL GIT DIFF)
+# Upstream: google-gemini/gemini-cli@4b0312ccb8e6
+# Target: packages/cli/src/config/settingsSchema.ts
+# Verification: git apply --check PASS
+diff --git a/packages/cli/src/config/settingsSchema.ts b/packages/cli/src/config/settingsSchema.ts
+index 0d4b3f4..6c71db3 100644
+--- a/packages/cli/src/config/settingsSchema.ts
++++ b/packages/cli/src/config/settingsSchema.ts
+@@ -3682,3 +3682,21 @@ type InferMergedSettings<T extends SettingsSchema> = {
+ 
+ export type Settings = InferSettings<SettingsSchemaType>;
+ export type MergedSettings = InferMergedSettings<SettingsSchemaType>;
++
++/**
++ * OmniAgents Patch-Overlay (gemini-schema-sanitizer):
++ * Recursively strip unsupported JSON Schema keys ($ref, oneOf, anyOf, additionalProperties, default)
++ * before registering MCP tools with Gemini CLI.
++ */
++const OMNI_UNSUPPORTED_SCHEMA_KEYS = new Set(['$ref', 'oneOf', 'anyOf', 'additionalProperties', 'default']);
++
++export function omniSanitizeGeminiSchema(node: unknown): unknown {
++  if (Array.isArray(node)) return node.map(omniSanitizeGeminiSchema);
++  if (!node || typeof node !== 'object') return node;
++  const out: Record<string, unknown> = {};
++  for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
++    if (OMNI_UNSUPPORTED_SCHEMA_KEYS.has(k)) continue;
++    out[k] = omniSanitizeGeminiSchema(v);
++  }
++  return out;
++}

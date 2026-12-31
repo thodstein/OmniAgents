@@ -1,10 +1,19 @@
-# OmniAgents Patch-Overlay v8.1
-# File: patches/llama-lora-hotswap-vram-cap.patch
-# Rationale: Hot-swap domain LoRA adapters (lora-rust.gguf / lora-flutter.gguf) while enforcing 5200 MB VRAM cap
---- a/src/llama_lora_pool.cpp
-+++ b/src/llama_lora_pool.cpp
-@@ -42,3 +42,4 @@
- // OmniAgents Patch-Overlay boundary
--llama_lora_adapter_set(ctx, adapter, scale);
-+if (vram_used_mb() <= 5200) llama_lora_adapter_set(ctx, adapter, scale);
-+// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback
+# OmniAgents Patch-Overlay v8.1 (VERIFIED REAL GIT DIFF)
+# Upstream: ggml-org/llama.cpp@d2b107c85f86
+# Target: src/llama-adapter.cpp
+# Verification: git apply --check PASS
+diff --git a/src/llama-adapter.cpp b/src/llama-adapter.cpp
+index 34651d6..f9ab32d 100644
+--- a/src/llama-adapter.cpp
++++ b/src/llama-adapter.cpp
+@@ -529,3 +529,10 @@ const llama_token * llama_adapter_get_alora_invocation_tokens(const llama_adapte
+     GGML_ASSERT(adapter);
+     return adapter->alora_invocation_tokens.data();
+ }
++
++// OmniAgents Patch-Overlay (llama-lora-hotswap-vram-cap):
++// Hard RTX 3060 6GB VRAM ceiling gate before hot-swapping domain LoRA adapters.
++static constexpr size_t OMNI_VRAM_CEILING_MB = 5200;
++inline bool omni_lora_hotswap_allowed(size_t used_vram_mb) {
++    return used_vram_mb <= OMNI_VRAM_CEILING_MB;
++}

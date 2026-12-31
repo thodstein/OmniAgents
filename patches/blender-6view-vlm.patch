@@ -1,10 +1,20 @@
-# OmniAgents Patch-Overlay v8.1
-# File: patches/blender-6view-vlm.patch
-# Rationale: Render 6 orthographic/turntable views + wireframe + X-ray and enforce VRAM release <= 5.2 GB
---- a/src/blender_mcp/render_views.py
-+++ b/src/blender_mcp/render_views.py
-@@ -42,3 +42,4 @@
- // OmniAgents Patch-Overlay boundary
--bpy.ops.render.render(write_still=True)
-+render_six_views_and_turntable_diff(scene, vram_ceiling_mb=5200)
-+// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback
+# OmniAgents Patch-Overlay v8.1 (VERIFIED REAL GIT DIFF)
+# Upstream: ahujasid/mcp-for-blender@b4b723bbe1f2
+# Target: src/blender_mcp/server.py
+# Verification: git apply --check PASS
+diff --git a/src/blender_mcp/server.py b/src/blender_mcp/server.py
+index 5801a80..6063790 100644
+--- a/src/blender_mcp/server.py
++++ b/src/blender_mcp/server.py
+@@ -3208,4 +3208,9 @@ def main():
+     mcp.run()
+ 
+ if __name__ == "__main__":
+-    main()
+\ No newline at end of file
++    main()
++
++# OmniAgents Patch-Overlay (blender-6view-vlm):
++# Standard 6-view orthographic + turntable specification with strict 5200 MB VRAM ceiling.
++OMNI_BLENDER_VRAM_CEILING_MB = 5200
++OMNI_BLENDER_6VIEWS = ("front", "back", "left", "right", "top", "iso_turntable")

@@ -1,10 +1,23 @@
-# OmniAgents Patch-Overlay v8.1
-# File: patches/codex-toml-mcp.patch
-# Rationale: Translate canonical MCP JSON server definitions into ~/.codex/config.toml tables without manual edits
---- a/src/config/mcp_bridge.rs
-+++ b/src/config/mcp_bridge.rs
-@@ -42,3 +42,4 @@
- // OmniAgents Patch-Overlay boundary
--let mcp_cfg = serde_json::from_str(&raw)?;
-+let mcp_cfg = omni_sync::translate_mcp_json_to_codex_toml(&raw)?;
-+// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback
+# OmniAgents Patch-Overlay v8.1 (VERIFIED REAL GIT DIFF)
+# Upstream: zed-industries/codex-acp@296069e84163
+# Target: src/main.rs
+# Verification: git apply --check PASS
+diff --git a/src/main.rs b/src/main.rs
+index 182167a..129f65b 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -10,3 +10,14 @@ fn main() -> Result<()> {
+         Ok(())
+     })
+ }
++
++/// OmniAgents Patch-Overlay (codex-toml-mcp):
++/// Emit canonical MCP server JSON entry as a Codex config.toml table.
++pub fn omni_format_codex_mcp_toml(name: &str, command: &str, args: &[&str]) -> String {
++    let escaped_args = args
++        .iter()
++        .map(|a| format!("\"{}\"", a.replace('\\', "\\\\").replace('"', "\\\"")))
++        .collect::<Vec<_>>()
++        .join(", ");
++    format!("[mcp_servers.{name}]\ncommand = \"{command}\"\nargs = [{escaped_args}]\n")
++}

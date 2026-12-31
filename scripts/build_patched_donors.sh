@@ -130,7 +130,30 @@ build_ruskel_patched() {
   rm -rf "${BUILD_DIR}/ruskel" "${BUILD_DIR}/target-ruskel"
 }
 
+build_frankenstein() {
+  echo "=== [0] Building omni-frankenstein (7 live patched engines) ==="
+  cargo build --manifest-path "${ROOT}/Cargo.toml" -p omni-frankenstein --release --bin omni-frankenstein
+  strip "${ROOT}/target/release/omni-frankenstein"
+  cp "${ROOT}/target/release/omni-frankenstein" "${BIN_DIR}/omni-frankenstein"
+  chmod +x "${BIN_DIR}/omni-frankenstein"
+  "${BIN_DIR}/omni-frankenstein" self-test
+}
+
+build_just() {
+  echo "=== Building just from Rust source ==="
+  rm -rf "${BUILD_DIR}/just" "${BUILD_DIR}/target-just"
+  git clone --depth 1 https://github.com/casey/just.git "${BUILD_DIR}/just"
+  CARGO_TARGET_DIR="${BUILD_DIR}/target-just" cargo build --manifest-path "${BUILD_DIR}/just/Cargo.toml" --release --bin just
+  strip "${BUILD_DIR}/target-just/release/just"
+  cp "${BUILD_DIR}/target-just/release/just" "${BIN_DIR}/just"
+  chmod +x "${BIN_DIR}/just"
+  "${BIN_DIR}/just" --version
+  rm -rf "${BUILD_DIR}/just" "${BUILD_DIR}/target-just"
+}
+
 case "${ONLY}" in
+  frankenstein) build_frankenstein ;;
+  just) build_just ;;
   jq) build_jq ;;
   fd) build_fd ;;
   resvg) build_resvg ;;
@@ -139,22 +162,26 @@ case "${ONLY}" in
   dcg) build_dcg_patched ;;
   ruskel) build_ruskel_patched ;;
   core)
+    build_frankenstein
     build_jq
     build_fd
     build_resvg
     build_rg
+    build_just
     ;;
   all)
+    build_frankenstein
     build_jq
     build_fd
     build_resvg
     build_rg
+    build_just
     build_rtk_patched
     build_dcg_patched
     build_ruskel_patched
     ;;
   *)
-    echo "Usage: $0 [all|core|jq|fd|resvg|rg|rtk|dcg|ruskel]" >&2
+    echo "Usage: $0 [all|core|frankenstein|jq|fd|resvg|rg|just|rtk|dcg|ruskel]" >&2
     exit 1
     ;;
 esac

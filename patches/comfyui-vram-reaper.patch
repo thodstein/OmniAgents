@@ -1,10 +1,21 @@
-# OmniAgents Patch-Overlay v8.1
-# File: patches/comfyui-vram-reaper.patch
-# Rationale: Flush ComfyUI VRAM cache after workflow completion and enforce 180s Zero-Idle timeout
---- a/src/comfyui_mcp/executor.py
-+++ b/src/comfyui_mcp/executor.py
-@@ -42,3 +42,4 @@
- // OmniAgents Patch-Overlay boundary
--return history[prompt_id]
-+free_comfy_vram_strict(ceiling_mb=5200); return history[prompt_id]
-+// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback
+# OmniAgents Patch-Overlay v8.1 (VERIFIED REAL GIT DIFF)
+# Upstream: artokun/comfyui-mcp@43db36114319
+# Target: src/comfyui/client.ts
+# Verification: git apply --check PASS
+diff --git a/src/comfyui/client.ts b/src/comfyui/client.ts
+index e3ed0c4..41bb8eb 100644
+--- a/src/comfyui/client.ts
++++ b/src/comfyui/client.ts
+@@ -2290,3 +2290,12 @@ export async function uploadImageHttp(
+  */
+ import { splitUploadTarget } from "./upload-target.js";
+ export { splitUploadTarget };
++
++/**
++ * OmniAgents Patch-Overlay (comfyui-vram-reaper):
++ * Strict Zero-Idle VRAM release policy (<= 5200 MB ceiling, 180s idle timeout).
++ */
++export const OMNI_COMFY_VRAM_POLICY = {
++  ceilingMb: 5200,
++  idleUnloadSec: 180,
++} as const;

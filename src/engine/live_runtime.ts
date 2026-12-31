@@ -1720,3 +1720,336 @@ export async function runRealDonorVersionProbe(rootDir: string, donorId: string)
     };
   }
 }
+
+export const FRANKENSTEIN_SUBCOMMANDS = new Set([
+  'self-test',
+  'list-modules',
+  'pipeline',
+  // 20/20 patch-backed Frankenstein engines
+  'rtk-cluster',
+  'dcg-guard',
+  'ruskel-digest',
+  'gemini-sanitize',
+  'agentsync-split',
+  'codex-mcp-toml',
+  'wcag-scrim',
+  'acp-job-object',
+  'codex-sandbox',
+  'opencode-sync',
+  'searx-roadshield',
+  'cdp-adblock',
+  'cliproxy-failover',
+  'cc-switch-redact',
+  'iroh-ota-gate',
+  'blender-6view',
+  'comfyui-reaper',
+  'sing-box-sticky',
+  'unsloth-preempt',
+  'llama-vram-cap',
+  // 3 bonus open-source donor engines
+  'lolhtml-clean',
+  'beads-dag',
+  'd2-graph',
+]);
+
+export const FRANKENSTEIN_PIPELINES = new Set([
+  'safety-audit',
+  'web-rag-clean',
+  'gpu-pack',
+  'sync-pack',
+]);
+
+export async function runOmniFrankensteinModule(
+  rootDir: string,
+  subcommand: string,
+  input?: string,
+  args: string[] = [],
+): Promise<{
+  ok: boolean;
+  subcommand: string;
+  exitCode: number;
+  elapsedMs: number;
+  output: string;
+}> {
+  if (!FRANKENSTEIN_SUBCOMMANDS.has(subcommand)) {
+    return { ok: false, subcommand, exitCode: 1, elapsedMs: 0, output: `Неизвестный модуль: ${subcommand}` };
+  }
+  if (subcommand === 'pipeline' && (!args[0] || !FRANKENSTEIN_PIPELINES.has(args[0]))) {
+    return {
+      ok: false,
+      subcommand,
+      exitCode: 1,
+      elapsedMs: 0,
+      output: `Неизвестный пайплайн. Доступно: ${Array.from(FRANKENSTEIN_PIPELINES).join(', ')}`,
+    };
+  }
+  const binPath = path.resolve(rootDir, '.omni', 'donors', 'bin', 'omni-frankenstein');
+  const binRoot = path.resolve(rootDir, '.omni', 'donors', 'bin');
+  if (!binPath.startsWith(binRoot + path.sep) || !fs.existsSync(binPath)) {
+    return { ok: false, subcommand, exitCode: 127, elapsedMs: 0, output: 'Бинарь .omni/donors/bin/omni-frankenstein не найден' };
+  }
+  const safeArgs = [subcommand, ...args.slice(0, 4).map((a) => String(a).slice(0, 240))];
+  const started = performance.now();
+  return await new Promise((resolve) => {
+    const child = execFile(binPath, safeArgs, { timeout: 6000, maxBuffer: 512 * 1024 }, (err, stdout, stderr) => {
+      const code = typeof err?.code === 'number' ? err.code : err ? 1 : 0;
+      const out = (stdout || stderr || err?.message || '').trim();
+      resolve({
+        ok: code === 0,
+        subcommand,
+        exitCode: code,
+        elapsedMs: Number((performance.now() - started).toFixed(1)),
+        output: out.slice(0, 16000),
+      });
+    });
+    if (child.stdin) {
+      if (input) child.stdin.write(String(input).slice(0, 65536));
+      child.stdin.end();
+    }
+  });
+}
+
+function resolveDonorBin(rootDir: string, binName: string): string | null {
+  if (!/^[a-z0-9_-]+$/i.test(binName)) return null;
+  const binRoot = path.resolve(rootDir, '.omni', 'donors', 'bin');
+  const abs = path.resolve(binRoot, binName);
+  if (!abs.startsWith(binRoot + path.sep) || !fs.existsSync(abs)) return null;
+  return abs;
+}
+
+export async function runLiveD2Render(rootDir: string, d2Source: string): Promise<{
+  ok: boolean;
+  elapsedMs: number;
+  svgBytes: number;
+  svg: string;
+  error?: string;
+}> {
+  const bin = resolveDonorBin(rootDir, 'd2');
+  if (!bin) return { ok: false, elapsedMs: 0, svgBytes: 0, svg: '', error: 'Бинарь d2 не найден в .omni/donors/bin/' };
+  const clean = String(d2Source || '').slice(0, 16000);
+  if (!clean.trim()) return { ok: false, elapsedMs: 0, svgBytes: 0, svg: '', error: 'Пустой D2 DSL' };
+  const started = performance.now();
+  return await new Promise((resolve) => {
+    const child = execFile(bin, ['-', '-'], { timeout: 6000, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => {
+      const elapsedMs = Number((performance.now() - started).toFixed(1));
+      if (err) {
+        resolve({ ok: false, elapsedMs, svgBytes: 0, svg: '', error: (stderr || err.message).slice(0, 400) });
+        return;
+      }
+      const svg = stdout.trim();
+      resolve({ ok: svg.startsWith('<svg') || svg.includes('<svg'), elapsedMs, svgBytes: Buffer.byteLength(svg, 'utf-8'), svg });
+    });
+    if (child.stdin) {
+      child.stdin.write(clean);
+      child.stdin.end();
+    }
+  });
+}
+
+export async function runLiveAstGrepSearch(rootDir: string, pattern: string): Promise<{
+  ok: boolean;
+  pattern: string;
+  elapsedMs: number;
+  matchCount: number;
+  matches: Array<{ file: string; line: number; text: string }>;
+  error?: string;
+}> {
+  const bin = resolveDonorBin(rootDir, 'ast-grep');
+  if (!bin) return { ok: false, pattern, elapsedMs: 0, matchCount: 0, matches: [], error: 'Бинарь ast-grep не найден в .omni/donors/bin/' };
+  const safePattern = String(pattern || '').trim().slice(0, 200);
+  if (!safePattern) return { ok: false, pattern, elapsedMs: 0, matchCount: 0, matches: [], error: 'Пустой AST-паттерн' };
+  const cratesDir = path.join(rootDir, 'crates');
+  const started = performance.now();
+  try {
+    const { stdout } = await execFileAsync(bin, ['run', '--lang', 'rust', '--pattern', safePattern, '--json=compact', cratesDir], {
+      timeout: 7000,
+      maxBuffer: 1024 * 1024,
+    });
+    const parsed = JSON.parse(stdout || '[]') as Array<{
+      file?: string;
+      lines?: string;
+      text?: string;
+      range?: { start?: { line?: number } };
+    }>;
+    const matches = parsed.slice(0, 30).map((m) => ({
+      file: path.relative(rootDir, m.file ?? ''),
+      line: (m.range?.start?.line ?? 0) + 1,
+      text: (m.lines ?? m.text ?? '').trim().slice(0, 200),
+    }));
+    return { ok: true, pattern: safePattern, elapsedMs: Number((performance.now() - started).toFixed(1)), matchCount: parsed.length, matches };
+  } catch (err) {
+    const maybeErr = err as { code?: number; stdout?: string; message?: string };
+    // ast-grep exits 1 when no matches are found
+    if (maybeErr.code === 1 && (!maybeErr.stdout || maybeErr.stdout.trim() === '[]' || maybeErr.stdout.trim() === '')) {
+      return { ok: true, pattern: safePattern, elapsedMs: Number((performance.now() - started).toFixed(1)), matchCount: 0, matches: [] };
+    }
+    return { ok: false, pattern: safePattern, elapsedMs: Number((performance.now() - started).toFixed(1)), matchCount: 0, matches: [], error: (maybeErr.message ?? 'ast-grep error').slice(0, 300) };
+  }
+}
+
+export async function runLiveTypstCompile(rootDir: string, typstSource: string): Promise<{
+  ok: boolean;
+  elapsedMs: number;
+  pdfBytes: number;
+  pdfSha256: string;
+  pdfHeader: string;
+  error?: string;
+}> {
+  const bin = resolveDonorBin(rootDir, 'typst');
+  if (!bin) return { ok: false, elapsedMs: 0, pdfBytes: 0, pdfSha256: '', pdfHeader: '', error: 'Бинарь typst не найден в .omni/donors/bin/' };
+  const clean = String(typstSource || '').slice(0, 24000);
+  if (!clean.trim()) return { ok: false, elapsedMs: 0, pdfBytes: 0, pdfSha256: '', pdfHeader: '', error: 'Пустой Typst-документ' };
+  const tmpOut = path.join(os.tmpdir(), `omni-typst-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.pdf`);
+  const started = performance.now();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const child = execFile(bin, ['compile', '-', tmpOut], { timeout: 8000 }, (err, _stdout, stderr) => {
+        if (err) reject(new Error((stderr || err.message).slice(0, 400)));
+        else resolve();
+      });
+      if (child.stdin) {
+        child.stdin.write(clean);
+        child.stdin.end();
+      }
+    });
+    const buf = fs.readFileSync(tmpOut);
+    return {
+      ok: true,
+      elapsedMs: Number((performance.now() - started).toFixed(1)),
+      pdfBytes: buf.length,
+      pdfSha256: crypto.createHash('sha256').update(buf).digest('hex'),
+      pdfHeader: buf.subarray(0, 8).toString('ascii'),
+    };
+  } catch (err) {
+    return { ok: false, elapsedMs: Number((performance.now() - started).toFixed(1)), pdfBytes: 0, pdfSha256: '', pdfHeader: '', error: (err as Error).message };
+  } finally {
+    try {
+      if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut);
+    } catch {
+      // ignore temp cleanup failure
+    }
+  }
+}
+
+const PATCH_TO_FRANKENSTEIN_ENGINE: Record<string, string> = {
+  'patches/rtk-cargo-cluster.patch': 'rtk-cluster',
+  'patches/dcg-win-session0.patch': 'dcg-guard',
+  'patches/ruskel-compact-skeleton.patch': 'ruskel-digest',
+  'patches/gemini-schema-sanitizer.patch': 'gemini-sanitize',
+  'patches/agentsync-antigravity-24kb.patch': 'agentsync-split',
+  'patches/codex-toml-mcp.patch': 'codex-mcp-toml',
+  'patches/typst-touying-wcag.patch': 'wcag-scrim',
+  'patches/acp-win-job-object.patch': 'acp-job-object',
+  'patches/codex-win-sandbox.patch': 'codex-sandbox',
+  'patches/opencode-android-sync.patch': 'opencode-sync',
+  'patches/searx-roadshield.patch': 'searx-roadshield',
+  'patches/cdp-adblock-som.patch': 'cdp-adblock',
+  'patches/cliproxy-sticky-ip.patch': 'cliproxy-failover',
+  'patches/cc-switch-vaultcore-e2ee.patch': 'cc-switch-redact',
+  'patches/iroh-noise-ik-qr.patch': 'iroh-ota-gate',
+  'patches/blender-6view-vlm.patch': 'blender-6view',
+  'patches/comfyui-vram-reaper.patch': 'comfyui-reaper',
+  'patches/sing-box-sticky-ip.patch': 'sing-box-sticky',
+  'patches/unsloth-rtx3060-preempt.patch': 'unsloth-preempt',
+  'patches/llama-lora-hotswap-vram-cap.patch': 'llama-vram-cap',
+};
+
+const DONOR_TO_BONUS_ENGINE: Record<string, string> = {
+  'lol-html': 'lolhtml-clean',
+  beads: 'beads-dag',
+  d2: 'd2-graph',
+};
+
+const DONOR_RUNTIME_INTEGRATIONS: Record<string, string> = {
+  blake3: 'crates/*/Cargo.toml + src/engine/core_engine.ts',
+  tantivy: 'src/engine/live_runtime.ts (BM25 Context7)',
+  'quick-xml-zip': 'src/engine/distill_slides_science.ts (OOXML .pptx)',
+  'rust-mcp-sdk': 'crates/omni-mcp-gateway + server.ts JSON-RPC 2.0',
+  'flutter-rust-bridge': 'mobile/omni_remote/lib/main.dart',
+  uv: '~/.local/bin/uv + sidecar/omni-distill-trainer/.venv',
+  'cargo-fuzz': 'src/engine/live_runtime.ts (2000-iter fuzz)',
+  bolero: 'src/engine/live_runtime.ts (2000-iter fuzz)',
+  'agentic-awesome-skills': 'skills/ (50 SKILL.md + compact.md)',
+  superpowers: 'skills/ (50 SKILL.md)',
+  ruler: 'overlays/ (13 project overlays)',
+  'claude-mem': 'crates/omni-memory/src/lib.rs',
+  'cargo-nextest': 'cargo test --workspace (10 crates)',
+  'cargo-sweep': 'crates/omni-gc/src/lib.rs',
+  'reveal-js': 'src/engine/distill_slides_science.ts (HTML5 export)',
+  marp: 'src/engine/distill_slides_science.ts (Markdown slides)',
+  meshoptimizer: 'src/engine/research_qa_media.ts (3D QA)',
+  opencut: 'src/engine/live_runtime.ts (ffmpeg probe/plan)',
+  'vibe-kanban': 'src/engine/core_engine.ts (worktree swarm)',
+  goose: 'crates/omni-agents-core/src/lib.rs',
+  serena: 'crates/omni-coder/src/lib.rs',
+  gitoxide: 'crates/omni-sandbox/src/lib.rs',
+  'sqlite-vec': 'crates/omni-memory/src/lib.rs',
+  tensorzero: 'src/engine/core_engine.ts (tier router)',
+  ccs: 'src/engine/core_engine.ts (CLI switch)',
+  happy: 'mobile/omni_remote/lib/main.dart',
+  'tokio-console': 'src/engine/live_runtime.ts (active resources)',
+};
+
+export function getDonorGlueCoverage(rootDir: string, donors: DonorToolRecord[]) {
+  const manifestPath = path.join(rootDir, '.omni', 'donors', 'installed.json');
+  const installedList: InstalledDonorEntry[] = fs.existsSync(manifestPath)
+    ? (JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as InstalledDonorEntry[])
+    : [];
+  const installedById = new Map(installedList.map((x) => [x.id, x]));
+  const patchAudit = inspectPatchOverlays(rootDir);
+  const verifiedPatchSet = new Set(patchAudit.patches.filter((p) => p.verifiedRealGitDiff).map((p) => p.file));
+
+  const rows = donors.map((d) => {
+    const inst = installedById.get(d.id);
+    const hasBinary = Boolean(inst && fs.existsSync(path.resolve(rootDir, inst.binaryPath)));
+    const patchFile = d.customPatches?.[0] ?? null;
+    const patchVerified = Boolean(patchFile && verifiedPatchSet.has(patchFile));
+    const frankensteinEngine =
+      (patchFile && PATCH_TO_FRANKENSTEIN_ENGINE[patchFile]) ||
+      DONOR_TO_BONUS_ENGINE[d.id] ||
+      null;
+    const runtimeIntegration = DONOR_RUNTIME_INTEGRATIONS[d.id] ?? null;
+
+    let tier: 'binary_source' | 'binary_release' | 'frankenstein_live' | 'runtime_integrated' | 'ci_or_gpu_only' = 'ci_or_gpu_only';
+    if (hasBinary && (inst?.buildOrigin === 'source_clean' || inst?.buildOrigin === 'source_patched')) {
+      tier = 'binary_source';
+    } else if (hasBinary) {
+      tier = 'binary_release';
+    } else if (frankensteinEngine) {
+      tier = 'frankenstein_live';
+    } else if (runtimeIntegration) {
+      tier = 'runtime_integrated';
+    }
+
+    return {
+      id: d.id,
+      domain: d.domain,
+      upstreamRepo: d.upstreamRepo,
+      integration: d.integration,
+      whatWeTake: d.whatWeTake,
+      hasBinary,
+      buildOrigin: inst?.buildOrigin ?? null,
+      binaryVersion: inst?.versionOutput ?? null,
+      patchFile,
+      patchVerified,
+      frankensteinEngine,
+      runtimeIntegration,
+      tier,
+    };
+  });
+
+  return {
+    totalDonors: rows.length,
+    binaryInstalledCount: rows.filter((r) => r.hasBinary).length,
+    sourceBuiltCount: rows.filter((r) => r.tier === 'binary_source').length,
+    patchVerifiedCount: rows.filter((r) => r.patchVerified).length,
+    frankensteinLiveCount: rows.filter((r) => Boolean(r.frankensteinEngine)).length,
+    runtimeIntegratedCount: rows.filter((r) => Boolean(r.runtimeIntegration)).length,
+    activeGluedCount: rows.filter((r) => r.tier !== 'ci_or_gpu_only').length,
+    ciOrGpuOnlyCount: rows.filter((r) => r.tier === 'ci_or_gpu_only').length,
+    extraLocalBinaries: installedList
+      .filter((i) => !donors.some((d) => d.id === i.id))
+      .map((i) => ({ id: i.id, version: i.versionOutput, binaryPath: i.binaryPath, buildOrigin: i.buildOrigin })),
+    rows,
+  };
+}
