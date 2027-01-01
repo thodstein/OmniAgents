@@ -12,6 +12,8 @@ interface Props {
 }
 
 export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
+  const [workspaceTab, setWorkspaceTab] = useState<'releases' | 'donors' | 'toolchains' | 'inspector'>('releases');
+  const [donorPage, setDonorPage] = useState(1);
   const [releaseVersion, setReleaseVersion] = useState('v8.1.1');
   const [releasePrerelease, setReleasePrerelease] = useState(false);
   const [domainFilter, setDomainFilter] = useState('Все');
@@ -153,6 +155,10 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
     const searchOk = !q || d.id.toLowerCase().includes(q) || d.upstreamRepo.toLowerCase().includes(q) || d.whatWeTake.toLowerCase().includes(q);
     return domainOk && searchOk;
   });
+  const donorPageSize = 15;
+  const donorTotalPages = Math.max(1, Math.ceil(visibleDonors.length / donorPageSize));
+  const safeDonorPage = Math.min(donorPage, donorTotalPages);
+  const pagedDonors = visibleDonors.slice((safeDonorPage - 1) * donorPageSize, safeDonorPage * donorPageSize);
   const updatesPendingCount = state.donors.filter((d) => d.status === 'update_available').length;
   const filteredMonorepoFiles =
     fileFolderFilter === 'Все'
@@ -262,7 +268,40 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
   };
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-4">
+      {/* Compact Workspace KPI & Tab Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+        <div className="flex flex-wrap gap-1" role="tablist" aria-label="Разделы Релизы, Доноры и GC">
+          {[
+            { id: 'releases' as const, label: `Релизы & Готовность (${state.appVersion})` },
+            { id: 'donors' as const, label: `Реестр доноров (${state.donors.length})` },
+            { id: 'toolchains' as const, label: `Бинари & Frankenstein (${installedData?.installedCount ?? 0})` },
+            { id: 'inspector' as const, label: `Инспектор кода (${state.monorepoFiles.length})` },
+          ].map((tab) => {
+            const active = workspaceTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setWorkspaceTab(tab.id)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+        <div className="text-[11px] font-mono text-slate-500 px-2">
+          Обновлений: {updatesPendingCount} · Архивов: {state.archives.length}
+        </div>
+      </div>
+
       {notice && (
         <div role="status" className="px-4 py-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-sm text-emerald-800 dark:text-emerald-200">
           {notice}
@@ -275,7 +314,7 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
       )}
 
       {/* 0. Real Installed Compilers, Runtimes & Verified Donor Binaries on Disk */}
-      {installedData && (
+      {workspaceTab === 'toolchains' && installedData && (
         <section className="p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
             <div className="flex items-center gap-2">
@@ -468,9 +507,10 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
       )}
 
       {/* Interactive Frankenstein 20/20+8 Workbench, Live Native Donor Tools & 79-Donor Audit */}
-      <FrankensteinWorkbench />
+      {workspaceTab === 'toolchains' && <FrankensteinWorkbench />}
 
       {/* 1. One-Click GitHub Release Factory & App Self-Updater */}
+      {workspaceTab === 'releases' && (
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-6 p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
           <div className="flex items-center justify-between">
@@ -663,17 +703,74 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
               </div>
             ))}
           </div>
+
+          {/* Release Readiness Matrix & Hygiene Quick Actions */}
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              Сводка готовности релиза и целостности
+            </h3>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono tabular-nums">
+              <div className="p-2.5 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800">
+                <div className="text-[10px] text-slate-500">Арсенал MCP</div>
+                <div className="font-bold text-slate-900 dark:text-slate-100">{state.mcpServers.length}</div>
+              </div>
+              <div className="p-2.5 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800">
+                <div className="text-[10px] text-slate-500">Навыки SKILL</div>
+                <div className="font-bold text-slate-900 dark:text-slate-100">{state.skills.length}</div>
+              </div>
+              <div className="p-2.5 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800">
+                <div className="text-[10px] text-slate-500">Доноры</div>
+                <div className="font-bold text-slate-900 dark:text-slate-100">{state.donors.length}</div>
+              </div>
+              <div className="p-2.5 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800">
+                <div className="text-[10px] text-slate-500">Обновления</div>
+                <div className={`font-bold ${updatesPendingCount > 0 ? 'text-amber-500' : 'text-emerald-500'}`}>
+                  {updatesPendingCount}
+                </div>
+              </div>
+            </div>
+            <div className="space-y-1.5 text-xs">
+              <div className="flex items-center justify-between px-3 py-2 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800">
+                <span className="text-slate-700 dark:text-slate-300">Целостность дерева и git-ready бандла</span>
+                <span className="font-mono text-emerald-600 dark:text-emerald-400">
+                  {gitReadiness ? `${gitReadiness.counts.srcFiles} src · ${gitReadiness.counts.crateFiles} cr` : 'ожидание'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between px-3 py-2 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800">
+                <span className="text-slate-700 dark:text-slate-300">Patch-Overlay и сборка Frankenstein</span>
+                <button
+                  type="button"
+                  onClick={() => setWorkspaceTab('toolchains')}
+                  className="font-mono text-blue-600 dark:text-blue-400 hover:underline"
+                >
+                  Открыть бинари →
+                </button>
+              </div>
+              <div className="flex items-center justify-between px-3 py-2 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800">
+                <span className="text-slate-700 dark:text-slate-300">Аудит исходного кода и файлов</span>
+                <button
+                  type="button"
+                  onClick={() => setWorkspaceTab('inspector')}
+                  className="font-mono text-blue-600 dark:text-blue-400 hover:underline"
+                >
+                  Инспектор кода →
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
+      )}
 
       {/* 2. Upstream Donor Sync Matrix (All 8 Domains) */}
+      {workspaceTab === 'donors' && (
       <section className="rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-hidden">
-        <div className="p-5 border-b border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="p-5 border-b border-slate-200 dark:border-slate-800 space-y-3">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Матрица Open-Source доноров ({state.donors.length} доноров · 8 доменов · tools.lock.toml) · Доступно обновлений: {updatesPendingCount}
+              Матрица Open-Source доноров ({state.donors.length} доноров · 8 доменов · tools.lock.toml) · Обновлений: {updatesPendingCount}
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
               Подхватывание обновлений оригиналов с Patch-Overlay, Canary Smoke-Test, автоархивацией и Atomic Rollback
             </p>
           </div>
@@ -682,14 +779,20 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
               aria-label={`Поиск среди ${state.donors.length} доноров`}
               type="text"
               value={donorSearch}
-              onChange={(e) => setDonorSearch(e.target.value)}
+              onChange={(e) => {
+                setDonorSearch(e.target.value);
+                setDonorPage(1);
+              }}
               placeholder="Поиск донора (rtk, unsloth...)"
               className="w-44 px-2.5 py-1.5 text-xs rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
             />
             <select
               aria-label="Фильтр по домену доноров"
               value={domainFilter}
-              onChange={(e) => setDomainFilter(e.target.value)}
+              onChange={(e) => {
+                setDomainFilter(e.target.value);
+                setDonorPage(1);
+              }}
               className="px-2.5 py-1.5 text-xs rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
             >
               {domains.map((d) => (
@@ -768,7 +871,7 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-              {visibleDonors.map((d) => (
+              {pagedDonors.map((d) => (
                 <tr key={d.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                   <td className="py-2.5 px-4">
                     <div className="font-mono font-semibold text-slate-900 dark:text-slate-100">{d.id}</div>
@@ -817,9 +920,33 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
             </tbody>
           </table>
         </div>
+        <div className="px-4 py-2.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500">
+          <span>Показано {pagedDonors.length} из {visibleDonors.length} доноров</span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={safeDonorPage <= 1}
+              onClick={() => setDonorPage((p) => Math.max(1, p - 1))}
+              className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 disabled:opacity-40"
+            >
+              Назад
+            </button>
+            <span className="font-mono tabular-nums">{safeDonorPage} / {donorTotalPages}</span>
+            <button
+              type="button"
+              disabled={safeDonorPage >= donorTotalPages}
+              onClick={() => setDonorPage((p) => Math.min(donorTotalPages, p + 1))}
+              className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 disabled:opacity-40"
+            >
+              Вперёд
+            </button>
+          </div>
+        </div>
       </section>
+      )}
 
       {/* 3. Live Monorepo Inspector (Rust Crates, Canonical Configs, CI release.yml, Flutter APK, uv Sidecar) */}
+      {workspaceTab === 'inspector' && (
       <section className="p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
@@ -889,6 +1016,7 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
           </div>
         )}
       </section>
+      )}
     </div>
   );
 };

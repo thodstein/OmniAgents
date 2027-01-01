@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
-import { BookCheck, Box, Download, Dumbbell, Film, Presentation, ShieldCheck } from 'lucide-react';
-import { apiPost } from '../api/client';
+import React, { useEffect, useState } from 'react';
+import { BookCheck, Box, Download, Dumbbell, Film, Presentation, Save, ShieldCheck, Trash2 } from 'lucide-react';
+import { apiGet, apiPost } from '../api/client';
 import { ExplainDisclosure } from './ExplainDisclosure';
 import { AllSportsStudioView } from './AllSportsStudioView';
 import type { CitationVerificationResult, DeckMode, GeneratedDeck } from '../engine/distill_slides_science';
@@ -31,21 +31,74 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
   const [slidesError, setSlidesError] = useState<string | null>(null);
   const [activeSlideIdx, setActiveSlideIdx] = useState(0);
   const [slidesBusy, setSlidesBusy] = useState(false);
+  const [slidesNotice, setSlidesNotice] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editBody, setEditBody] = useState('');
+  const [editNotes, setEditNotes] = useState('');
+  const [editBgHex, setEditBgHex] = useState('#1E3A5F');
+  const [savingSlide, setSavingSlide] = useState(false);
   const [liveTypstPdf, setLiveTypstPdf] = useState<{ ok: boolean; pdfBytes: number; pdfSha256: string; pdfBase64?: string; elapsedMs: number; error?: string } | null>(null);
   const [liveD2Svg, setLiveD2Svg] = useState<{ ok: boolean; svg: string; svgBytes: number; elapsedMs: number } | null>(null);
 
-  // OmniScience & MedVerify Citation Gate state (live Crossref/PubMed/OpenAlex)
-  const [doiInput, setDoiInput] = useState('10.1038/s41586-021-03819-2');
-  const [doiBusy, setDoiBusy] = useState(false);
-  const [doiError, setDoiError] = useState<string | null>(null);
-  const [citations, setCitations] = useState<Array<CitationVerificationResult & {
+  // OmniScience & MedVerify Citation Gate state (live Crossref/PubMed/OpenAlex + localStorage library)
+  type SavedCitation = CitationVerificationResult & {
     liveNetworkUsed?: boolean;
     httpStatus?: number;
     journalOrVenue?: string;
     year?: number;
     citationCount?: number;
     url?: string;
-  }>>([]);
+  };
+  const [doiInput, setDoiInput] = useState('10.1038/s41586-021-03819-2');
+  const [batchDois, setBatchDois] = useState('10.1038/s41586-021-03819-2\n10.1016/S0140-6736(97)11096-0');
+  const [doiBusy, setDoiBusy] = useState(false);
+  const [doiError, setDoiError] = useState<string | null>(null);
+  const [citations, setCitations] = useState<SavedCitation[]>(() => {
+    try {
+      const raw = localStorage.getItem('omni_verified_citations_v1');
+      if (raw) return JSON.parse(raw) as SavedCitation[];
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('omni_verified_citations_v1', JSON.stringify(citations.slice(0, 50)));
+    } catch {
+      // ignore
+    }
+  }, [citations]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (deckData) return;
+    apiGet<{ deck: GeneratedDeck; updatedAt?: string }>('/api/slides/active')
+      .then((res) => {
+        if (cancelled || !res?.deck) return;
+        setDeckData({
+          deck: res.deck,
+          pptx: { base64: '', bytes: 0, blake3: 'disk-active' },
+        });
+        setActiveSlideIdx(0);
+      })
+      .catch(() => {
+        // ignore if unavailable
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    const sl = deckData?.deck.slides[activeSlideIdx];
+    if (!sl) return;
+    setEditTitle(sl.title);
+    setEditBody(sl.bodyText);
+    setEditNotes(sl.speakerNotes);
+    setEditBgHex(sl.backgroundHex || '#1E3A5F');
+  }, [deckData, activeSlideIdx]);
 
   // Stage A7: 3D GLB binary parser/generator + 6-View wireframe & real local FFmpeg PNG renderer
   type PresetMeshKind = 'omni_drone' | 'icosa_core' | 'servo_arm' | 'terrain_grid';
@@ -138,19 +191,77 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
     URL.revokeObjectURL(url);
   };
 
+  const handleSaveLiveSlide = async () => {
+    if (!deckData) return;
+    const sl = deckData.deck.slides[activeSlideIdx];
+    if (!sl) return;
+    setSavingSlide(true);
+    setSlidesNotice(null);
+    setSlidesError(null);
+    try {
+      const res = await apiPost<{ ok: boolean; deck: GeneratedDeck; updatedAt: string }>('/api/slides/live-edit', {
+        slideIndex: sl.index,
+        title: editTitle,
+        bodyText: editBody,
+        speakerNotes: editNotes,
+        backgroundHex: editBgHex,
+      });
+      setDeckData((prev) => (prev ? { ...prev, deck: res.deck } : prev));
+      setSlidesNotice(`Слайд #${sl.index} сохранён на диск (.omni/active-deck.json) и синхронизирован с мобильным пультом.`);
+    } catch (err) {
+      setSlidesError((err as Error).message);
+    } finally {
+      setSavingSlide(false);
+    }
+  };
+
+  const handleBatchVerify = async () => {
+    const ids = batchDois
+      .split(/[\n,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 8);
+    if (ids.length === 0) return;
+    setDoiBusy(true);
+    setDoiError(null);
+    try {
+      for (const id of ids) {
+        const res = await apiPost<SavedCitation>('/api/science/verify-citation', { identifier: id });
+        setCitations((prev) => [res, ...prev.filter((c) => c.identifier !== res.identifier)]);
+      }
+    } catch (err) {
+      setDoiError((err as Error).message);
+    } finally {
+      setDoiBusy(false);
+    }
+  };
+
+  const handleExportBibtex = () => {
+    const verified = citations.filter((c) => c.verified);
+    if (verified.length === 0) return;
+    const bib = verified
+      .map((c, idx) => {
+        const key = c.identifier.replace(/[^a-zA-Z0-9]/g, '_').slice(0, 24) || `ref_${idx + 1}`;
+        return `@article{${key},\n  title = {${c.title}},\n  journal = {${c.journalOrVenue || c.source}},\n  year = {${c.year || '2026'}},\n  doi = {${c.identifier}},\n  note = {Evidence Grade: ${c.evidenceGrade}}\n}`;
+      })
+      .join('\n\n');
+    triggerTextDownload(bib, 'omni-citations.bib', 'application/x-bibtex;charset=utf-8');
+  };
+
+  const handleExportMdRefs = () => {
+    if (citations.length === 0) return;
+    const md = citations
+      .map((c) => `- [${c.retracted ? 'RETRACTED' : c.verified ? c.evidenceGrade : 'BLOCKED'}] **${c.title}** — \`${c.identifier}\` (${c.journalOrVenue || c.source}, ${c.year || 'n/d'})`)
+      .join('\n');
+    triggerTextDownload(`# Проверенная библиография OmniScience\n\n${md}\n`, 'omni-citations.md', 'text/markdown;charset=utf-8');
+  };
+
   const handleVerifyDoi = async (identifierToCheck?: string) => {
     const target = identifierToCheck ?? doiInput;
     setDoiBusy(true);
     setDoiError(null);
     try {
-      const res = await apiPost<CitationVerificationResult & {
-        liveNetworkUsed?: boolean;
-        httpStatus?: number;
-        journalOrVenue?: string;
-        year?: number;
-        citationCount?: number;
-        url?: string;
-      }>('/api/science/verify-citation', { identifier: target });
+      const res = await apiPost<SavedCitation>('/api/science/verify-citation', { identifier: target });
       setCitations((prev) => [res, ...prev.filter((c) => c.identifier !== res.identifier)]);
     } catch (err) {
       setDoiError((err as Error).message);
@@ -305,6 +416,7 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
           </div>
           {deckData && (
             <div className="flex flex-wrap items-center gap-2">
+              {deckData.pptx.base64 && (
               <button
                 type="button"
                 onClick={handleDownloadPptx}
@@ -313,6 +425,7 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
                 <Download className="w-3.5 h-3.5" />
                 .pptx ({deckData.pptx.bytes} Б)
               </button>
+              )}
               {deckData.multiFormat && (
                 <>
                   <button
@@ -485,7 +598,7 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex gap-1.5">
                     {deckData.deck.slides.map((s, idx) => (
                       <button
@@ -502,7 +615,61 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
                       </button>
                     ))}
                   </div>
-                  <span className="text-xs text-slate-500">{currentSlide.speakerNotes}</span>
+                  <span className="text-[11px] font-mono text-slate-500">
+                    Живой редактор · сохраняется в .omni/active-deck.json
+                  </span>
+                </div>
+
+                {/* Live Disk-Backed Slide Editor (synced with Mobile Remote) */}
+                <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-2.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">
+                      Редактировать слайд #{currentSlide.index} на диске
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <input
+                        aria-label="Цвет фона текущего слайда"
+                        type="color"
+                        value={editBgHex}
+                        onChange={(e) => setEditBgHex(e.target.value)}
+                        className="h-7 w-9 rounded border border-slate-300 dark:border-slate-700 bg-transparent cursor-pointer"
+                      />
+                      <button
+                        type="button"
+                        disabled={savingSlide}
+                        onClick={() => void handleSaveLiveSlide()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white font-medium disabled:opacity-50"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        {savingSlide ? 'Сохраняю…' : 'Сохранить слайд'}
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    aria-label="Заголовок текущего слайда"
+                    type="text"
+                    value={editTitle}
+                    onChange={(e) => setEditTitle(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 font-medium"
+                  />
+                  <textarea
+                    aria-label="Текст текущего слайда"
+                    rows={3}
+                    value={editBody}
+                    onChange={(e) => setEditBody(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                  />
+                  <input
+                    aria-label="Заметки докладчика"
+                    type="text"
+                    value={editNotes}
+                    onChange={(e) => setEditNotes(e.target.value)}
+                    placeholder="Заметки докладчика (видны на смартфоне)..."
+                    className="w-full px-2.5 py-1.5 rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-mono text-[11px]"
+                  />
+                  {slidesNotice && (
+                    <div className="text-emerald-600 dark:text-emerald-400 font-medium">{slidesNotice}</div>
+                  )}
                 </div>
 
                 {liveTypstPdf && (
@@ -661,6 +828,67 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
             <BookCheck className="w-4 h-4" />
             {doiBusy ? 'Запрос к API…' : 'Проверить DOI / Ретракции'}
           </button>
+        </div>
+
+        {/* Batch Verifier & Export Toolbar */}
+        <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-slate-800 dark:text-slate-200">
+              Пакетная проверка DOI / Библиотека цитат ({citations.length})
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                disabled={doiBusy}
+                onClick={() => void handleBatchVerify()}
+                className="px-2.5 py-1 rounded bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 font-medium disabled:opacity-50"
+              >
+                Проверить список
+              </button>
+              <button
+                type="button"
+                disabled={!citations.some((c) => c.verified)}
+                onClick={handleExportBibtex}
+                className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+              >
+                Экспорт .bib
+              </button>
+              <button
+                type="button"
+                disabled={citations.length === 0}
+                onClick={handleExportMdRefs}
+                className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+              >
+                Экспорт .md
+              </button>
+              <button
+                type="button"
+                disabled={!citations.some((c) => c.verified)}
+                onClick={() => setActiveStudioTab('omni_slides')}
+                className="px-2.5 py-1 rounded border border-emerald-500/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 disabled:opacity-40"
+              >
+                В OmniSlides →
+              </button>
+              {citations.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setCitations([])}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded border border-red-300 dark:border-red-900 text-red-600 dark:text-red-400"
+                  title="Очистить библиотеку"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          </div>
+          <textarea
+            aria-label="Список DOI для пакетной проверки"
+            rows={2}
+            value={batchDois}
+            onChange={(e) => setBatchDois(e.target.value)}
+            placeholder="По одному DOI/PMID на строку..."
+            className="w-full px-2.5 py-1.5 font-mono text-[11px] rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+          />
         </div>
 
         {doiError && (
@@ -862,6 +1090,23 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
             what="Опрашивает локально установленный ffmpeg в контейнере, формирует безопасный dryRun-пайплайн NVENC/libx264, таймкоды Contact-Sheet и нормализацию EBU R128."
             why="Исключает порчу исходных видеофайлов и позволяет проверить команду рендера до запуска тяжёлой перекодировки."
           />
+
+          <div className="flex flex-wrap gap-1.5 text-[11px]">
+            {['scrcpy_android_crash.mp4', 'demo_presentation_1080p.mp4', 'biomech_squat_60fps.mp4'].map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => setVideoFile(preset)}
+                className={`px-2 py-0.5 rounded border font-mono transition-colors ${
+                  videoFile === preset
+                    ? 'border-blue-500 bg-blue-500/10 text-blue-600 dark:text-blue-400'
+                    : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:border-blue-500'
+                }`}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
 
           <div className="flex flex-wrap gap-2">
             <input

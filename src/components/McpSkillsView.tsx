@@ -72,7 +72,10 @@ interface ImportAssetsResponse {
 }
 
 export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
+  const [workspaceTab, setWorkspaceTab] = useState<'catalog' | 'inject' | 'rpc'>('catalog');
   const [subTab, setSubTab] = useState<'mcp' | 'skills'>('mcp');
+  const [mcpPage, setMcpPage] = useState(1);
+  const [skillPage, setSkillPage] = useState(1);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDomain, setSelectedDomain] = useState<number>(0);
   const [invokeOutput, setInvokeOutput] = useState<string | null>(null);
@@ -494,15 +497,52 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
 
   const previewFileObj = injectResult?.files.find((f) => f.relPath === previewFileRel) ?? injectResult?.files[0] ?? null;
 
+  const mcpPageSize = 15;
+  const mcpTotalPages = Math.max(1, Math.ceil(filteredMcp.length / mcpPageSize));
+  const safeMcpPage = Math.min(mcpPage, mcpTotalPages);
+  const pagedMcp = filteredMcp.slice((safeMcpPage - 1) * mcpPageSize, safeMcpPage * mcpPageSize);
+
+  const skillPageSize = 15;
+  const skillTotalPages = Math.max(1, Math.ceil(filteredSkills.length / skillPageSize));
+  const safeSkillPage = Math.min(skillPage, skillTotalPages);
+  const pagedSkills = filteredSkills.slice((safeSkillPage - 1) * skillPageSize, safeSkillPage * skillPageSize);
+
   return (
-    <div className="space-y-6">
-      <ExplainDisclosure
-        what="Центр прямого направления 50+ боевых навыков SKILL.md, 72 MCP-серверов и 7 плагинов/движков Frankenstein в любой проект или кодер, плюс интерактивный JSON-RPC 2.0 тестер."
-        why="Внешние ИИ-кодеры (Claude Code, Codex CLI, Antigravity, Gemini CLI, OpenCode, Cursor) отклоняют чужие конфиги, если нарушен их формат (нет YAML frontmatter в SKILL.md, JSON вместо TOML в Codex, $ref/oneOf в Gemini или файлы >24 КБ в Antigravity)."
-        how="Генерирует строго валидные конфиги, подключает реальный stdio MCP-мост scripts/omni-mcp-stdio.mjs и автоматически прогоняет живой handshake (initialize + tools/list + tools/call) с проверкой 6 правил приёмки."
-      />
+    <div className="space-y-4">
+      {/* Compact Workspace KPI & Tab Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+        <div className="flex flex-wrap gap-1" role="tablist" aria-label="Разделы MCP и Навыки">
+          {[
+            { id: 'catalog' as const, label: `Каталог (${state.mcpServers.length} MCP · ${state.skills.length} SKILL.md)` },
+            { id: 'inject' as const, label: 'Направление в кодеры & Импорт' },
+            { id: 'rpc' as const, label: 'JSON-RPC 2.0 & Бенчмарк' },
+          ].map((tab) => {
+            const active = workspaceTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setWorkspaceTab(tab.id)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+        <div className="text-[11px] font-mono text-slate-500 px-2">
+          Выбрано: {selectionMode === 'all' ? 'весь арсенал' : `${selectedMcpIds.length} MCP · ${selectedSkillIds.length} SKILL`}
+        </div>
+      </div>
 
       {/* Direct Capability Injection Panel */}
+      {workspaceTab === 'inject' && (<>
       <section className="p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
           <div>
@@ -1023,8 +1063,10 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
           </div>
         )}
       </section>
+      </>)}
 
       {/* Sub-navigation & Search */}
+      {workspaceTab === 'catalog' && (
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg w-fit">
           <button
@@ -1057,14 +1099,20 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
             type="search"
             aria-label="Поиск через omni_discover_tools или фильтр навыков"
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={subTab === 'mcp' ? 'omni_discover_tools(query)...' : 'Поиск по 50+ навыкам...'}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setMcpPage(1);
+              setSkillPage(1);
+            }}
+            placeholder={subTab === 'mcp' ? 'omni_discover_tools(query)...' : 'Поиск по навыкам...'}
             className="w-full pl-9 pr-3 py-2 text-sm rounded-md bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
           />
         </div>
       </div>
+      )}
 
       {/* External Streamable HTTP MCP Hub */}
+      {workspaceTab === 'rpc' && (<>
       <ExternalMcpHubCard servers={state.mcpServers} onRefresh={onRefresh} />
 
       {/* Live MCP JSON-RPC 2.0 Interactive Executor */}
@@ -1199,6 +1247,7 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
           how="POST /api/mcp/rpc в server.ts + локальный stdio мост scripts/omni-mcp-stdio.mjs для запуска из внешних CLI-агентов."
         />
       </div>
+      </>)}
 
       {invokeOutput && (
         <pre className="p-4 text-xs font-mono rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-emerald-900 dark:text-emerald-200 whitespace-pre-wrap overflow-x-auto max-h-72">
@@ -1211,36 +1260,42 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
         </div>
       )}
 
-      {subTab === 'mcp' ? (
+      {workspaceTab === 'catalog' && (subTab === 'mcp' ? (
         <div className="space-y-4">
-          {/* 10 Domains Filter Bar */}
+          {/* Compact Single-Row 10-Domain Filter Bar */}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={() => setSelectedDomain(0)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
-                  selectedDomain === 0
-                    ? 'bg-blue-600 text-white border-blue-600'
-                    : 'bg-white dark:bg-[#111827] border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                }`}
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Фильтр по домену MCP"
+                value={selectedDomain}
+                onChange={(e) => {
+                  setSelectedDomain(Number(e.target.value));
+                  setMcpPage(1);
+                }}
+                className="px-3 py-1.5 text-xs font-medium rounded-md bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 min-w-[240px]"
               >
-                Все 10 доменов ({state.mcpServers.length})
-              </button>
-              {domains.map(([id, name]) => (
+                <option value={0}>Все 10 доменов ({state.mcpServers.length} серверов)</option>
+                {domains.map(([id, name]) => (
+                  <option key={id} value={id}>
+                    {id}. {name} ({state.mcpServers.filter((s) => s.domainId === id).length})
+                  </option>
+                ))}
+              </select>
+              {selectedDomain !== 0 && (
                 <button
-                  key={id}
                   type="button"
-                  onClick={() => setSelectedDomain(id)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
-                    selectedDomain === id
-                      ? 'bg-blue-600 text-white border-blue-600'
-                      : 'bg-white dark:bg-[#111827] border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                  }`}
+                  onClick={() => {
+                    setSelectedDomain(0);
+                    setMcpPage(1);
+                  }}
+                  className="px-2.5 py-1.5 text-xs rounded-md border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
                 >
-                  {id}. {name}
+                  Сбросить
                 </button>
-              ))}
+              )}
+              <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                Показано: {filteredMcp.length}
+              </span>
             </div>
             <div className="flex items-center gap-2 text-xs">
               <button
@@ -1249,7 +1304,7 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
                   setSelectionMode('selected');
                   setSelectedMcpIds(Array.from(new Set([...selectedMcpIds, ...filteredMcp.map((s) => s.id)])));
                 }}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <CheckSquare className="w-3.5 h-3.5" />
                 Отметить видимые
@@ -1260,7 +1315,7 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
                   setSelectionMode('selected');
                   setSelectedMcpIds([]);
                 }}
-                className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 Снять выбор
               </button>
@@ -1280,7 +1335,7 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                {filteredMcp.map((srv) => {
+                {pagedMcp.map((srv) => {
                   const checked = selectionMode === 'all' || selectedMcpIds.includes(srv.id);
                   return (
                     <tr key={srv.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
@@ -1317,6 +1372,28 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
                 })}
               </tbody>
             </table>
+            <div className="px-4 py-2.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500">
+              <span>Показано {pagedMcp.length} из {filteredMcp.length} MCP-серверов</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={safeMcpPage <= 1}
+                  onClick={() => setMcpPage((p) => Math.max(1, p - 1))}
+                  className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 disabled:opacity-40"
+                >
+                  Назад
+                </button>
+                <span className="font-mono tabular-nums">{safeMcpPage} / {mcpTotalPages}</span>
+                <button
+                  type="button"
+                  disabled={safeMcpPage >= mcpTotalPages}
+                  onClick={() => setMcpPage((p) => Math.min(mcpTotalPages, p + 1))}
+                  className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 disabled:opacity-40"
+                >
+                  Вперёд
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       ) : (
@@ -1585,7 +1662,7 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                {filteredSkills.map((sk) => {
+                {pagedSkills.map((sk) => {
                   const checked = selectionMode === 'all' || selectedSkillIds.includes(sk.id);
                   return (
                     <tr key={sk.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
@@ -1630,9 +1707,31 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
                 })}
               </tbody>
             </table>
+            <div className="px-4 py-2.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500">
+              <span>Показано {pagedSkills.length} из {filteredSkills.length} SKILL.md</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={safeSkillPage <= 1}
+                  onClick={() => setSkillPage((p) => Math.max(1, p - 1))}
+                  className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 disabled:opacity-40"
+                >
+                  Назад
+                </button>
+                <span className="font-mono tabular-nums">{safeSkillPage} / {skillTotalPages}</span>
+                <button
+                  type="button"
+                  disabled={safeSkillPage >= skillTotalPages}
+                  onClick={() => setSkillPage((p) => Math.min(skillTotalPages, p + 1))}
+                  className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 disabled:opacity-40"
+                >
+                  Вперёд
+                </button>
+              </div>
+            </div>
           </div>
         </div>
-      )}
+      ))}
     </div>
   );
 };

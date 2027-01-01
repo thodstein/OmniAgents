@@ -55,6 +55,7 @@ export const FleetView: React.FC<Props> = ({
   onOpenMobileClient,
   initialTaskPrompt,
 }) => {
+  const [dashboardTab, setDashboardTab] = useState<'overview' | 'tasks' | 'workers' | 'matrix'>('overview');
   const [selectedProjectId, setSelectedProjectId] = useState<string>(state.projects[0]?.id ?? 'proj-omniagents-core');
   const [taskTitle, setTaskTitle] = useState(initialTaskPrompt ?? '');
   const [topology, setTopology] = useState<'Parallel Worktree' | 'Pipeline' | 'Competitive Best-of-N' | 'Red-Team'>('Parallel Worktree');
@@ -761,22 +762,37 @@ export const FleetView: React.FC<Props> = ({
         </div>
       </section>
 
-      {/* Executive Agent Summary & Quick Control */}
-      <DashboardAgentsSummary
-        state={state}
-        onRefresh={onRefresh}
-        onOpenAgentsTab={(sid) => (onOpenAgentsTab ? onOpenAgentsTab(sid) : onNavigateTab('agents'))}
-        onOpenMobileClient={onOpenMobileClient}
-      />
-
-      {/* Unified 12-Module System Command Center */}
-      <SystemCommandHub
-        state={state}
-        onRefresh={onRefresh}
-        onNavigateTab={onNavigateTab}
-        onPlanInOrchestrator={onPlanInOrchestrator}
-        onOpenMobileClient={onOpenMobileClient}
-      />
+      {/* Dashboard Workspace Tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-2">
+        <div role="tablist" aria-label="Разделы дашборда" className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              ['overview', 'Обзор системы'],
+              ['tasks', 'Постановка задач'],
+              ['workers', `Воркеры (${state.workers.length})`],
+              ['matrix', `Матрица 48 фич`],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              role="tab"
+              aria-selected={dashboardTab === id}
+              type="button"
+              onClick={() => setDashboardTab(id)}
+              className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                dashboardTab === id
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+          {state.workers.filter((w) => w.status === 'running').length} в работе · {pendingApprovals.length} HITL ожидают
+        </span>
+      </div>
 
       {notice && (
         <div role="status" className="px-4 py-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-sm text-emerald-800 dark:text-emerald-200">
@@ -789,7 +805,29 @@ export const FleetView: React.FC<Props> = ({
         </div>
       )}
 
+      {dashboardTab === 'overview' && (
+        <div className="space-y-6">
+          {/* Executive Agent Summary & Quick Control */}
+          <DashboardAgentsSummary
+            state={state}
+            onRefresh={onRefresh}
+            onOpenAgentsTab={(sid) => (onOpenAgentsTab ? onOpenAgentsTab(sid) : onNavigateTab('agents'))}
+            onOpenMobileClient={onOpenMobileClient}
+          />
+
+          {/* Unified 12-Module System Command Center */}
+          <SystemCommandHub
+            state={state}
+            onRefresh={onRefresh}
+            onNavigateTab={onNavigateTab}
+            onPlanInOrchestrator={onPlanInOrchestrator}
+            onOpenMobileClient={onOpenMobileClient}
+          />
+        </div>
+      )}
+
       {/* Task Composer with Project Registry, Popup Slash Commands (/ @ # $), Model & Coder Routing */}
+      {dashboardTab === 'tasks' && (
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-8 p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1256,8 +1294,10 @@ export const FleetView: React.FC<Props> = ({
           </div>
         </div>
       </section>
+      )}
 
       {/* Active Swarm Workers Table + Expandable Execution Report Drawer */}
+      {dashboardTab === 'workers' && (
       <section className="rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -1572,8 +1612,10 @@ export const FleetView: React.FC<Props> = ({
           </table>
         </div>
       </section>
+      )}
 
       {/* Complete 48 Autonomy Features Matrix */}
+      {dashboardTab === 'matrix' && (
       <section className="p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
           <div>
@@ -1696,6 +1738,7 @@ export const FleetView: React.FC<Props> = ({
           ))}
         </div>
       </section>
+      )}
     </div>
   );
 };

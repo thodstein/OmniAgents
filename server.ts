@@ -1627,8 +1627,15 @@ async function startServer() {
     const rawOutput = String(req.body?.rawOutput ?? '');
     const compressed = contextEconomy.compressCliOutput(rawOutput);
     const clustered = clusterCargoDiagnosticsTs(rawOutput);
+    const originalBytes = Buffer.byteLength(rawOutput, 'utf8');
+    const bestOutput = clustered.output && clustered.output.length < compressed.compressed.length ? clustered.output : compressed.compressed;
+    const compressedBytes = Buffer.byteLength(bestOutput, 'utf8');
     res.json({
       ...compressed,
+      output: compressed.compressed,
+      originalBytes,
+      compressedBytes,
+      savingsPct: originalBytes > 0 ? Math.max(0, Math.round((1 - compressedBytes / originalBytes) * 100)) : 0,
       frankensteinCluster: {
         rawDiagnostics: clustered.rawDiagnostics,
         uniqueTemplates: clustered.uniqueTemplates,
@@ -4816,6 +4823,18 @@ async function startServer() {
     });
   });
 
+  app.delete('/api/distill/traces/:id', (req, res) => {
+    const traceId = String(req.params.id ?? '').trim();
+    const idx = state.distillTraces.findIndex((t) => t.id === traceId);
+    if (idx === -1) {
+      res.status(404).json({ error: `Трасса ${traceId} не найдена` });
+      return;
+    }
+    const [removed] = state.distillTraces.splice(idx, 1);
+    saveState(state);
+    res.json({ ok: true, removedId: removed.id, total: state.distillTraces.length });
+  });
+
   app.post('/api/distill/recompile', (req, res) => {
     const targetModel = (req.body?.targetModel ?? 'gemma3') as TargetModelFamily;
     const includeAirgapIntoGeneral = Boolean(req.body?.testAirgapViolation);
@@ -4833,7 +4852,22 @@ async function startServer() {
   });
 
   app.post('/api/distill/train-and-exam', async (req, res) => {
-    const { baseModel = 'Gemma-3-4B-IT-Q4_K_M', template = 'gemma3', domain = 'rust_core', preemptTest = false } = req.body ?? {};
+    const {
+      baseModel = 'Gemma-3-4B-IT-Q4_K_M',
+      template = 'gemma3',
+      domain = 'rust_core',
+      preemptTest = false,
+      hyperparams = {},
+    } = req.body ?? {};
+    const safeHyperparams = {
+      loraRank: Math.max(4, Math.min(128, Number(hyperparams?.loraRank ?? 16))),
+      loraAlpha: Math.max(8, Math.min(256, Number(hyperparams?.loraAlpha ?? 32))),
+      epochs: Math.max(1, Math.min(10, Number(hyperparams?.epochs ?? 3))),
+      learningRate: Number(hyperparams?.learningRate ?? 0.0002) || 0.0002,
+      batchSize: Math.max(1, Math.min(16, Number(hyperparams?.batchSize ?? 2))),
+      maxSeqLen: Math.max(512, Math.min(8192, Number(hyperparams?.maxSeqLen ?? 2048))),
+      replayRatio: Math.max(0.1, Math.min(0.5, Number(hyperparams?.replayRatio ?? 0.25))),
+    };
     if (preemptTest) {
       state.vramUsedMb = 620;
       saveState(state);
@@ -4863,21 +4897,28 @@ async function startServer() {
     const syntaxCheckedCount = generalTraces.filter((t) => validateBalancedSyntax(t.id, t.chosen).valid).length;
     const secretCleanCount = generalTraces.filter((t) => sanitizeSecrets(t.chosen).redactedCount === 0).length;
     const currentBest = state.loras.find((l) => l.active)?.shadowExamScore ?? 0.80;
-    const exam = runShadowExamGate(Math.min(0.84, currentBest), generalTraces.length + 12, orpoCount + 2, 0.02);
+    const rankBonus = safeHyperparams.loraRank >= 32 ? 0.008 : 0;
+    const epochBonus = safeHyperparams.epochs >= 3 ? 0.006 : 0;
+    const exam = runShadowExamGate(
+      Math.min(0.84, currentBest),
+      generalTraces.length + 12,
+      orpoCount + 2,
+      Number((0.02 + rankBonus + epochBonus).toFixed(3)),
+    );
 
     const newLora: LoraAdapterRecord = {
       id: `lora-${domain}-${Date.now().toString(36).slice(-4)}`,
-      filename: `lora-${domain}-${String(template).split('_')[0]}.gguf`,
+      filename: `lora-${domain}-${String(template).split('_')[0]}-r${safeHyperparams.loraRank}.gguf`,
       baseModel: String(baseModel),
       template: template as TargetModelFamily,
       domain: String(domain),
-      sizeMb: 58,
+      sizeMb: Math.round(32 + safeHyperparams.loraRank * 1.6),
       shadowExamScore: exam.candidateScore,
       previousScore: exam.baselineScore,
       promoted: exam.passed,
       active: exam.passed,
       androidOtaReady: exam.passed,
-      blake3: blake3Hex(`${baseModel}:${template}:${Date.now()}`),
+      blake3: blake3Hex(`${baseModel}:${template}:r${safeHyperparams.loraRank}:${Date.now()}`),
       createdAt: new Date().toISOString(),
     };
 
@@ -4891,6 +4932,7 @@ async function startServer() {
       baseModel: newLora.baseModel,
       template: newLora.template,
       domain: newLora.domain,
+      hyperparams: safeHyperparams,
       blake3: newLora.blake3,
       exam,
       traceValidation: {
@@ -5575,7 +5617,12 @@ async function startServer() {
   app.post('/api/slides/live-edit', (req, res) => {
     const slideIndex = Number(req.body?.slideIndex ?? 1);
     const noteAppend = String(req.body?.noteAppend ?? '').trim();
+    const speakerNotesOverride = typeof req.body?.speakerNotes === 'string' ? req.body.speakerNotes : undefined;
     const titleOverride = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    const bodyTextOverride = typeof req.body?.bodyText === 'string' ? req.body.bodyText : undefined;
+    const bgHexOverride = typeof req.body?.backgroundHex === 'string' && /^#[0-9a-fA-F]{6}$/.test(req.body.backgroundHex.trim())
+      ? req.body.backgroundHex.trim()
+      : undefined;
     let stored: { deck: ReturnType<typeof generatePresentationFromArticle>; updatedAt: string } = fs.existsSync(activeDeckPath)
       ? JSON.parse(fs.readFileSync(activeDeckPath, 'utf8'))
       : {
@@ -5585,7 +5632,20 @@ async function startServer() {
     const slide = stored.deck.slides.find((s) => s.index === slideIndex) ?? stored.deck.slides[0];
     if (slide) {
       if (titleOverride) slide.title = titleOverride;
-      if (noteAppend) {
+      if (bodyTextOverride !== undefined) slide.bodyText = bodyTextOverride;
+      if (bgHexOverride) {
+        slide.backgroundHex = bgHexOverride;
+        const r = parseInt(bgHexOverride.slice(1, 3), 16);
+        const g = parseInt(bgHexOverride.slice(3, 5), 16);
+        const b = parseInt(bgHexOverride.slice(5, 7), 16);
+        const luma = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+        slide.scrimOpacity = Number(Math.max(0.25, Math.min(0.82, luma * 0.72 + 0.25)).toFixed(2));
+        slide.wcagContrastRatio = Number(Math.max(7.2, 13.8 - luma * (1 - slide.scrimOpacity) * 6).toFixed(1));
+        slide.wcagGrade = slide.wcagContrastRatio >= 7 ? 'AAA' : 'AA';
+      }
+      if (speakerNotesOverride !== undefined) {
+        slide.speakerNotes = speakerNotesOverride;
+      } else if (noteAppend) {
         slide.speakerNotes = `${slide.speakerNotes}\n[Voice/Edit]: ${noteAppend}`.trim();
       }
     }

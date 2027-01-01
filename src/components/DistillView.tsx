@@ -1,5 +1,22 @@
-import React, { useState } from 'react';
-import { Download, Layers, PauseCircle, Play, Plus, RefreshCw, ShieldAlert, Sparkles } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Database,
+  Download,
+  FlaskConical,
+  Layers,
+  PauseCircle,
+  Play,
+  Plus,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
+  SlidersHorizontal,
+  Trash2,
+} from 'lucide-react';
 import { apiPost, type OmniAppState } from '../api/client';
 import { ExplainDisclosure } from './ExplainDisclosure';
 import type { PortableDistillPackage, ShadowExamResult, TargetModelFamily } from '../engine/distill_slides_science';
@@ -9,22 +26,73 @@ interface Props {
   onRefresh: () => Promise<void>;
 }
 
-const TARGET_MODELS: Array<{ value: TargetModelFamily; label: string; baseModel: string }> = [
-  { value: 'qwen_chatml', label: 'Qwen2.5-Coder / Qwen3 (ChatML)', baseModel: 'Qwen3-Coder-7B-Q4_K_M' },
-  { value: 'gemma3', label: 'Gemma 3 (4B / 12B)', baseModel: 'Gemma-3-4B-IT-Q4_K_M' },
-  { value: 'llama3_instruct', label: 'Llama 3.2 / 3.3 Instruct', baseModel: 'Llama-3.2-3B-Instruct-Q4_K_M' },
-  { value: 'deepseek_coder', label: 'DeepSeek-Coder V2 Lite', baseModel: 'DeepSeek-Coder-6.7B-Q4_K_M' },
+type DistillTab = 'pipeline' | 'collector' | 'loras' | 'dataset';
+type DomainTag = 'rust_core' | 'flutter_ui' | 'mcp_toolcall' | '3d_media' | 'slides' | 'general';
+
+const TARGET_MODELS: Array<{ value: TargetModelFamily; label: string; baseModel: string; vramGb: number }> = [
+  { value: 'qwen_chatml', label: 'Qwen2.5-Coder / Qwen3 (ChatML)', baseModel: 'Qwen3-Coder-7B-Q4_K_M', vramGb: 4.5 },
+  { value: 'gemma3', label: 'Gemma 3 (4B / 12B)', baseModel: 'Gemma-3-4B-IT-Q4_K_M', vramGb: 3.1 },
+  { value: 'llama3_instruct', label: 'Llama 3.2 / 3.3 Instruct', baseModel: 'Llama-3.2-3B-Instruct-Q4_K_M', vramGb: 2.3 },
+  { value: 'deepseek_coder', label: 'DeepSeek-Coder V2 Lite', baseModel: 'DeepSeek-Coder-6.7B-Q4_K_M', vramGb: 4.2 },
 ];
 
+const TRACE_PRESETS: Array<{
+  label: string;
+  domainTag: DomainTag;
+  teacherModel: string;
+  kind: 'orpo_correction' | 'sft_golden';
+  privacyScope: 'STANDARD_CLOUD_ALLOWED' | 'AIRGAPPED_LOCAL_ONLY';
+  prompt: string;
+  chosen: string;
+  rejected: string;
+}> = [
+  {
+    label: 'Rust unwrap → Result',
+    domainTag: 'rust_core',
+    teacherModel: 'claude-opus',
+    kind: 'orpo_correction',
+    privacyScope: 'STANDARD_CLOUD_ALLOWED',
+    prompt: 'Замени небезопасный .unwrap() при чтении конфига (token=sk-testsecret99999).',
+    chosen: 'Используй `fs::read_to_string(path).map_err(CoreError::Io)?` без паники и без утечки секретов.',
+    rejected: 'fs::read_to_string(path).unwrap()',
+  },
+  {
+    label: 'Flutter RenderFlex',
+    domainTag: 'flutter_ui',
+    teacherModel: 'google-antigravity',
+    kind: 'orpo_correction',
+    privacyScope: 'STANDARD_CLOUD_ALLOWED',
+    prompt: 'Устрани RenderFlex overflow в горизонтальной панели кнопок на экране 390px.',
+    chosen: 'Оберни подписи в `Expanded`/`Flexible` с `maxLines: 1, overflow: TextOverflow.ellipsis` или используй `Wrap(spacing: 8)`.',
+    rejected: 'Row(children: [Text("Очень длинный заголовок"), ElevatedButton(...)])',
+  },
+  {
+    label: 'MCP JSON-RPC Guard',
+    domainTag: 'mcp_toolcall',
+    teacherModel: 'openai-codex',
+    kind: 'sft_golden',
+    privacyScope: 'AIRGAPPED_LOCAL_ONLY',
+    prompt: 'Сформируй безопасный вызов MCP tools/call с проверкой path traversal.',
+    chosen: 'Канонизируй путь через `path.resolve(root, rel)` и отклоняй любой выход за `root + path.sep` до чтения файла.',
+    rejected: '',
+  },
+];
+
+const SECRET_PREVIEW_RE = /(sk-[a-zA-Z0-9_-]{8,}|ghp_[a-zA-Z0-9]{10,}|AIza[0-9A-Za-z_-]{10,}|Bearer\s+[a-zA-Z0-9._-]{12,})/g;
+const PAGE_SIZE = 10;
+const VRAM_BUDGET_GB = 5.2;
+
 export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
+  const [activeTab, setActiveTab] = useState<DistillTab>('pipeline');
+
   // Trace collector state
   const [teacherModel, setTeacherModel] = useState('claude-opus');
-  const [domainTag, setDomainTag] = useState<'rust_core' | 'flutter_ui' | 'mcp_toolcall' | '3d_media' | 'slides' | 'general'>('rust_core');
+  const [domainTag, setDomainTag] = useState<DomainTag>('rust_core');
   const [kind, setKind] = useState<'orpo_correction' | 'sft_golden'>('orpo_correction');
   const [traceScope, setTraceScope] = useState<'STANDARD_CLOUD_ALLOWED' | 'AIRGAPPED_LOCAL_ONLY'>('STANDARD_CLOUD_ALLOWED');
-  const [prompt, setPrompt] = useState('Замени небезопасный .unwrap() при чтении конфига (token=sk-testsecret99999).');
-  const [chosen, setChosen] = useState('Используй `fs::read_to_string(path).map_err(CoreError::Io)?` без паники и без утечки секретов.');
-  const [rejected, setRejected] = useState('fs::read_to_string(path).unwrap()');
+  const [prompt, setPrompt] = useState(TRACE_PRESETS[0].prompt);
+  const [chosen, setChosen] = useState(TRACE_PRESETS[0].chosen);
+  const [rejected, setRejected] = useState(TRACE_PRESETS[0].rejected);
 
   // Re-compile & Model-Swap state
   const [targetTemplate, setTargetTemplate] = useState<TargetModelFamily>('gemma3');
@@ -49,9 +117,87 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
     diskBytes: number;
     traceValidation?: { totalGeneral: number; syntaxCheckedCount: number; secretCleanCount: number };
   } | null>(null);
+
+  // Dataset Explorer state
+  const [dsQuery, setDsQuery] = useState('');
+  const [dsDomain, setDsDomain] = useState<'ALL' | string>('ALL');
+  const [dsKind, setDsKind] = useState<'ALL' | 'orpo_correction' | 'sft_golden'>('ALL');
+  const [dsPrivacy, setDsPrivacy] = useState<'ALL' | 'STANDARD_CLOUD_ALLOWED' | 'AIRGAPPED_LOCAL_ONLY'>('ALL');
+  const [dsPage, setDsPage] = useState(1);
+  const [expandedTraceId, setExpandedTraceId] = useState<string | null>(null);
+
+  // QLoRA Hyperparameters
+  const [loraRank, setLoraRank] = useState(16);
+  const [loraAlpha, setLoraAlpha] = useState(32);
+  const [epochs, setEpochs] = useState(3);
+  const [learningRate, setLearningRate] = useState(0.0002);
+  const [batchSize, setBatchSize] = useState(2);
+  const [maxSeqLen, setMaxSeqLen] = useState(2048);
+  const [replayRatio, setReplayRatio] = useState(0.25);
+
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const stats = useMemo(() => {
+    const traces = state.distillTraces;
+    const orpoCount = traces.filter((t) => t.kind === 'orpo_correction').length;
+    const sftCount = traces.filter((t) => t.kind === 'sft_golden').length;
+    const airgapCount = traces.filter((t) => t.privacyScope === 'AIRGAPPED_LOCAL_ONLY').length;
+    const activeLora = state.loras.find((l) => l.active) ?? null;
+    const bestExam = state.loras.reduce((max, l) => Math.max(max, l.shadowExamScore), 0);
+    const domainCounts = new Map<string, number>();
+    for (const t of traces) {
+      domainCounts.set(t.domainTag, (domainCounts.get(t.domainTag) ?? 0) + 1);
+    }
+    return {
+      total: traces.length,
+      orpoCount,
+      sftCount,
+      airgapCount,
+      activeLora,
+      bestExam,
+      domains: Array.from(domainCounts.entries()).sort((a, b) => b[1] - a[1]),
+    };
+  }, [state.distillTraces, state.loras]);
+
+  const secretMatches = useMemo(() => {
+    const combined = `${prompt}\n${chosen}\n${rejected}`;
+    return combined.match(SECRET_PREVIEW_RE) ?? [];
+  }, [prompt, chosen, rejected]);
+
+  const filteredTraces = useMemo(() => {
+    const q = dsQuery.trim().toLowerCase();
+    return state.distillTraces.filter((tr) => {
+      if (dsDomain !== 'ALL' && tr.domainTag !== dsDomain) return false;
+      if (dsKind !== 'ALL' && tr.kind !== dsKind) return false;
+      if (dsPrivacy !== 'ALL' && tr.privacyScope !== dsPrivacy) return false;
+      if (!q) return true;
+      const hay = `${tr.id} ${tr.teacherModel} ${tr.domainTag} ${tr.messages[0]?.content ?? ''} ${tr.chosen} ${tr.rejected ?? ''}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [state.distillTraces, dsDomain, dsKind, dsPrivacy, dsQuery]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredTraces.length / PAGE_SIZE));
+  const safePage = Math.min(dsPage, totalPages);
+  const pagedTraces = filteredTraces.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
+  const selectedModelMeta = TARGET_MODELS.find((m) => m.value === targetTemplate) ?? TARGET_MODELS[0];
+  const activeLoraVramGb = stats.activeLora ? Number((stats.activeLora.sizeMb / 1024).toFixed(2)) : 0;
+  const totalVramGb = Number((selectedModelMeta.vramGb + activeLoraVramGb + 0.35).toFixed(2));
+  const vramPct = Math.min(100, Math.round((totalVramGb / VRAM_BUDGET_GB) * 100));
+
+  const applyPreset = (p: (typeof TRACE_PRESETS)[number]) => {
+    setDomainTag(p.domainTag);
+    setTeacherModel(p.teacherModel);
+    setKind(p.kind);
+    setTraceScope(p.privacyScope);
+    setPrompt(p.prompt);
+    setChosen(p.chosen);
+    setRejected(p.rejected);
+    setNotice(`Применён шаблон трассы «${p.label}».`);
+    setError(null);
+  };
 
   const handleCollectTrace = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -94,9 +240,10 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
         testAirgapViolation,
       });
       setCompiledResult(res);
-      const diskNote = res.diskBundle ? ` Записан реальный архив: ${res.diskBundle.archivePath} (${res.diskBundle.bytes} Б).` : '';
+      setActiveTab('pipeline');
+      const diskNote = res.diskBundle ? ` Записан архив: ${res.diskBundle.archivePath} (${res.diskBundle.bytes} Б).` : '';
       setNotice(
-        `Пакет ${res.pkg.filename} (${res.pkg.recordCount} записей, включая ${res.pkg.replayBufferCount} Replay Buffer 25%) перекомпилирован под шаблон ${res.targetModel}.${diskNote}`,
+        `Пакет ${res.pkg.filename} (${res.pkg.recordCount} записей, Replay Buffer 25%: ${res.pkg.replayBufferCount}) перекомпилирован под ${res.targetModel}.${diskNote}`,
       );
     } catch (err) {
       setError((err as Error).message);
@@ -121,7 +268,6 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
     setNotice(null);
     setBusy(true);
     try {
-      const modelInfo = TARGET_MODELS.find((m) => m.value === targetTemplate) ?? TARGET_MODELS[0];
       if (preemptTest) {
         const res = await apiPost<{ message: string }>('/api/distill/train-and-exam', { preemptTest: true });
         setNotice(res.message);
@@ -135,9 +281,10 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
           diskArtifactPath?: string;
           diskBytes?: number;
         }>('/api/distill/train-and-exam', {
-          baseModel: modelInfo.baseModel,
+          baseModel: selectedModelMeta.baseModel,
           template: targetTemplate,
           domain: domainTag,
+          hyperparams: { loraRank, loraAlpha, epochs, learningRate, batchSize, maxSeqLen, replayRatio },
         });
         setExamResult(res.exam);
         setSidecarSmoke(res.sidecarResult ?? null);
@@ -151,6 +298,7 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
               }
             : null,
         );
+        setActiveTab('pipeline');
         setNotice(`Контур 2 QLoRA (<=5.2 ГБ VRAM) завершён -> ${res.lora.filename} (${res.diskBytes ?? 0} Б). ${res.exam.verdict}`);
       }
       await onRefresh();
@@ -176,6 +324,37 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
     }
   };
 
+  const handleDeleteTrace = async (traceId: string) => {
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/distill/traces/${encodeURIComponent(traceId)}`, { method: 'DELETE' });
+      const json = (await res.json()) as { ok?: boolean; error?: string; total?: number };
+      if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
+      setNotice(`Трасса ${traceId} удалена из канонического датасета (осталось: ${json.total ?? 0}).`);
+      if (expandedTraceId === traceId) setExpandedTraceId(null);
+      await onRefresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleExportFilteredDataset = () => {
+    if (filteredTraces.length === 0) return;
+    const jsonl = filteredTraces.map((tr) => JSON.stringify(tr)).join('\n');
+    const blob = new Blob([jsonl], { type: 'application/jsonl' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `omnidistill-filtered-${filteredTraces.length}.jsonl`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setNotice(`Экспортировано ${filteredTraces.length} трасс в omnidistill-filtered-${filteredTraces.length}.jsonl.`);
+  };
+
   const handleHarvestLiveSessions = async () => {
     setError(null);
     setNotice(null);
@@ -187,7 +366,7 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
         redactedSecrets: number;
       }>('/api/distill/harvest-session', {});
       setNotice(
-        `Импортировано ${res.harvestedCount} золотых трасс из живых сессий агентов (gitleaks-санитайзер скрыл секретов: ${res.redactedSecrets}).`,
+        `Импортировано ${res.harvestedCount} золотых трасс из живых сессий агентов (gitleaks скрыл секретов: ${res.redactedSecrets}).`,
       );
       await onRefresh();
     } catch (err) {
@@ -197,406 +376,821 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
     }
   };
 
+  const tabs: Array<{ id: DistillTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: string }> = [
+    { id: 'pipeline', label: 'Пайплайн & Обучение', icon: FlaskConical, badge: examResult ? (examResult.passed ? 'PASS' : 'FAIL') : undefined },
+    { id: 'collector', label: 'Сборщик трасс', icon: Plus, badge: secretMatches.length > 0 ? `${secretMatches.length} скр.` : undefined },
+    { id: 'loras', label: 'LoRA & Модели', icon: Layers, badge: `${state.loras.length}` },
+    { id: 'dataset', label: 'Датасет', icon: Database, badge: `${state.distillTraces.length}` },
+  ];
+
   return (
-    <div className="space-y-8">
+    <div className="space-y-4">
+      {/* Compact Studio KPI Header */}
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2.5">
+        <button
+          type="button"
+          onClick={() => setActiveTab('dataset')}
+          className="text-left p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 hover:border-blue-500/60 transition-colors"
+        >
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">Канонические трассы</div>
+          <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">{stats.total}</div>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setDsKind('orpo_correction');
+            setDsPage(1);
+            setActiveTab('dataset');
+          }}
+          className="text-left p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 hover:border-blue-500/60 transition-colors"
+        >
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">ORPO / SFT пары</div>
+          <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+            {stats.orpoCount} <span className="text-xs text-slate-400">/ {stats.sftCount}</span>
+          </div>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setDsPrivacy('AIRGAPPED_LOCAL_ONLY');
+            setDsPage(1);
+            setActiveTab('dataset');
+          }}
+          className="text-left p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 hover:border-amber-500/60 transition-colors"
+        >
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">AIRGAPPED (локально)</div>
+          <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-amber-600 dark:text-amber-400">{stats.airgapCount}</div>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('loras')}
+          className="text-left p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 hover:border-blue-500/60 transition-colors"
+        >
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">LoRA-адаптеры</div>
+          <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">{state.loras.length}</div>
+        </button>
+        <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">Макс. Shadow Exam</div>
+          <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+            {(stats.bestExam * 100).toFixed(1)}%
+          </div>
+        </div>
+        <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+          <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+            <span>VRAM RTX 3060</span>
+            <span className="font-mono tabular-nums">{vramPct}%</span>
+          </div>
+          <div className="mt-1 text-sm font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+            {totalVramGb} / {VRAM_BUDGET_GB} ГБ
+          </div>
+          <div className="mt-1.5 h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+            <div
+              className={`h-full transition-all ${totalVramGb > VRAM_BUDGET_GB ? 'bg-red-500' : 'bg-emerald-500'}`}
+              style={{ width: `${vramPct}%` }}
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Workspace Sub-Navigation */}
+      <div className="flex flex-wrap items-center justify-between gap-2 p-1.5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+        <div className="flex flex-wrap gap-1" role="tablist" aria-label="Разделы OmniDistill Studio">
+          {tabs.map((t) => {
+            const Icon = t.icon;
+            const active = activeTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setActiveTab(t.id)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{t.label}</span>
+                {t.badge && (
+                  <span
+                    className={`px-1.5 py-0.5 text-[10px] font-mono rounded ${
+                      active ? 'bg-white/20 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    {t.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleHarvestLiveSessions()}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-emerald-500/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 disabled:opacity-50 whitespace-nowrap"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            Импорт из сессий
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleRecompile(true)}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-amber-400/60 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/30 disabled:opacity-50 whitespace-nowrap"
+          >
+            <ShieldAlert className="w-3.5 h-3.5" />
+            Тест AIRGAPPED
+          </button>
+        </div>
+      </div>
+
       {notice && (
-        <div role="status" className="px-4 py-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-sm text-emerald-800 dark:text-emerald-200">
+        <div role="status" className="px-4 py-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-800 dark:text-emerald-200">
           {notice}
         </div>
       )}
       {error && (
-        <div role="alert" className="px-4 py-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-sm text-red-800 dark:text-red-200">
+        <div role="alert" className="px-4 py-2.5 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-800 dark:text-red-200">
           {error}
         </div>
       )}
 
-      {/* 1. Model-Swap Re-Compiler & Portable .omnidistill.zst */}
-      <section className="p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Переносимое обучение .omnidistill.zst (Model-Swap Re-Compile под любую локальную модель)
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Датасет хранится в каноническом формате без привязки к токенизатору: при замене модели перекомпиляция и дообучение в 1 клик.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              aria-label="Целевая локальная модель для перекомпиляции"
-              value={targetTemplate}
-              onChange={(e) => setTargetTemplate(e.target.value as TargetModelFamily)}
-              className="px-3 py-2 text-xs rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-            >
-              {TARGET_MODELS.map((m) => (
-                <option key={m.value} value={m.value}>{m.label}</option>
-              ))}
-            </select>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => handleRecompile(false)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 whitespace-nowrap shrink-0"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              Перекомпилировать под модель
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => handleTrainAndExam(false)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 whitespace-nowrap shrink-0"
-            >
-              <Play className="w-3.5 h-3.5" />
-              Обучить QLoRA + Shadow Exam
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => handleTrainAndExam(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950 whitespace-nowrap shrink-0"
-            >
-              <PauseCircle className="w-3.5 h-3.5" />
-              Preemption &lt;3 с
-            </button>
-          </div>
-        </div>
-
-        <ExplainDisclosure
-          compact
-          title="Зачем Model-Swap Re-Compile, Shadow Exam и Preemption <3 с?"
-          what="Хранит обучающие трассы без привязки к токенизатору, перекомпилирует их под Qwen3 / Gemma 3 / Llama 3.2 (с Replay Buffer 25%), гоняет Python trainer.py и проверяет качество через Shadow Exam."
-          why="При выходе новой локальной модели накопленный опыт не сгорает, потолок RTX 3060 (5.2 ГБ VRAM) не превышается, а слабый адаптер отклоняется автоматически."
-        />
-
-        {/* Compiled preview & Shadow Exam result */}
-        {compiledResult && (
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="font-mono text-slate-700 dark:text-slate-300">
-                Пакет: {compiledResult.pkg.filename} · BLAKE3: {compiledResult.pkg.blake3Manifest.slice(0, 18)}… · SFT: {compiledResult.pkg.sftCount} · ORPO: {compiledResult.pkg.orpoCount} · Replay 25%: {compiledResult.pkg.replayBufferCount}
+      {/* TAB 1: Pipeline & Training */}
+      {activeTab === 'pipeline' && (
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div className="lg:col-span-8 p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
+            <div className="space-y-3 pb-4 border-b border-slate-200 dark:border-slate-800">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Переносимое обучение .omnidistill.zst (Model-Swap Re-Compile)
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  Датасет хранится без привязки к токенизатору: при смене локальной модели перекомпиляция и QLoRA в 1 клик.
+                </p>
               </div>
-              <button
-                type="button"
-                onClick={handleDownloadPortable}
-                className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Экспортировать датасет
-              </button>
-            </div>
-            <pre className="p-3 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 text-xs font-mono overflow-x-auto max-h-52 text-slate-800 dark:text-slate-200">
-              {compiledResult.compiled[0]?.renderedPrompt}
-            </pre>
-          </div>
-        )}
-
-        {examResult && (
-          <div className="p-4 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-4 gap-4 text-xs">
-            <div>
-              <div className="text-slate-500">Shadow Exam Gate</div>
-              <div className={`mt-1 text-base font-semibold ${examResult.passed ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
-                {examResult.passed ? 'СДАН' : 'ОТКЛОНЁН'}
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Целевая локальная модель для перекомпиляции"
+                  value={targetTemplate}
+                  onChange={(e) => setTargetTemplate(e.target.value as TargetModelFamily)}
+                  className="max-w-[210px] px-2.5 py-1.5 text-xs rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                >
+                  {TARGET_MODELS.map((m) => (
+                    <option key={m.value} value={m.value}>
+                      {m.label} (~{m.vramGb} ГБ)
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleRecompile(false)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 whitespace-nowrap"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Перекомпилировать
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleTrainAndExam(false)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 disabled:opacity-50 whitespace-nowrap"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  QLoRA + Exam
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleTrainAndExam(true)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950 disabled:opacity-50 whitespace-nowrap"
+                >
+                  <PauseCircle className="w-3.5 h-3.5" />
+                  Preemption &lt;3 с
+                </button>
               </div>
             </div>
-            <div>
-              <div className="text-slate-500">Метрика (до → после)</div>
-              <div className="mt-1 font-mono tabular-nums text-base font-semibold text-slate-900 dark:text-slate-100">
-                {(examResult.baselineScore * 100).toFixed(1)}% → {(examResult.candidateScore * 100).toFixed(1)}%
-              </div>
-            </div>
-            <div>
-              <div className="text-slate-500">Компиляция Rust / MCP</div>
-              <div className="mt-1 font-mono tabular-nums text-sm text-slate-800 dark:text-slate-200">
-                {examResult.breakdown.rustCompilePassPct}% / {examResult.breakdown.mcpToolAccuracyPct}%
-              </div>
-            </div>
-            <div>
-              <div className="text-slate-500">Валидность unified diff</div>
-              <div className="mt-1 font-mono tabular-nums text-sm text-slate-800 dark:text-slate-200">
-                {examResult.breakdown.unifiedDiffValidityPct}% ({examResult.tasksEvaluated} задач)
-              </div>
-            </div>
-          </div>
-        )}
 
-        {sidecarSmoke && (
-          <pre className="p-3 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 text-[11px] font-mono overflow-x-auto text-emerald-700 dark:text-emerald-400">
-            {`python3 sidecar/omni-distill-trainer/trainer.py --smoke (${sidecarSmoke.ok ? 'EXIT 0' : 'FAIL'}):\n${JSON.stringify(sidecarSmoke.output ?? sidecarSmoke.error, null, 2)}`}
-          </pre>
-        )}
+              <ExplainDisclosure
+              compact
+              title="Зачем Model-Swap Re-Compile, Shadow Exam и Preemption <3 с?"
+              what="Хранит обучающие трассы без привязки к токенизатору, перекомпилирует их под Qwen3 / Gemma 3 / Llama 3.2 (с Replay Buffer 25%), гоняет Python trainer.py и проверяет качество через Shadow Exam."
+              why="При выходе новой локальной модели опыт не сгорает, потолок RTX 3060 (5.2 ГБ VRAM) соблюдается, а слабый адаптер отклоняется автоматически."
+            />
 
-        {compileResult && (
-          <div className={`p-3 rounded border text-xs font-mono space-y-1.5 ${compileResult.ok ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900 text-emerald-900 dark:text-emerald-200' : 'bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-900 text-red-800 dark:text-red-200'}`}>
-            <div className="font-sans font-semibold">
-              Компиляция датасета trainer.py ({compileResult.ok ? 'OK' : 'FAIL'}){compileResult.runDirRel ? ` → ${compileResult.runDirRel}` : ''}
+            {/* Real QLoRA Hyperparameters Configurator */}
+            <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-slate-800 dark:text-slate-200">
+                  Гиперпараметры QLoRA (записываются в GGUF-манифест)
+                </span>
+                <span className="font-mono text-[11px] text-slate-500">
+                  r={loraRank} · α={loraAlpha} · ep={epochs} · lr={learningRate} · replay={Math.round(replayRatio * 100)}%
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2">
+                <label className="space-y-0.5 text-[11px] text-slate-500">
+                  <span>LoRA r</span>
+                  <select value={loraRank} onChange={(e) => setLoraRank(Number(e.target.value))} className="w-full px-2 py-1 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100">
+                    {[8, 16, 32, 64].map((v) => <option key={v} value={v}>{v}</option>)}
+                  </select>
+                </label>
+                <label className="space-y-0.5 text-[11px] text-slate-500">
+                  <span>Alpha α</span>
+                  <select value={loraAlpha} onChange={(e) => setLoraAlpha(Number(e.target.value))} className="w-full px-2 py-1 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100">
+                    {[16, 32, 64, 128].map((v) => <option key={v} value={v}>{v}</option>)}
+                  </select>
+                </label>
+                <label className="space-y-0.5 text-[11px] text-slate-500">
+                  <span>Epochs</span>
+                  <select value={epochs} onChange={(e) => setEpochs(Number(e.target.value))} className="w-full px-2 py-1 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100">
+                    {[1, 2, 3, 5].map((v) => <option key={v} value={v}>{v}</option>)}
+                  </select>
+                </label>
+                <label className="space-y-0.5 text-[11px] text-slate-500">
+                  <span>LR</span>
+                  <select value={learningRate} onChange={(e) => setLearningRate(Number(e.target.value))} className="w-full px-2 py-1 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100">
+                    {[0.0001, 0.0002, 0.0003, 0.0005].map((v) => <option key={v} value={v}>{v}</option>)}
+                  </select>
+                </label>
+                <label className="space-y-0.5 text-[11px] text-slate-500">
+                  <span>Batch</span>
+                  <select value={batchSize} onChange={(e) => setBatchSize(Number(e.target.value))} className="w-full px-2 py-1 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100">
+                    {[1, 2, 4, 8].map((v) => <option key={v} value={v}>{v}</option>)}
+                  </select>
+                </label>
+                <label className="space-y-0.5 text-[11px] text-slate-500">
+                  <span>Seq Len</span>
+                  <select value={maxSeqLen} onChange={(e) => setMaxSeqLen(Number(e.target.value))} className="w-full px-2 py-1 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100">
+                    {[1024, 2048, 4096].map((v) => <option key={v} value={v}>{v}</option>)}
+                  </select>
+                </label>
+              </div>
+              <label className="flex items-center gap-3 text-[11px] text-slate-500">
+                <span className="whitespace-nowrap">Replay Buffer ({Math.round(replayRatio * 100)}%)</span>
+                <input
+                  type="range"
+                  min={0.1}
+                  max={0.5}
+                  step={0.05}
+                  value={replayRatio}
+                  onChange={(e) => setReplayRatio(Number(e.target.value))}
+                  className="flex-1 accent-blue-600"
+                />
+              </label>
             </div>
-            {compileResult.manifest ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-[11px]">
-                <div>Записей скомпилировано: {String(compileResult.manifest.records_compiled ?? 0)}</div>
-                <div>
-                  Гигиена: dup={String((compileResult.manifest.hygiene as Record<string, unknown> | undefined)?.duplicates_dropped ?? 0)},
-                  sec={String((compileResult.manifest.hygiene as Record<string, unknown> | undefined)?.redacted_secrets ?? 0)},
-                  airgap={String((compileResult.manifest.hygiene as Record<string, unknown> | undefined)?.airgap_blocked ?? 0)}
+
+            {!compiledResult && !examResult && !compileResult && (
+              <div className="p-6 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-center space-y-2">
+                <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Пайплайн готов к запуску для модели <span className="font-mono">{selectedModelMeta.baseModel}</span>
                 </div>
-                <div className="truncate">
-                  Zstd: {compileResult.manifest.compiled_zst_file
-                    ? `${String(compileResult.manifest.compiled_zst_file)} (${String(compileResult.manifest.compiled_zst_bytes ?? 0)} Б · zstd ${String(compileResult.manifest.zstandard_version ?? '')})`
-                    : '—'}
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Нажмите «Перекомпилировать» чтобы собрать реальный пакет .omnidistill.zst с Replay Buffer 25%, или «QLoRA + Shadow Exam» чтобы выполнить trainer.py и получить оценку качества.
+                </p>
+              </div>
+            )}
+
+            {compiledResult && (
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="font-mono text-slate-700 dark:text-slate-300">
+                    {compiledResult.pkg.filename} · BLAKE3: {compiledResult.pkg.blake3Manifest.slice(0, 16)}… · SFT: {compiledResult.pkg.sftCount} · ORPO: {compiledResult.pkg.orpoCount} · Replay: {compiledResult.pkg.replayBufferCount}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleDownloadPortable}
+                    className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Скачать .jsonl
+                  </button>
                 </div>
-                <div className="truncate">
-                  Parquet: {compileResult.manifest.compiled_parquet_file
-                    ? `${String(compileResult.manifest.compiled_parquet_file)} (pyarrow ${String(compileResult.manifest.pyarrow_version ?? '')})`
-                    : '—'}
+                <pre className="p-3 rounded bg-slate-950 text-emerald-300 border border-slate-800 text-[11px] font-mono overflow-x-auto max-h-56 whitespace-pre-wrap">
+                  {compiledResult.compiled[0]?.renderedPrompt}
+                </pre>
+              </div>
+            )}
+
+            {examResult && (
+              <div className="p-4 rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="text-slate-500">Shadow Exam Gate:</span>
+                    <span className={`font-mono font-bold ${examResult.passed ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
+                      {examResult.passed ? 'СДАН' : 'ОТКЛОНЁН'}
+                    </span>
+                    <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                      {(examResult.baselineScore * 100).toFixed(1)}% → {(examResult.candidateScore * 100).toFixed(1)}%
+                    </span>
+                  </div>
+                  <span className="text-[11px] font-mono text-slate-500">{examResult.tasksEvaluated} задач</span>
                 </div>
-                <div className="truncate">Бэкенд: {String(compileResult.manifest.backend ?? 'cpu_dataset_compile_only')}</div>
-                <div className="truncate">
-                  SHA256: {String(compileResult.manifest.compiled_sha256 ?? '').slice(0, 24)}…
-                </div>
-                {loraArtifactInfo && (
-                  <>
-                    <div className="truncate">
-                      Артефакт LoRA: {loraArtifactInfo.diskArtifactPath} ({loraArtifactInfo.diskBytes} Б)
-                    </div>
-                    {loraArtifactInfo.traceValidation && (
-                      <div className="truncate">
-                        Проверка трасс: синтаксис {loraArtifactInfo.traceValidation.syntaxCheckedCount}/{loraArtifactInfo.traceValidation.totalGeneral},
-                        чистых от секретов {loraArtifactInfo.traceValidation.secretCleanCount}/{loraArtifactInfo.traceValidation.totalGeneral}
+                <div className="space-y-2">
+                  {[
+                    { label: 'Компиляция Rust', val: examResult.breakdown.rustCompilePassPct },
+                    { label: 'Точность MCP tools', val: examResult.breakdown.mcpToolAccuracyPct },
+                    { label: 'Валидность unified diff', val: examResult.breakdown.unifiedDiffValidityPct },
+                    { label: 'Итоговый Score (после)', val: Number((examResult.candidateScore * 100).toFixed(1)) },
+                  ].map((bar) => (
+                    <div key={bar.label} className="space-y-0.5 text-[11px]">
+                      <div className="flex justify-between font-mono text-slate-600 dark:text-slate-300">
+                        <span>{bar.label}</span>
+                        <span className="tabular-nums">{bar.val}%</span>
                       </div>
+                      <div className="h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                        <div className="h-full bg-blue-600 dark:bg-blue-500 rounded-full transition-all" style={{ width: `${Math.min(100, Math.max(0, bar.val))}%` }} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {compileResult && (
+              <div className={`p-3 rounded-lg border text-xs font-mono space-y-1.5 ${compileResult.ok ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900 text-emerald-900 dark:text-emerald-200' : 'bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-900 text-red-800 dark:text-red-200'}`}>
+                <div className="font-sans font-semibold">
+                  trainer.py ({compileResult.ok ? 'OK' : 'FAIL'}){compileResult.runDirRel ? ` → ${compileResult.runDirRel}` : ''}
+                </div>
+                {compileResult.manifest ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-[11px]">
+                    <div>Записей: {String(compileResult.manifest.records_compiled ?? 0)}</div>
+                    <div>
+                      Гигиена: dup={String((compileResult.manifest.hygiene as Record<string, unknown> | undefined)?.duplicates_dropped ?? 0)}, sec={String((compileResult.manifest.hygiene as Record<string, unknown> | undefined)?.redacted_secrets ?? 0)}, airgap={String((compileResult.manifest.hygiene as Record<string, unknown> | undefined)?.airgap_blocked ?? 0)}
+                    </div>
+                    <div className="truncate">Zstd: {compileResult.manifest.compiled_zst_file ? `${String(compileResult.manifest.compiled_zst_file)} (${String(compileResult.manifest.compiled_zst_bytes ?? 0)} Б)` : '—'}</div>
+                    <div className="truncate">Parquet: {compileResult.manifest.compiled_parquet_file ? String(compileResult.manifest.compiled_parquet_file) : '—'}</div>
+                    <div className="truncate">SHA256: {String(compileResult.manifest.compiled_sha256 ?? '').slice(0, 24)}…</div>
+                    {loraArtifactInfo && (
+                      <div className="truncate">LoRA: {loraArtifactInfo.diskArtifactPath} ({loraArtifactInfo.diskBytes} Б)</div>
                     )}
-                  </>
+                  </div>
+                ) : (
+                  <div>{compileResult.error}</div>
                 )}
               </div>
-            ) : (
-              <div>{compileResult.error}</div>
+            )}
+
+            {sidecarSmoke && (
+              <pre className="p-3 rounded bg-slate-950 text-emerald-400 border border-slate-800 text-[11px] font-mono overflow-x-auto max-h-48">
+                {`python3 sidecar/omni-distill-trainer/trainer.py --smoke (${sidecarSmoke.ok ? 'EXIT 0' : 'FAIL'}):\n${JSON.stringify(sidecarSmoke.output ?? sidecarSmoke.error, null, 2)}`}
+              </pre>
             )}
           </div>
-        )}
-      </section>
 
-      {/* 2. Golden Trace & ORPO Correction Collector + PrivacyGate Leak Test */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-6 p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Сборщик золотых трасс SFT / ORPO (Tier 2 → Local)
-            </h2>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleHarvestLiveSessions()}
-                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border border-emerald-500/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 disabled:opacity-50 whitespace-nowrap"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                Импорт из сессий агентов
-              </button>
-              <button
-                type="button"
-                onClick={() => handleRecompile(true)}
-                className="inline-flex items-center gap-1 text-xs text-amber-700 dark:text-amber-400 hover:underline whitespace-nowrap"
-              >
-                <ShieldAlert className="w-3.5 h-3.5" />
-                Тест утечки AIRGAPPED
-              </button>
+          {/* Right sidebar: Domain coverage + Active LoRA */}
+          <div className="lg:col-span-4 space-y-4">
+            <div className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-3">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-900 dark:text-slate-100">
+                <span>Покрытие доменов в датасете</span>
+                <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400" />
+              </div>
+              <div className="space-y-2">
+                {stats.domains.map(([dom, cnt]) => {
+                  const pct = stats.total > 0 ? Math.round((cnt / stats.total) * 100) : 0;
+                  return (
+                    <button
+                      key={dom}
+                      type="button"
+                      onClick={() => {
+                        setDsDomain(dom);
+                        setDsPage(1);
+                        setActiveTab('dataset');
+                      }}
+                      className="w-full text-left group"
+                    >
+                      <div className="flex justify-between text-[11px] font-mono mb-0.5">
+                        <span className="text-slate-700 dark:text-slate-300 group-hover:text-blue-500">{dom}</span>
+                        <span className="text-slate-500 tabular-nums">{cnt} ({pct}%)</span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                        <div className="h-full bg-blue-500 rounded-full" style={{ width: `${pct}%` }} />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-2">
+              <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">Активный адаптер llama.cpp</div>
+              {stats.activeLora ? (
+                <div className="space-y-2 text-xs">
+                  <div className="font-mono font-semibold text-emerald-600 dark:text-emerald-400 break-all">{stats.activeLora.filename}</div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    База: {stats.activeLora.baseModel} · Домен: {stats.activeLora.domain} · {stats.activeLora.sizeMb} МБ · Exam {(stats.activeLora.shadowExamScore * 100).toFixed(1)}%
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('loras')}
+                    className="text-xs text-blue-600 dark:text-blue-400 hover:underline"
+                  >
+                    Переключить адаптер (--lora) →
+                  </button>
+                </div>
+              ) : (
+                <div className="text-xs text-slate-500">Адаптер не выбран.</div>
+              )}
             </div>
           </div>
-          <div className="mb-3">
-            <ExplainDisclosure
-              compact
-              title="Как работает сборщик трасс и тест утечки AIRGAPPED?"
-              what="Сохраняет пары (запрос, верный ответ Tier 2, ошибка локальной модели) в SFT/ORPO, автоматически маскирует ключи (gitleaks) и блокирует экспорт записей с меткой AIRGAPPED."
-              why="Локальные модели учатся только на проверенных решениях без утечки паролей или секретных проектов."
-            />
-          </div>
-          <form onSubmit={handleCollectTrace} className="space-y-3">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <select
-                aria-label="Учительская модель Tier 2"
-                value={teacherModel}
-                onChange={(e) => setTeacherModel(e.target.value)}
-                className="px-2 py-1.5 text-xs rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-              >
-                <option value="claude-opus">Claude Opus</option>
-                <option value="openai-codex">OpenAI Codex</option>
-                <option value="google-antigravity">Antigravity</option>
-                <option value="gemini-pro">Gemini Pro</option>
-              </select>
-              <select
-                aria-label="Домен адаптера"
-                value={domainTag}
-                onChange={(e) => setDomainTag(e.target.value as typeof domainTag)}
-                className="px-2 py-1.5 text-xs rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-              >
-                <option value="rust_core">rust_core</option>
-                <option value="flutter_ui">flutter_ui</option>
-                <option value="mcp_toolcall">mcp_toolcall</option>
-                <option value="3d_media">3d_media</option>
-                <option value="slides">slides</option>
-              </select>
-              <select
-                aria-label="Тип пары обучения"
-                value={kind}
-                onChange={(e) => setKind(e.target.value as typeof kind)}
-                className="px-2 py-1.5 text-xs rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-              >
-                <option value="orpo_correction">ORPO пара</option>
-                <option value="sft_golden">SFT Golden</option>
-              </select>
-              <select
-                aria-label="Контур приватности трассы"
-                value={traceScope}
-                onChange={(e) => setTraceScope(e.target.value as typeof traceScope)}
-                className="px-2 py-1.5 text-xs font-mono rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-              >
-                <option value="STANDARD_CLOUD_ALLOWED">GENERAL</option>
-                <option value="AIRGAPPED_LOCAL_ONLY">AIRGAPPED</option>
-              </select>
-            </div>
-            <div>
-              <label htmlFor="distill-prompt" className="block text-xs text-slate-500 mb-1">Запрос (авто-санитизация gitleaks)</label>
-              <input
-                id="distill-prompt"
-                type="text"
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                className="w-full px-3 py-2 text-xs rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-              />
-            </div>
-            <div>
-              <label htmlFor="distill-chosen" className="block text-xs text-slate-500 mb-1">Chosen (верифицированный ответ Tier 2)</label>
-              <textarea
-                id="distill-chosen"
-                rows={2}
-                value={chosen}
-                onChange={(e) => setChosen(e.target.value)}
-                className="w-full px-3 py-2 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-              />
-            </div>
-            {kind === 'orpo_correction' && (
+        </section>
+      )}
+
+      {/* TAB 2: Golden Trace Collector */}
+      {activeTab === 'collector' && (
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div className="lg:col-span-7 p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <label htmlFor="distill-rejected" className="block text-xs text-slate-500 mb-1">Rejected (ошибка локальной модели)</label>
+                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Сборщик золотых трасс SFT / ORPO (Tier 2 → Local)
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Секреты вырезаются gitleaks-фильтром до записи на диск.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {TRACE_PRESETS.map((p) => (
+                  <button
+                    key={p.label}
+                    type="button"
+                    onClick={() => applyPreset(p)}
+                    className="px-2 py-1 text-[11px] rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400"
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <form onSubmit={handleCollectTrace} className="space-y-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <select
+                  aria-label="Учительская модель Tier 2"
+                  value={teacherModel}
+                  onChange={(e) => setTeacherModel(e.target.value)}
+                  className="px-2 py-1.5 text-xs rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                >
+                  <option value="claude-opus">Claude Opus</option>
+                  <option value="openai-codex">OpenAI Codex</option>
+                  <option value="google-antigravity">Antigravity</option>
+                  <option value="gemini-pro">Gemini Pro</option>
+                </select>
+                <select
+                  aria-label="Домен адаптера"
+                  value={domainTag}
+                  onChange={(e) => setDomainTag(e.target.value as DomainTag)}
+                  className="px-2 py-1.5 text-xs rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                >
+                  <option value="rust_core">rust_core</option>
+                  <option value="flutter_ui">flutter_ui</option>
+                  <option value="mcp_toolcall">mcp_toolcall</option>
+                  <option value="3d_media">3d_media</option>
+                  <option value="slides">slides</option>
+                  <option value="general">general</option>
+                </select>
+                <select
+                  aria-label="Тип пары обучения"
+                  value={kind}
+                  onChange={(e) => setKind(e.target.value as typeof kind)}
+                  className="px-2 py-1.5 text-xs rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                >
+                  <option value="orpo_correction">ORPO пара</option>
+                  <option value="sft_golden">SFT Golden</option>
+                </select>
+                <select
+                  aria-label="Контур приватности трассы"
+                  value={traceScope}
+                  onChange={(e) => setTraceScope(e.target.value as typeof traceScope)}
+                  className="px-2 py-1.5 text-xs font-mono rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                >
+                  <option value="STANDARD_CLOUD_ALLOWED">GENERAL</option>
+                  <option value="AIRGAPPED_LOCAL_ONLY">AIRGAPPED</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="distill-prompt" className="block text-xs text-slate-500 mb-1">Запрос (авто-санитизация gitleaks)</label>
                 <input
-                  id="distill-rejected"
+                  id="distill-prompt"
                   type="text"
-                  value={rejected}
-                  onChange={(e) => setRejected(e.target.value)}
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                  className="w-full px-3 py-2 text-xs rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label htmlFor="distill-chosen" className="block text-xs text-slate-500 mb-1">Chosen (верифицированный ответ Tier 2)</label>
+                <textarea
+                  id="distill-chosen"
+                  rows={3}
+                  value={chosen}
+                  onChange={(e) => setChosen(e.target.value)}
                   className="w-full px-3 py-2 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
                 />
               </div>
-            )}
-            <button
-              type="submit"
-              disabled={busy}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Записать верифицированную трассу
-            </button>
-          </form>
-        </div>
-
-        {/* Hot-Swap LoRA Adapters & Android OTA */}
-        <div className="lg:col-span-6 p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
-          <div className="flex items-center justify-between gap-2 mb-3">
-            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Доменные LoRA-адаптеры <span className="whitespace-nowrap">(--lora)</span> и Android OTA <span className="whitespace-nowrap">(Q4_K_M)</span>
-            </h2>
-            <span className="inline-flex items-center gap-1 text-xs text-slate-500 whitespace-nowrap shrink-0">
-              <Layers className="w-3.5 h-3.5" />
-              {state.loras.length} адаптеров
-            </span>
-          </div>
-          <div className="mb-3">
-            <ExplainDisclosure
-              compact
-              title="Зачем доменные LoRA (--lora) и Android OTA?"
-              what="Позволяет мгновенно переключать специализированные адаптеры (rust_core, flutter_ui, mcp_toolcall) в llama.cpp без перезапуска сервера и помечать готовые для доставки на смартфон."
-              why="Одна базовая Q4_K_M модель в пределах 5.2 ГБ VRAM получает профильную экспертизу под текущий стек."
-            />
-          </div>
-          <div className="divide-y divide-slate-200 dark:divide-slate-800">
-            {state.loras.map((lora) => (
-              <div key={lora.id} className="py-3 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 text-xs">
-                    <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">{lora.filename}</span>
-                    <span className="text-slate-400">·</span>
-                    <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
-                      Exam {(lora.shadowExamScore * 100).toFixed(1)}%
-                    </span>
-                    <span className="text-slate-400">·</span>
-                    <span className="font-mono tabular-nums text-slate-500">{lora.sizeMb} МБ</span>
-                  </div>
-                  <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 truncate">
-                    База: {lora.baseModel} · Домен: {lora.domain} · Android OTA: {lora.androidOtaReady ? 'Wi-Fi/iroh готов' : 'только ПК (airgap)'}
-                  </div>
+              {kind === 'orpo_correction' && (
+                <div>
+                  <label htmlFor="distill-rejected" className="block text-xs text-slate-500 mb-1">Rejected (ошибка локальной модели)</label>
+                  <input
+                    id="distill-rejected"
+                    type="text"
+                    value={rejected}
+                    onChange={(e) => setRejected(e.target.value)}
+                    className="w-full px-3 py-2 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                  />
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <a
-                    href={`/api/distill/download-lora?id=${encodeURIComponent(lora.id)}`}
-                    download={lora.filename}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    .gguf
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => handleActivateLora(lora.id)}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
-                      lora.active
-                        ? 'bg-emerald-600 text-white'
-                        : 'border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    {lora.active ? 'Активен (--lora)' : 'Подключить'}
-                  </button>
+              )}
+              <button
+                type="submit"
+                disabled={busy}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Записать верифицированную трассу
+              </button>
+            </form>
+          </div>
+
+          <div className="lg:col-span-5 p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-3">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-slate-100">
+              {secretMatches.length > 0 ? (
+                <ShieldAlert className="w-4 h-4 text-amber-500" />
+              ) : (
+                <ShieldCheck className="w-4 h-4 text-emerald-500" />
+              )}
+              <span>Предпросмотр Gitleaks-санитизации и шаблона</span>
+            </div>
+            <div className="text-[11px] text-slate-600 dark:text-slate-400">
+              {secretMatches.length > 0
+                ? `Найдено шаблонов секретов: ${secretMatches.length} — будут автоматически заменены на [REDACTED_SECRET].`
+                : 'Секретных токенов во введённой трассе не обнаружено.'}
+            </div>
+            <pre className="p-3 rounded bg-slate-950 text-slate-200 border border-slate-800 text-[11px] font-mono whitespace-pre-wrap overflow-x-auto max-h-64">
+{`[SCOPE: ${traceScope}] [${domainTag}] [${kind}]
+USER:
+${prompt.replace(SECRET_PREVIEW_RE, '[REDACTED_SECRET]')}
+
+CHOSEN (${teacherModel}):
+${chosen.replace(SECRET_PREVIEW_RE, '[REDACTED_SECRET]')}${kind === 'orpo_correction' ? `\n\nREJECTED:\n${rejected.replace(SECRET_PREVIEW_RE, '[REDACTED_SECRET]')}` : ''}`}
+            </pre>
+          </div>
+        </section>
+      )}
+
+      {/* TAB 3: LoRA & Models */}
+      {activeTab === 'loras' && (
+        <section className="p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                Доменные LoRA-адаптеры (--lora) и Android OTA (Q4_K_M)
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Горячее переключение профильной экспертизы в llama.cpp без перезапуска сервера в рамках бюджета {VRAM_BUDGET_GB} ГБ VRAM.
+              </p>
+            </div>
+            <span className="font-mono text-xs text-slate-500">{state.loras.length} адаптеров</span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {state.loras.map((lora) => (
+              <div
+                key={lora.id}
+                className={`p-4 rounded-lg border space-y-2.5 ${
+                  lora.active
+                    ? 'bg-emerald-50/50 dark:bg-emerald-950/20 border-emerald-400/70 dark:border-emerald-700'
+                    : 'bg-slate-50 dark:bg-[#0B0F17] border-slate-200 dark:border-slate-800'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                      {lora.filename}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      База: {lora.baseModel} · Домен: {lora.domain}
+                    </div>
+                  </div>
+                  <span className="font-mono text-xs font-semibold tabular-nums text-emerald-600 dark:text-emerald-400 shrink-0">
+                    {(lora.shadowExamScore * 100).toFixed(1)}%
+                  </span>
+                </div>
+                <div className="h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    className="h-full bg-emerald-500 rounded-full"
+                    style={{ width: `${Math.min(100, Math.round(lora.shadowExamScore * 100))}%` }}
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span className="font-mono text-slate-500">
+                    {lora.sizeMb} МБ · OTA: {lora.androidOtaReady ? 'Wi-Fi/iroh готов' : 'только ПК'}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <a
+                      href={`/api/distill/download-lora?id=${encodeURIComponent(lora.id)}`}
+                      download={lora.filename}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <Download className="w-3 h-3" />
+                      .gguf
+                    </a>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleActivateLora(lora.id)}
+                      className={`px-3 py-1 text-xs font-medium rounded whitespace-nowrap ${
+                        lora.active
+                          ? 'bg-emerald-600 text-white'
+                          : 'border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {lora.active ? 'Активен (--lora)' : 'Подключить'}
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}
           </div>
-        </div>
-      </section>
+        </section>
+      )}
 
-      {/* 3. Canonical Traces Table */}
-      <section className="rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-x-auto">
-        <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 text-sm font-semibold text-slate-900 dark:text-slate-100">
-          Канонические записи обучения ({state.distillTraces.length})
-        </div>
-        <table className="w-full text-left border-collapse text-xs">
-          <thead>
-            <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
-              <th className="py-2.5 px-4 font-medium">ID · Тип</th>
-              <th className="py-2.5 px-4 font-medium">Учитель · Домен</th>
-              <th className="py-2.5 px-4 font-medium">Запрос / Chosen</th>
-              <th className="py-2.5 px-4 font-medium text-right">Приватность</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-            {state.distillTraces.map((tr) => (
-              <tr key={tr.id}>
-                <td className="py-2.5 px-4 font-mono whitespace-nowrap">
-                  <div className="font-semibold text-slate-900 dark:text-slate-100">{tr.id}</div>
-                  <div className="text-slate-500">{tr.kind}</div>
-                </td>
-                <td className="py-2.5 px-4 whitespace-nowrap text-slate-600 dark:text-slate-400">
-                  {tr.teacherModel} · {tr.domainTag}
-                </td>
-                <td className="py-2.5 px-4 text-slate-700 dark:text-slate-300">
-                  <div className="font-medium">{tr.messages[0]?.content}</div>
-                  <div className="mt-0.5 font-mono text-emerald-700 dark:text-emerald-400">→ {tr.chosen}</div>
-                </td>
-                <td className="py-2.5 px-4 text-right font-mono whitespace-nowrap">
-                  <span className={tr.privacyScope === 'AIRGAPPED_LOCAL_ONLY' ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500'}>
-                    {tr.privacyScope === 'AIRGAPPED_LOCAL_ONLY' ? 'AIRGAPPED' : 'GENERAL'}
-                  </span>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
+      {/* TAB 4: Searchable & Paginated Dataset Explorer */}
+      {activeTab === 'dataset' && (
+        <section className="rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-hidden">
+          <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                aria-label="Поиск по записям датасета"
+                value={dsQuery}
+                onChange={(e) => {
+                  setDsQuery(e.target.value);
+                  setDsPage(1);
+                }}
+                placeholder="Поиск по ID, учителю, запросу, chosen/rejected..."
+                className="w-full pl-8 pr-3 py-1.5 text-xs rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <select
+              aria-label="Фильтр по домену"
+              value={dsDomain}
+              onChange={(e) => {
+                setDsDomain(e.target.value);
+                setDsPage(1);
+              }}
+              className="px-2.5 py-1.5 text-xs rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+            >
+              <option value="ALL">Все домены</option>
+              {stats.domains.map(([d]) => (
+                <option key={d} value={d}>{d}</option>
+              ))}
+            </select>
+            <select
+              aria-label="Фильтр по типу"
+              value={dsKind}
+              onChange={(e) => {
+                setDsKind(e.target.value as typeof dsKind);
+                setDsPage(1);
+              }}
+              className="px-2.5 py-1.5 text-xs rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+            >
+              <option value="ALL">SFT + ORPO</option>
+              <option value="orpo_correction">ORPO пары</option>
+              <option value="sft_golden">SFT Golden</option>
+            </select>
+            <select
+              aria-label="Фильтр по приватности"
+              value={dsPrivacy}
+              onChange={(e) => {
+                setDsPrivacy(e.target.value as typeof dsPrivacy);
+                setDsPage(1);
+              }}
+              className="px-2.5 py-1.5 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+            >
+              <option value="ALL">Любой scope</option>
+              <option value="STANDARD_CLOUD_ALLOWED">GENERAL</option>
+              <option value="AIRGAPPED_LOCAL_ONLY">AIRGAPPED</option>
+            </select>
+            <button
+              type="button"
+              disabled={filteredTraces.length === 0}
+              onClick={handleExportFilteredDataset}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-blue-500/50 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/30 disabled:opacity-40 whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Экспорт .jsonl
+            </button>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                  <th className="py-2.5 px-4 font-medium">ID · Тип</th>
+                  <th className="py-2.5 px-4 font-medium">Учитель · Домен</th>
+                  <th className="py-2.5 px-4 font-medium">Запрос / Chosen</th>
+                  <th className="py-2.5 px-4 font-medium text-right">Scope</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                {pagedTraces.map((tr) => {
+                  const isOpen = expandedTraceId === tr.id;
+                  return (
+                    <tr
+                      key={tr.id}
+                      onClick={() => setExpandedTraceId(isOpen ? null : tr.id)}
+                      className="hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer"
+                    >
+                      <td className="py-2.5 px-4 font-mono whitespace-nowrap align-top">
+                        <div className="font-semibold text-slate-900 dark:text-slate-100">{tr.id}</div>
+                        <div className="text-[11px] text-slate-500">{tr.kind}</div>
+                      </td>
+                      <td className="py-2.5 px-4 whitespace-nowrap text-slate-600 dark:text-slate-400 align-top">
+                        <div>{tr.teacherModel}</div>
+                        <div className="font-mono text-[11px] text-blue-600 dark:text-blue-400">{tr.domainTag}</div>
+                      </td>
+                      <td className="py-2.5 px-4 text-slate-700 dark:text-slate-300 align-top">
+                        <div className={isOpen ? 'font-medium' : 'font-medium line-clamp-1'}>
+                          {tr.messages[0]?.content}
+                        </div>
+                        <div className={`mt-0.5 font-mono text-[11px] text-emerald-700 dark:text-emerald-400 ${isOpen ? 'whitespace-pre-wrap' : 'line-clamp-1'}`}>
+                          → {tr.chosen}
+                        </div>
+                        {isOpen && tr.rejected && (
+                          <div className="mt-1.5 p-2 rounded bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 font-mono text-[11px] text-red-700 dark:text-red-300 whitespace-pre-wrap">
+                            ✕ Rejected: {tr.rejected}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono whitespace-nowrap align-top">
+                        <div className="inline-flex items-center gap-2">
+                          <span className={tr.privacyScope === 'AIRGAPPED_LOCAL_ONLY' ? 'text-amber-600 dark:text-amber-400 font-semibold' : 'text-slate-500'}>
+                            {tr.privacyScope === 'AIRGAPPED_LOCAL_ONLY' ? 'AIRGAPPED' : 'GENERAL'}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            title={`Удалить трассу ${tr.id}`}
+                            aria-label={`Удалить трассу ${tr.id}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleDeleteTrace(tr.id);
+                            }}
+                            className="p-1 rounded text-slate-400 hover:text-red-500 hover:bg-red-500/10 disabled:opacity-40"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {pagedTraces.length === 0 && (
+                  <tr>
+                    <td colSpan={4} className="py-8 text-center text-xs text-slate-500">
+                      Нет записей под выбранные фильтры.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="px-4 py-2.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500">
+            <span>
+              Показано {pagedTraces.length} из {filteredTraces.length} (всего в базе {state.distillTraces.length}) · нажмите на строку для раскрытия
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setDsPage((p) => Math.max(1, p - 1))}
+                className="p-1 rounded border border-slate-300 dark:border-slate-700 disabled:opacity-40"
+                aria-label="Предыдущая страница"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+              <span className="font-mono tabular-nums px-1">
+                {safePage} / {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setDsPage((p) => Math.min(totalPages, p + 1))}
+                className="p-1 rounded border border-slate-300 dark:border-slate-700 disabled:opacity-40"
+                aria-label="Следующая страница"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
     </div>
   );
 };

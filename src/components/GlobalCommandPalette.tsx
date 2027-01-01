@@ -452,7 +452,7 @@ export const GlobalCommandPalette: React.FC<Props> = ({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Поиск по разделам, 52 навыкам, 72 MCP-серверам и DAG-рецептам..."
+            placeholder={`Поиск по разделам, ${state?.skills.length ?? 51} навыкам, ${state?.mcpServers.length ?? 76} MCP-серверам и DAG-рецептам...`}
             className="flex-1 bg-transparent text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
           />
           <button

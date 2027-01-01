@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { apiGet, apiPost } from '../api/client';
 import {
   Activity,
   AlertTriangle,
@@ -54,11 +55,57 @@ export const AllSportsStudioView: React.FC<Props> = ({
   const [customEdits, setCustomEdits] = useState<MotionRefinementEdit[]>([]);
   const [generatedEditsFile, setGeneratedEditsFile] = useState<BoocaStudioEditsFile | null>(null);
   const [aiNotice, setAiNotice] = useState<string | null>(null);
+  const [savedPath, setSavedPath] = useState<string | null>(null);
+  const [savingRefine, setSavingRefine] = useState(false);
 
   const currentMotion =
     ALL_SPORTS_MOTIONS_CATALOG.find((m) => m.id === selectedMotionId) ?? ALL_SPORTS_MOTIONS_CATALOG[0];
 
   const auditResult = auditMotionBiomechanics(currentMotion, customEdits);
+
+  useEffect(() => {
+    let cancelled = false;
+    apiGet<{ exists: boolean; data: BoocaStudioEditsFile | null }>(`/api/allsports/edits/${currentMotion.id}`)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.exists && res.data && Array.isArray(res.data.edits) && res.data.edits.length > 0) {
+          setCustomEdits(res.data.edits);
+          setGeneratedEditsFile(res.data);
+          setSavedPath(`.omni/studio/my/${currentMotion.id}/edits.json`);
+          const depth = res.data.edits.find((e) => e.parameter === 'kneeDepthCm');
+          const valgus = res.data.edits.find((e) => e.parameter === 'kneeValgusCorrectionDeg');
+          const torso = res.data.edits.find((e) => e.parameter === 'torsoAngleDeg');
+          setDepthOffsetCm(depth ? Number(depth.newValue) : 0);
+          setKneeValgusCorrection(valgus ? Number(valgus.newValue) : 0);
+          setTorsoAngleOffset(torso ? Number(torso.newValue) : 0);
+        } else {
+          setSavedPath(null);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [currentMotion.id]);
+
+  const persistEditsToDisk = async (edits: MotionRefinementEdit[], prefixMsg: string) => {
+    setSavingRefine(true);
+    try {
+      const res = await apiPost<{ ok: boolean; diff: BoocaStudioEditsFile; savedPath: string }>('/api/allsports/refine', {
+        motionId: currentMotion.id,
+        edits,
+      });
+      setGeneratedEditsFile(res.diff);
+      setSavedPath(res.savedPath);
+      setAiNotice(`${prefixMsg} Сохранено на диск: ${res.savedPath} (оценка ${res.diff.resultingAuditScore}/100).`);
+    } catch {
+      const fallback = generateBoocaEditsDiff(currentMotion, edits);
+      setGeneratedEditsFile(fallback);
+      setAiNotice(`${prefixMsg} Оценка обновлена локально: ${fallback.resultingAuditScore}/100.`);
+    } finally {
+      setSavingRefine(false);
+    }
+  };
 
   const handleApplyRefinement = () => {
     const edits: MotionRefinementEdit[] = [];
@@ -87,9 +134,7 @@ export const AllSportsStudioView: React.FC<Props> = ({
       });
     }
     setCustomEdits(edits);
-    const editsFile = generateBoocaEditsDiff(currentMotion, edits);
-    setGeneratedEditsFile(editsFile);
-    setAiNotice(`ИИ-коррекция применена: оценка безопасности обновлена до ${editsFile.resultingAuditScore}/100.`);
+    void persistEditsToDisk(edits, 'ИИ-коррекция применена.');
   };
 
   const handleResetRefinements = () => {
@@ -98,6 +143,7 @@ export const AllSportsStudioView: React.FC<Props> = ({
     setTorsoAngleOffset(0);
     setCustomEdits([]);
     setGeneratedEditsFile(null);
+    setSavedPath(null);
     setAiNotice(null);
   };
 
@@ -120,9 +166,7 @@ export const AllSportsStudioView: React.FC<Props> = ({
       },
     ];
     setCustomEdits(autoEdits);
-    const editsFile = generateBoocaEditsDiff(currentMotion, autoEdits);
-    setGeneratedEditsFile(editsFile);
-    setAiNotice('ИИ исправил ошибку «Knee Valgus Snap»: колени разведены наружу, сдвиговая нагрузка снята.');
+    void persistEditsToDisk(autoEdits, 'ИИ исправил ошибку «Knee Valgus Snap».');
   };
 
   return (
@@ -465,23 +509,31 @@ export const AllSportsStudioView: React.FC<Props> = ({
             </div>
 
             {/* Action Buttons */}
-            <div className="flex items-center gap-2 pt-1">
-              <button
-                type="button"
-                onClick={handleApplyRefinement}
-                className="flex-1 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-500 shadow-md flex items-center justify-center gap-1.5"
-              >
-                <Wand2 className="w-3.5 h-3.5" />
-                Применить ИИ-дифф
-              </button>
-              <button
-                type="button"
-                onClick={handleResetRefinements}
-                className="p-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-                title="Сбросить правки"
-              >
-                <RotateCcw className="w-4 h-4" />
-              </button>
+            <div className="space-y-2 pt-1">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={savingRefine}
+                  onClick={handleApplyRefinement}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold transition-colors"
+                >
+                  <Wand2 className="w-3.5 h-3.5" />
+                  {savingRefine ? 'Сохранение…' : 'Применить ИИ-дифф'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetRefinements}
+                  className="p-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  title="Сбросить правки"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                </button>
+              </div>
+              {savedPath && (
+                <div className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400 truncate">
+                  Диск: {savedPath}
+                </div>
+              )}
             </div>
 
             {aiNotice && (

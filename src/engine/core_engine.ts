@@ -347,15 +347,13 @@ export class ContextEconomyEngine {
   // Level 2: Tool Schema Lazy Hydration
   discoverTools(allServers: McpServerDefinition[], query: string, limit = 8): McpServerDefinition[] {
     const q = query.trim().toLowerCase();
+    const tokens = q.split(/\s+/).filter(Boolean);
     return allServers
-      .filter(
-        (srv) =>
-          !q ||
-          srv.id.toLowerCase().includes(q) ||
-          srv.domainName.toLowerCase().includes(q) ||
-          srv.capabilities.toLowerCase().includes(q) ||
-          srv.tools.some((t) => t.toLowerCase().includes(q)),
-      )
+      .filter((srv) => {
+        if (!tokens.length) return true;
+        const hay = `${srv.id} ${srv.domainName} ${srv.capabilities} ${srv.tools.join(' ')}`.toLowerCase();
+        return tokens.some((tok) => hay.includes(tok));
+      })
       .slice(0, Math.min(limit, 10));
   }
 

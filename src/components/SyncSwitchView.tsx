@@ -87,6 +87,7 @@ interface AntigravityTestResult {
 }
 
 export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
+  const [syncTab, setSyncTab] = useState<'models' | 'omnisync' | 'accounts' | 'network'>('models');
   // 1. OmniSync state
   const [selectedCoder, setSelectedCoder] = useState('google_antigravity');
   const [simulateOversize, setSimulateOversize] = useState(true);
@@ -223,6 +224,13 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
   const [selectedBypassFile, setSelectedBypassFile] = useState<string>('');
   const [bypassProbe, setBypassProbe] = useState<BypassProbeResult | null>(null);
   const [bypassProbeLoading, setBypassProbeLoading] = useState(false);
+  const [bypassAuditBusy, setBypassAuditBusy] = useState(false);
+  const [bypassAuditRes, setBypassAuditRes] = useState<{
+    accountId?: string;
+    leakChecks?: Array<{ check: string; passed: boolean; detail: string }>;
+    writtenFiles?: Array<{ relPath: string; bytes: number }>;
+    hostBinaries?: Array<{ id: string; available: boolean; detail: string }>;
+  } | null>(null);
   const [bypassProxyBusy, setBypassProxyBusy] = useState(false);
   const [bypassTestUrl, setBypassTestUrl] = useState('http://127.0.0.1:3000/api/health');
   const [bypassSelfTestRes, setBypassSelfTestRes] = useState<{
@@ -878,6 +886,20 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
     }
   };
 
+  const handleRunBypassAudit = async () => {
+    setBypassAuditBusy(true);
+    setSwitchErr(null);
+    try {
+      const res = await apiPost<NonNullable<typeof bypassAuditRes>>('/api/switch/bypass-audit', {});
+      setBypassAuditRes(res);
+      setSwitchMsg(`Аудит утечек завершён: проверок ${(res.leakChecks ?? []).length}, файлов записано ${(res.writtenFiles ?? []).length}.`);
+    } catch (err) {
+      setSwitchErr((err as Error).message);
+    } finally {
+      setBypassAuditBusy(false);
+    }
+  };
+
   const handleGeminiRun = async (e: React.FormEvent) => {
     e.preventDefault();
     setGeminiErr(null);
@@ -899,8 +921,41 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
     bypassResult?.bundle.files.find((f) => f.relPath === selectedBypassFile) ?? bypassResult?.bundle.files[0] ?? null;
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-5">
+      {/* Unified Sync, Models, Vault & Network Tabs */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
+        <div role="tablist" aria-label="Разделы синхронизации и моделей" className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              ['models', `Модели & Шлюзы (${state.llmModels.length})`],
+              ['omnisync', `OmniSync (9 кодеров)`],
+              ['accounts', `Аккаунты & Vault (${state.accounts.length})`],
+              ['network', 'Байпас & Сеть'],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              role="tab"
+              aria-selected={syncTab === id}
+              type="button"
+              onClick={() => setSyncTab(id)}
+              className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                syncTab === id
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
+          Privacy: {state.privacyScope} · Strategy: {state.switchStrategy}
+        </div>
+      </div>
+
       {/* 1. OmniSync 9-Coder Compiler */}
+      {syncTab === 'omnisync' && (
       <section className="p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
           <div>
@@ -1032,8 +1087,10 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
           </div>
         )}
       </section>
+      )}
 
       {/* 2. Models & Providers Frankenstein (ALL 9 Coders) + antigravity-add-model (CLOUD_CODE_URL) */}
+      {syncTab === 'models' && (
       <section className="p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
           <div>
@@ -1932,8 +1989,10 @@ ${agyChatResult.responsePreview || agyChatResult.error || ''}`}
           </div>
         )}
       </section>
+      )}
 
       {/* 3. Account Switcher Frankenstein (cc-switch + VaultCore E2EE + Hot-Apply) */}
+      {syncTab === 'accounts' && (
       <section className="p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
@@ -2203,8 +2262,10 @@ ${agyChatResult.responsePreview || agyChatResult.error || ''}`}
           </div>
         )}
       </section>
+      )}
 
       {/* 4. Bypass Frankenstein (sing-box + Zapret + ByeDPI + AmneziaWG + Live DoH/Endpoint Probe) */}
+      {syncTab === 'network' && (
       <section className="p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
           <div>
@@ -2256,6 +2317,15 @@ ${agyChatResult.responsePreview || agyChatResult.error || ''}`}
             >
               <Activity className="w-3.5 h-3.5" />
               {bypassProbeLoading ? 'Тест DoH...' : 'Тест DoH'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleRunBypassAudit()}
+              disabled={bypassAuditBusy}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-emerald-500/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 whitespace-nowrap shrink-0"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              {bypassAuditBusy ? 'Аудит...' : 'Аудит утечек'}
             </button>
             <button
               type="button"
@@ -2530,9 +2600,34 @@ ${agyChatResult.responsePreview || agyChatResult.error || ''}`}
             )}
           </div>
         )}
+        {bypassAuditRes && (bypassAuditRes.leakChecks ?? []).length > 0 && (
+          <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-emerald-500/30 space-y-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-semibold text-emerald-700 dark:text-emerald-400">
+                Результаты аудита утечек (/api/switch/bypass-audit)
+              </div>
+              <span className="font-mono text-[11px] text-slate-500">
+                Файлов на диске: {(bypassAuditRes.writtenFiles ?? []).length}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5">
+              {(bypassAuditRes.leakChecks ?? []).map((chk) => (
+                <div key={chk.check} className="flex items-start gap-2 px-2.5 py-1.5 rounded bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+                  {chk.passed ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0 mt-0.5" /> : <XCircle className="w-3.5 h-3.5 text-red-500 shrink-0 mt-0.5" />}
+                  <div className="min-w-0">
+                    <div className="font-mono font-semibold text-slate-800 dark:text-slate-200">{chk.check}</div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">{chk.detail}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
+      )}
 
       {/* 5. Live Google AI Studio / Gemini Tier 1 Server-Side Runner */}
+      {syncTab === 'models' && (
       <section className="p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-3">
         <div className="flex items-center justify-between">
           <div>
@@ -2578,6 +2673,7 @@ ${agyChatResult.responsePreview || agyChatResult.error || ''}`}
           </pre>
         )}
       </section>
+      )}
     </div>
   );
 };

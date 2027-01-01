@@ -1,5 +1,17 @@
-import React, { useEffect, useState } from 'react';
-import { FileCode2, FolderOpen, GitBranch, RotateCcw, Save, ShieldCheck, Zap } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Calculator,
+  Check,
+  Copy,
+  FileCode2,
+  FolderOpen,
+  GitBranch,
+  RotateCcw,
+  Save,
+  ShieldCheck,
+  Sparkles,
+  Zap,
+} from 'lucide-react';
 import { apiGet, apiPost, type OmniAppState } from '../api/client';
 import { ExplainDisclosure } from './ExplainDisclosure';
 import type { CoderTier, LifecyclePhase } from '../engine/catalog';
@@ -38,6 +50,8 @@ interface Props {
   onRefresh: () => Promise<void>;
 }
 
+type CoderTab = 'router' | 'economy' | 'sandbox' | 'calculator';
+
 const SAMPLE_RUST_CODE = `pub struct VaultCipher {
     key_id: String,
     epoch: u64,
@@ -58,13 +72,63 @@ pub fn verify_blake3_digest(payload: &[u8], expected: &str) -> bool {
     !payload.is_empty() && expected.len() == 64
 }`;
 
+const ROUTER_PRESETS: Array<{ label: string; intent: string; errorOutput: string; phase: LifecyclePhase; tier: CoderTier }> = [
+  {
+    label: 'Rust E0597 lifetime',
+    intent: 'Исправить ошибку компиляции lifetime в omni-sandbox и проверить zeroize',
+    errorOutput: 'error[E0597]: `buf` does not live long enough',
+    phase: 'Debug',
+    tier: 'Tier0Local',
+  },
+  {
+    label: 'Flutter Mobile UI',
+    intent: 'Исправить RenderFlex overflow и сверстать нижнюю навигацию APK',
+    errorOutput: 'A RenderFlex overflowed by 42 pixels on the right',
+    phase: 'Implement',
+    tier: 'Tier1Fast',
+  },
+  {
+    label: 'Release & Security Audit',
+    intent: 'Провести финальный аудит секретов, зависимостей и собрать релиз v8.1',
+    errorOutput: 'warning: potential leaked token in test fixture',
+    phase: 'Release',
+    tier: 'Tier2Frontier',
+  },
+];
+
+const DCG_PRESETS = [
+  'rm -rf /',
+  'git status',
+  'git push --force origin main',
+  'cat .env',
+  'Remove-Item -Recurse -Force C:\\Users',
+];
+
 export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
+  const [activeTab, setActiveTab] = useState<CoderTab>('router');
+
   // SkillRouter v2 state
-  const [intent, setIntent] = useState('Исправить ошибку компиляции lifetime в omni-sandbox и проверить zeroize');
-  const [phase, setPhase] = useState<LifecyclePhase>('Debug');
-  const [tier, setTier] = useState<CoderTier>('Tier0Local');
-  const [errorOutput, setErrorOutput] = useState('error[E0597]: `buf` does not live long enough');
+  const [intent, setIntent] = useState(ROUTER_PRESETS[0].intent);
+  const [phase, setPhase] = useState<LifecyclePhase>(ROUTER_PRESETS[0].phase);
+  const [tier, setTier] = useState<CoderTier>(ROUTER_PRESETS[0].tier);
+  const [errorOutput, setErrorOutput] = useState(ROUTER_PRESETS[0].errorOutput);
   const [routeResult, setRouteResult] = useState<SkillRoutingOutput | null>(null);
+  const [discoverQuery, setDiscoverQuery] = useState('blake3 rust');
+  const [discoverTools, setDiscoverTools] = useState<Array<{ id: string; domainName: string; capabilities: string; tools?: string[] }>>([]);
+  const [discoverBusy, setDiscoverBusy] = useState(false);
+
+  const handleDiscoverTools = async () => {
+    setDiscoverBusy(true);
+    try {
+      const res = await apiPost<{ tools: Array<{ id: string; domainName: string; capabilities: string; tools?: string[] }> }>('/api/economy/discover', {
+        query: discoverQuery,
+        limit: 8,
+      });
+      setDiscoverTools(res.tools ?? []);
+    } finally {
+      setDiscoverBusy(false);
+    }
+  };
 
   // Context Economy Lab state
   const [sourceCode, setSourceCode] = useState(SAMPLE_RUST_CODE);
@@ -77,7 +141,27 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
   const [skeletonOut, setSkeletonOut] = useState<{ skeleton: string; savingsPct: number; symbols: string[] } | null>(null);
   const [rereadOut, setRereadOut] = useState<{ mode: string; output: string; blake3: string; savedBytes: number } | null>(null);
   const [spillOut, setSpillOut] = useState<SpillArtifact | null>(null);
+  const [sliceStart, setSliceStart] = useState(95);
+  const [sliceCount, setSliceCount] = useState(6);
   const [sliceOut, setSliceOut] = useState<string>('');
+  const [copiedSkel, setCopiedSkel] = useState(false);
+
+  // Real RTK CLI Compressor & Cargo Diagnostic Clusterer (POST /api/economy/rtk)
+  const [rtkInput, setRtkInput] = useState(
+    Array.from({ length: 16 }, (_, i) =>
+      i % 4 === 0
+        ? `error[E0597]: \`buf\` does not live long enough\n  --> crates/omni-sandbox/src/lib.rs:${20 + i}:5`
+        : `Compiling omni_mod_${i} v0.8.1 (/workspace/crates/omni_mod_${i})`,
+    ).join('\n'),
+  );
+  const [rtkResult, setRtkResult] = useState<{
+    originalBytes?: number;
+    compressedBytes?: number;
+    savingsPct?: number;
+    output?: string;
+    compressed?: string;
+    frankensteinCluster?: { rawDiagnostics: number; uniqueTemplates: number; clusteredOutput: string };
+  } | null>(null);
 
   // dcg & Atomic Batch state
   const [cmdInput, setCmdInput] = useState('rm -rf /');
@@ -91,6 +175,11 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
   const [sandboxDraft, setSandboxDraft] = useState('');
   const [sandboxSnapshots, setSandboxSnapshots] = useState<Array<{ snapshotId: string; path: string; blake3: string; timestamp: string }>>([]);
   const [sandboxDiff, setSandboxDiff] = useState<string | null>(null);
+
+  // Live Economy Calculator
+  const [calcDailyRequests, setCalcDailyRequests] = useState(120);
+  const [calcAvgContextTokens, setCalcAvgContextTokens] = useState(38000);
+  const [calcPricePerMillionUsd, setCalcPricePerMillionUsd] = useState(3.0);
 
   const loadSandboxState = async (preferPath?: string) => {
     try {
@@ -122,8 +211,8 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
       if (treeRes.status === 'fulfilled' && Array.isArray(treeRes.value.tree)) {
         const files = flattenWorkspaceCodeFiles(treeRes.value.tree);
         const preferred =
-          files.find((f) => f === 'src/engine/agent_swarm_race.ts') ??
           files.find((f) => f === 'src/engine/core_engine.ts') ??
+          files.find((f) => f === 'src/engine/windows_local_agent.ts') ??
           files.find((f) => f.startsWith('src/engine/')) ??
           files[0] ??
           '';
@@ -204,15 +293,31 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
     if (!spillOut) return;
     const res = await apiPost<{ slice: string }>('/api/economy/read-slice', {
       spillId: spillOut.id,
-      startLine: 95,
-      count: 6,
+      startLine: sliceStart,
+      count: sliceCount,
     });
     setSliceOut(res.slice);
   };
 
-  const handleCheckDcg = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const res = await apiPost<CommandEvaluation>('/api/sandbox/dcg', { command: cmdInput });
+  const handleCompressRtk = async (overrideText?: string) => {
+    const rawOutput = overrideText ?? rtkInput;
+    if (overrideText !== undefined) setRtkInput(overrideText);
+    const res = await apiPost<NonNullable<typeof rtkResult>>('/api/economy/rtk', { rawOutput });
+    setRtkResult(res);
+  };
+
+  const handleCopySkeleton = () => {
+    if (!skeletonOut) return;
+    void navigator.clipboard?.writeText(skeletonOut.skeleton);
+    setCopiedSkel(true);
+    setTimeout(() => setCopiedSkel(false), 1800);
+  };
+
+  const handleCheckDcg = async (overrideCmd?: string) => {
+    const cmd = (overrideCmd ?? cmdInput).trim();
+    if (!cmd) return;
+    setCmdInput(cmd);
+    const res = await apiPost<CommandEvaluation>('/api/sandbox/dcg', { command: cmd });
     setDcgResult(res);
     if (res.verdict === 'HITL_APPROVAL') await onRefresh();
   };
@@ -245,8 +350,8 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
     }
     setAtomicMsg(
       res.committed
-        ? `Атомарная транзакция записана в .omni/sandbox-work/: синтаксис всех файлов валиден, CAS BLAKE3 снапшоты сохранены.`
-        : `Атомарный откат выполнен (Rollback): ${res.error}. Все файлы .omni/sandbox-work/ возвращены к прежнему BLAKE3.`,
+        ? 'Атомарная транзакция записана в .omni/sandbox-work/: синтаксис валиден, CAS BLAKE3 снапшоты сохранены.'
+        : `Атомарный откат выполнен (Rollback): ${res.error}. Все файлы возвращены к прежнему BLAKE3.`,
     );
     await onRefresh();
   };
@@ -278,350 +383,659 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
     await onRefresh();
   };
 
-  return (
-    <div className="space-y-8">
-      {/* 1. OmniSkillRouter v2 (<15ms, 6 Signals, Prompt Cache Guard) */}
-      <section className="p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
-        <div className="flex flex-wrap items-baseline justify-between gap-2 pb-4 border-b border-slate-200 dark:border-slate-800">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              OmniSkillRouter v2 (6 сигналов, бюджет &lt; 15 мс) и Prompt Cache Guard
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Подбирает топ-3..5 навыков из {state.skills.length} и топ-6..10 MCP, замораживая статический префикс AGENTS.core.md
-            </p>
-          </div>
-          {routeResult && (
-            <div className="text-xs font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
-              Время роутинга: {routeResult.latencyMs} мс · Префикс BLAKE3: {routeResult.staticPrefixBlake3.slice(0, 14)}…
-            </div>
-          )}
-        </div>
+  const sourceTokensEst = Math.max(1, Math.round(sourceCode.length / 4));
+  const skeletonTokensEst = skeletonOut ? Math.max(1, Math.round(skeletonOut.skeleton.length / 4)) : null;
 
-        <div className="mt-3">
+  const calc = useMemo(() => {
+    const savingsRate = skeletonOut ? Math.min(0.92, Math.max(0.45, skeletonOut.savingsPct / 100 + 0.18)) : 0.82;
+    const rawMonthlyTokens = calcDailyRequests * calcAvgContextTokens * 30;
+    const omniMonthlyTokens = Math.round(rawMonthlyTokens * (1 - savingsRate));
+    const savedTokens = rawMonthlyTokens - omniMonthlyTokens;
+    const rawUsd = (rawMonthlyTokens / 1_000_000) * calcPricePerMillionUsd;
+    const omniUsd = (omniMonthlyTokens / 1_000_000) * calcPricePerMillionUsd;
+    return {
+      savingsPct: Math.round(savingsRate * 100),
+      rawMonthlyTokens,
+      omniMonthlyTokens,
+      savedTokens,
+      rawUsd,
+      omniUsd,
+      savedUsd: rawUsd - omniUsd,
+    };
+  }, [calcAvgContextTokens, calcDailyRequests, calcPricePerMillionUsd, skeletonOut]);
+
+  const tabs: Array<{ id: CoderTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: string }> = [
+    { id: 'router', label: 'SkillRouter v2', icon: Zap, badge: routeResult ? `${routeResult.latencyMs} мс` : undefined },
+    { id: 'economy', label: 'Контекст & .skeleton', icon: FileCode2, badge: skeletonOut ? `-${skeletonOut.savingsPct}%` : undefined },
+    { id: 'sandbox', label: 'DCG & Песочница CAS', icon: ShieldCheck, badge: `${sandboxSnapshots.length}` },
+    { id: 'calculator', label: 'Калькулятор экономии', icon: Calculator, badge: `-${calc.savingsPct}%` },
+  ];
+
+  return (
+    <div className="space-y-4">
+      {/* Compact KPI Header */}
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2.5">
+        <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">Навыки SKILL.md</div>
+          <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">{state.skills.length}</div>
+        </div>
+        <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">MCP-серверы</div>
+          <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">{state.mcpServers.length}</div>
+        </div>
+        <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">Файлов репо (AST)</div>
+          <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">{workspaceFiles.length || '—'}</div>
+        </div>
+        <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">Файлов CAS</div>
+          <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">{sandboxWorkFiles.length}</div>
+        </div>
+        <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">Снапшотов отката</div>
+          <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-blue-600 dark:text-blue-400">{sandboxSnapshots.length}</div>
+        </div>
+        <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">Экономия токенов</div>
+          <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">-{calc.savingsPct}%</div>
+        </div>
+      </div>
+
+      {/* Workspace Tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-2 p-1.5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+        <div className="flex flex-wrap gap-1" role="tablist" aria-label="Разделы OmniCoder и Контекст">
+          {tabs.map((t) => {
+            const Icon = t.icon;
+            const active = activeTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setActiveTab(t.id)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{t.label}</span>
+                {t.badge && (
+                  <span
+                    className={`px-1.5 py-0.5 text-[10px] font-mono rounded ${
+                      active ? 'bg-white/20 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    {t.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+        <div className="text-[11px] font-mono text-slate-500 px-2">
+          Изменённых в git: {gitChangedFiles.length} · .omnisess шагов: {state.sessionSteps.length}
+        </div>
+      </div>
+
+      {/* TAB 1: SkillRouter v2 */}
+      {activeTab === 'router' && (
+        <section className="p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                OmniSkillRouter v2 (6 сигналов, бюджет &lt; 15 мс) и Prompt Cache Guard
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Подбирает топ-3..5 навыков из {state.skills.length} и топ-6..10 MCP, замораживая статический префикс AGENTS.core.md
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {ROUTER_PRESETS.map((p) => (
+                <button
+                  key={p.label}
+                  type="button"
+                  onClick={() => {
+                    setIntent(p.intent);
+                    setErrorOutput(p.errorOutput);
+                    setPhase(p.phase);
+                    setTier(p.tier);
+                  }}
+                  className="px-2 py-1 text-[11px] rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-blue-500"
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <ExplainDisclosure
             compact
             title="Как работает OmniSkillRouter v2 и Prompt Cache Guard?"
             what="За <15 мс анализирует 6 сигналов (файлы репо, diff, интент, фазу, сигнатуру ошибки, тир модели) и отдаёт ровно 3–5 нужных навыков и до 10 MCP."
-            why="Не тратит контекст на загрузку всех 50 SKILL.md сразу и сохраняет статический префикс AGENTS.core.md неизменным (100% cache hit по BLAKE3)."
-            how="Движок OmniSkillRouterV2 в src/engine/core_engine.ts -> POST /api/router/route."
+            why="Не тратит контекст на загрузку всех SKILL.md сразу и сохраняет статический префикс AGENTS.core.md неизменным (100% cache hit по BLAKE3)."
           />
-        </div>
 
-        <form onSubmit={handleRunRouter} className="mt-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <div className="lg:col-span-4">
-            <label htmlFor="router-intent" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-              Запрос / Намерение (Signal 3: Semantic Intent)
-            </label>
-            <input
-              id="router-intent"
-              type="text"
-              value={intent}
-              onChange={(e) => setIntent(e.target.value)}
-              className="w-full px-3 py-2 text-sm rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-            />
-          </div>
-          <div className="lg:col-span-3">
-            <label htmlFor="router-error" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-              Сигнатура ошибки (Signal 5)
-            </label>
-            <input
-              id="router-error"
-              type="text"
-              value={errorOutput}
-              onChange={(e) => setErrorOutput(e.target.value)}
-              placeholder="E0597, RenderFlex overflow, SQLITE_BUSY..."
-              className="w-full px-3 py-2 text-sm font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-            />
-          </div>
-          <div className="lg:col-span-2">
-            <label htmlFor="router-phase" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-              Фаза (Signal 4)
-            </label>
-            <select
-              id="router-phase"
-              value={phase}
-              onChange={(e) => setPhase(e.target.value as LifecyclePhase)}
-              className="w-full px-3 py-2 text-sm rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-            >
-              {(['Explore', 'Plan', 'Implement', 'Debug', 'Verify', 'Review', 'Release'] as LifecyclePhase[]).map((p) => (
-                <option key={p} value={p}>{p}</option>
-              ))}
-            </select>
-          </div>
-          <div className="lg:col-span-3 flex flex-col justify-between">
-            <label htmlFor="router-tier" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-              Уровень модели
-            </label>
-            <div className="flex gap-2">
+          <form onSubmit={handleRunRouter} className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+            <div className="lg:col-span-4">
+              <label htmlFor="router-intent" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Запрос / Намерение (Signal 3)
+              </label>
+              <input
+                id="router-intent"
+                type="text"
+                value={intent}
+                onChange={(e) => setIntent(e.target.value)}
+                className="w-full px-3 py-2 text-xs rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div className="lg:col-span-3">
+              <label htmlFor="router-error" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Сигнатура ошибки (Signal 5)
+              </label>
+              <input
+                id="router-error"
+                type="text"
+                value={errorOutput}
+                onChange={(e) => setErrorOutput(e.target.value)}
+                className="w-full px-3 py-2 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div className="lg:col-span-2">
+              <label htmlFor="router-phase" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Фаза (Signal 4)
+              </label>
               <select
-                id="router-tier"
-                value={tier}
-                onChange={(e) => setTier(e.target.value as CoderTier)}
-                className="flex-1 min-w-[92px] px-2.5 py-2 text-xs rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                id="router-phase"
+                value={phase}
+                onChange={(e) => setPhase(e.target.value as LifecyclePhase)}
+                className="w-full px-2.5 py-2 text-xs rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
               >
-                <option value="Tier0Local">Tier 0</option>
-                <option value="Tier1Fast">Tier 1</option>
-                <option value="Tier2Frontier">Tier 2</option>
+                {(['Explore', 'Plan', 'Implement', 'Debug', 'Verify', 'Review', 'Release'] as LifecyclePhase[]).map((p) => (
+                  <option key={p} value={p}>{p}</option>
+                ))}
               </select>
-              <button
-                type="submit"
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 whitespace-nowrap shrink-0"
-              >
-                <Zap className="w-3.5 h-3.5" />
-                Подобрать
-              </button>
+            </div>
+            <div className="lg:col-span-3 flex flex-col justify-end">
+              <label htmlFor="router-tier" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Уровень модели
+              </label>
+              <div className="flex gap-2">
+                <select
+                  id="router-tier"
+                  value={tier}
+                  onChange={(e) => setTier(e.target.value as CoderTier)}
+                  className="flex-1 min-w-[92px] px-2.5 py-2 text-xs rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                >
+                  <option value="Tier0Local">Tier 0 (Local)</option>
+                  <option value="Tier1Fast">Tier 1 (Fast)</option>
+                  <option value="Tier2Frontier">Tier 2 (Frontier)</option>
+                </select>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 whitespace-nowrap"
+                >
+                  <Zap className="w-3.5 h-3.5" />
+                  Подобрать
+                </button>
+              </div>
+            </div>
+          </form>
+
+          {routeResult ? (
+            <div className="pt-4 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 lg:grid-cols-2 gap-5">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">
+                    Отобранные навыки (Топ-{routeResult.selectedSkills.length})
+                  </span>
+                  <span className="font-mono text-emerald-600 dark:text-emerald-400">
+                    {routeResult.latencyMs} мс · Выгружено: {routeResult.unloadedByPhaseCount}
+                  </span>
+                </div>
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F17]">
+                  {routeResult.selectedSkills.map((s) => (
+                    <div key={s.id} className="p-2.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-mono font-semibold text-blue-600 dark:text-blue-400">{s.id}</span>
+                        <span className="font-mono tabular-nums text-slate-500">score {s.score}</span>
+                      </div>
+                      <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">{s.title}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="space-y-3 text-xs">
+                <div className="p-3 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-1.5">
+                  <div className="font-semibold text-slate-700 dark:text-slate-300">Prompt Cache Guard (BLAKE3)</div>
+                  <div className="font-mono text-emerald-600 dark:text-emerald-400 break-all">{routeResult.staticPrefixBlake3}</div>
+                  <div className="text-slate-500">
+                    Динамический суффикс: <span className="font-mono tabular-nums text-slate-800 dark:text-slate-200">{routeResult.dynamicSuffixTokens} токенов</span>
+                  </div>
+                </div>
+                <div className="p-3 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-1.5">
+                  <div className="font-semibold text-slate-700 dark:text-slate-300">MCP Lazy Hydration (макс. 10)</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {routeResult.selectedMcpTools.map((tool) => (
+                      <span key={tool} className="px-2 py-0.5 rounded bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-700 font-mono text-[11px] text-slate-700 dark:text-slate-300">
+                        {tool}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+                <div className="p-3 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800">
+                  <div className="font-semibold text-slate-700 dark:text-slate-300 mb-1">Триггеры ошибок</div>
+                  <div className="font-mono text-amber-700 dark:text-amber-400">
+                    {routeResult.triggeredErrorSignatures.length > 0 ? routeResult.triggeredErrorSignatures.join(', ') : 'не сработали'}
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="p-6 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-center text-xs text-slate-500">
+              Выберите пресет выше или введите свой запрос и нажмите «Подобрать», чтобы увидеть реальный расчёт 6 сигналов.
+            </div>
+          )}
+
+          {/* Live omni_discover_tools MCP Discovery (POST /api/economy/discover) */}
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                Живой поиск MCP-инструментов (<span className="font-mono">POST /api/economy/discover</span>)
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  aria-label="Поиск MCP-инструментов"
+                  type="text"
+                  value={discoverQuery}
+                  onChange={(e) => setDiscoverQuery(e.target.value)}
+                  placeholder="blake3, git, cdp, doi..."
+                  className="px-2.5 py-1 text-xs font-mono rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                />
+                <button
+                  type="button"
+                  disabled={discoverBusy}
+                  onClick={() => void handleDiscoverTools()}
+                  className="px-2.5 py-1 text-xs font-medium rounded bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 disabled:opacity-50"
+                >
+                  {discoverBusy ? 'Поиск…' : 'Найти инструменты'}
+                </button>
+              </div>
+            </div>
+            {discoverTools.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2 text-[11px]">
+                {discoverTools.map((t) => (
+                  <div key={t.id} className="p-2.5 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-1">
+                    <div className="font-mono font-semibold text-blue-600 dark:text-blue-400 truncate">{t.id}</div>
+                    <div className="text-[10px] text-slate-400 truncate">{t.domainName}</div>
+                    <div className="text-slate-600 dark:text-slate-300 line-clamp-2">{t.capabilities}</div>
+                    {t.tools && t.tools.length > 0 && (
+                      <div className="font-mono text-[10px] text-emerald-600 dark:text-emerald-400 truncate">
+                        {t.tools.slice(0, 2).join(', ')}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* TAB 2: Context Economy & AST .skeleton */}
+      {activeTab === 'economy' && (
+        <section className="p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                Лаборатория 8-уровневой экономии контекста (AST .skeleton · Diff-Only · Spill-to-File)
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Загружайте реальные файлы проекта и мгновенно сравнивайте исходный объём с .skeleton и BLAKE3 Diff-Only.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {['src/engine/core_engine.ts', 'src/engine/windows_local_agent.ts', 'server/remoteBridgeServer.ts'].map((fp) => (
+                <button
+                  key={fp}
+                  type="button"
+                  onClick={() => void handleLoadWorkspaceFile(fp)}
+                  className="px-2 py-1 text-[11px] font-mono rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-blue-500"
+                >
+                  {fp.split('/').pop()}
+                </button>
+              ))}
             </div>
           </div>
-        </form>
 
-        {routeResult && (
-          <div className="mt-5 pt-4 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div>
-              <div className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
-                Отобранные навыки (Топ-{routeResult.selectedSkills.length}) · Автовыгружено по фазе: {routeResult.unloadedByPhaseCount}
+          <div className="p-2.5 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-2">
+            <FolderOpen className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+            <select
+              aria-label="Реальный файл проекта для анализа контекста"
+              value={selectedWorkspaceFile}
+              onChange={(e) => setSelectedWorkspaceFile(e.target.value)}
+              className="flex-1 min-w-[200px] px-2 py-1 text-xs font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+            >
+              {workspaceFiles.length === 0 ? (
+                <option value="">Загрузка дерева проекта...</option>
+              ) : (
+                workspaceFiles.map((f) => (
+                  <option key={f} value={f}>{f}</option>
+                ))
+              )}
+            </select>
+            <button
+              type="button"
+              onClick={() => void handleLoadWorkspaceFile()}
+              disabled={loadingWorkspaceFile || !selectedWorkspaceFile}
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50"
+            >
+              <FileCode2 className="w-3.5 h-3.5" />
+              {loadingWorkspaceFile ? 'Чтение…' : 'Загрузить файл'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSourceCode(SAMPLE_RUST_CODE);
+                setActiveSourcePath('crates/omni-sandbox/src/vault.rs');
+                setWorkspaceFileMeta(null);
+                setSkeletonOut(null);
+                setRereadOut(null);
+              }}
+              className="px-2 py-1 text-[11px] font-medium rounded border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+            >
+              Пример Rust
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-[11px] font-mono text-slate-500">
+                <span className="truncate">Источник: {activeSourcePath}</span>
+                <span>~{sourceTokensEst} токенов ({sourceCode.length} симв.)</span>
               </div>
-              <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                {routeResult.selectedSkills.map((s) => (
-                  <div key={s.id} className="py-2">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-mono font-semibold text-blue-600 dark:text-blue-400">{s.id}</span>
-                      <span className="font-mono tabular-nums text-slate-500">score {s.score}</span>
+              <textarea
+                aria-label="Исходный код для AST skeleton и Diff-Only чтения"
+                rows={10}
+                value={sourceCode}
+                onChange={(e) => setSourceCode(e.target.value)}
+                className="w-full p-3 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+              />
+              {workspaceFileMeta && <div className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400">{workspaceFileMeta}</div>}
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleSkeleton()}
+                  className="px-3 py-1.5 text-xs font-medium rounded-md bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90"
+                >
+                  Извлечь .skeleton
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleReread()}
+                  className="px-3 py-1.5 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  Diff-Only Reread
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleTestSpill()}
+                  className="px-3 py-1.5 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  Тест Spill (&gt;4 КБ)
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              {skeletonOut ? (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                    <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                      .skeleton: -{skeletonOut.savingsPct}% ({sourceTokensEst} → {skeletonTokensEst} ток.)
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-slate-500">{skeletonOut.symbols.length} симв.</span>
+                      <button
+                        type="button"
+                        onClick={handleCopySkeleton}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-blue-500"
+                      >
+                        {copiedSkel ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                        {copiedSkel ? 'Скопировано' : 'Копировать'}
+                      </button>
                     </div>
-                    <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">{s.title}</p>
+                  </div>
+                  <div className="h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                    <div className="h-full bg-emerald-500" style={{ width: `${Math.max(4, 100 - skeletonOut.savingsPct)}%` }} />
+                  </div>
+                  <pre className="p-3 text-[11px] font-mono rounded bg-slate-950 text-emerald-300 border border-slate-800 overflow-x-auto max-h-56">
+                    {skeletonOut.skeleton}
+                  </pre>
+                </div>
+              ) : (
+                <div className="p-5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-center text-xs text-slate-500">
+                  Нажмите «Извлечь .skeleton», чтобы получить сжатый AST-скелет файла и расчёт экономии токенов.
+                </div>
+              )}
+
+              {rereadOut && (
+                <div className="p-3 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 text-xs font-mono space-y-1">
+                  <div className="text-slate-500">
+                    Diff-Only: {rereadOut.mode} · Сэкономлено {rereadOut.savedBytes} Б
+                  </div>
+                  <div className="text-blue-600 dark:text-blue-400 break-all">{rereadOut.output.slice(0, 180)}</div>
+                </div>
+              )}
+
+              {spillOut && (
+                <div className="p-3 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 text-xs font-mono space-y-2">
+                  <div className="text-amber-600 dark:text-amber-400">
+                    Spill: {spillOut.filePath} ({spillOut.originalBytes} Б → {spillOut.summaryBytes} Б)
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="number"
+                      aria-label="Начальная строка read_slice"
+                      value={sliceStart}
+                      onChange={(e) => setSliceStart(Math.max(1, Number(e.target.value) || 1))}
+                      className="w-20 px-2 py-1 rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 text-xs"
+                    />
+                    <input
+                      type="number"
+                      aria-label="Количество строк read_slice"
+                      value={sliceCount}
+                      onChange={(e) => setSliceCount(Math.max(1, Math.min(40, Number(e.target.value) || 6)))}
+                      className="w-20 px-2 py-1 rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleReadSlice()}
+                      className="px-2.5 py-1 rounded bg-blue-600 text-white text-xs font-sans font-medium"
+                    >
+                      read_slice({sliceStart}, {sliceCount})
+                    </button>
+                  </div>
+                  {sliceOut && (
+                    <pre className="p-2 rounded bg-slate-950 text-emerald-300 text-[11px] overflow-x-auto">{sliceOut}</pre>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Real RTK CLI Log Compressor & Diagnostic Clusterer (POST /api/economy/rtk) */}
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  RTK-компрессор вывода терминала и кластеризатор ошибок Cargo/TS
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Схлопывает повторяющиеся диагностики через <span className="font-mono">/api/economy/rtk</span> перед подачей в LLM
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleCompressRtk()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium"
+              >
+                <Zap className="w-3.5 h-3.5" />
+                Сжать вывод (RTK)
+              </button>
+            </div>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+              <textarea
+                aria-label="Сырой вывод терминала для RTK-сжатия"
+                rows={4}
+                value={rtkInput}
+                onChange={(e) => setRtkInput(e.target.value)}
+                className="w-full p-2.5 text-[11px] font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+              />
+              {rtkResult ? (
+                <div className="p-2.5 rounded-md bg-slate-950 border border-slate-800 text-[11px] font-mono space-y-1.5">
+                  <div className="flex flex-wrap justify-between gap-2 text-emerald-400">
+                    <span>
+                      Сжато: -{rtkResult.savingsPct ?? 0}% ({rtkResult.originalBytes ?? 0} → {rtkResult.compressedBytes ?? 0} Б)
+                    </span>
+                    {rtkResult.frankensteinCluster && (
+                      <span className="text-sky-400">
+                        Диагностик: {rtkResult.frankensteinCluster.rawDiagnostics} → {rtkResult.frankensteinCluster.uniqueTemplates} шаблонов
+                      </span>
+                    )}
+                  </div>
+                  <pre className="text-slate-200 max-h-24 overflow-y-auto whitespace-pre-wrap">
+                    {rtkResult.frankensteinCluster &&
+                    rtkResult.frankensteinCluster.clusteredOutput &&
+                    (!rtkResult.output || rtkResult.frankensteinCluster.clusteredOutput.length < rtkResult.output.length)
+                      ? rtkResult.frankensteinCluster.clusteredOutput
+                      : rtkResult.output || rtkResult.compressed}
+                  </pre>
+                </div>
+              ) : (
+                <div className="p-4 rounded-md border border-dashed border-slate-300 dark:border-slate-700 flex items-center justify-center text-xs text-slate-500">
+                  Нажмите «Сжать вывод (RTK)» для кластеризации ошибок и оценки экономии.
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* TAB 3: DCG & CAS Sandbox */}
+      {activeTab === 'sandbox' && (
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div className="lg:col-span-6 p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                Фильтр команд dcg (&lt;10 мкс) и журнал .omnisess Fork
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Проверяйте опасные команды в 1 клик или переносите шаг сессии в другого CLI-кодера.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {DCG_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => void handleCheckDcg(preset)}
+                  className="px-2 py-1 text-[11px] font-mono rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-blue-500"
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleCheckDcg();
+              }}
+              className="flex gap-2"
+            >
+              <input
+                aria-label="Команда оболочки для проверки фильтром dcg"
+                type="text"
+                value={cmdInput}
+                onChange={(e) => setCmdInput(e.target.value)}
+                className="flex-1 px-3 py-2 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+              />
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 whitespace-nowrap"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                Проверить dcg
+              </button>
+            </form>
+            {dcgResult && (
+              <div className="p-3 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 text-xs">
+                <div className="flex items-center justify-between font-mono">
+                  <span
+                    className={
+                      dcgResult.verdict === 'DENY'
+                        ? 'text-red-600 dark:text-red-400 font-semibold'
+                        : dcgResult.verdict === 'HITL_APPROVAL'
+                          ? 'text-amber-600 dark:text-amber-400 font-semibold'
+                          : 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                    }
+                  >
+                    Вердикт: {dcgResult.verdict} (Stage {dcgResult.stage})
+                  </span>
+                  <span className="tabular-nums text-slate-500">{dcgResult.latencyMicros} мкс</span>
+                </div>
+                <p className="mt-1 text-slate-700 dark:text-slate-300">
+                  {dcgResult.reason} (правило: {dcgResult.rule})
+                </p>
+              </div>
+            )}
+
+            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Журнал .omnisess и Fork from Step N
+                </span>
+                <select
+                  aria-label="Целевой кодер для Fork"
+                  value={forkCoder}
+                  onChange={(e) => setForkCoder(e.target.value)}
+                  className="px-2 py-1 text-xs rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                >
+                  <option value="Claude Code">Fork → Claude Code</option>
+                  <option value="OpenAI Codex">Fork → OpenAI Codex</option>
+                  <option value="Google Antigravity">Fork → Antigravity</option>
+                  <option value="OmniCoder Local">Fork → OmniCoder Local</option>
+                </select>
+              </div>
+              <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-56 overflow-y-auto">
+                {state.sessionSteps.map((st) => (
+                  <div key={`${st.step}-${st.blake3}`} className="py-2 flex items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <span className="font-mono text-slate-400 mr-1.5">#{st.step}</span>
+                      <span className="font-medium text-slate-800 dark:text-slate-200">{st.coder}</span>
+                      <span className="text-slate-400 mx-1">·</span>
+                      <span className="text-slate-600 dark:text-slate-400">{st.summary}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleFork(st.step)}
+                      className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0"
+                    >
+                      <GitBranch className="w-3 h-3" />
+                      Fork
+                    </button>
                   </div>
                 ))}
               </div>
             </div>
-            <div className="space-y-3">
-              <div>
-                <div className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Подключённые MCP (Lazy Hydration, макс. 10)
-                </div>
-                <div className="text-xs font-mono text-slate-700 dark:text-slate-300 leading-relaxed">
-                  {routeResult.selectedMcpTools.join(' · ')}
-                </div>
-              </div>
-              <div>
-                <div className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Триггеры сигнатур ошибок
-                </div>
-                <div className="text-xs font-mono text-amber-700 dark:text-amber-400">
-                  {routeResult.triggeredErrorSignatures.length > 0 ? routeResult.triggeredErrorSignatures.join(', ') : 'не сработали'}
-                </div>
-              </div>
-              <div className="text-xs text-slate-500 dark:text-slate-400">
-                Динамический суффикс ({tier === 'Tier2Frontier' ? 'полный SKILL.md' : 'compact.md <= 1200 токенов'}):{' '}
-                <span className="font-mono tabular-nums">{routeResult.dynamicSuffixTokens} токенов</span>
-              </div>
-            </div>
-          </div>
-        )}
-      </section>
-
-      {/* 2. 8-Level Context Economy Lab */}
-      <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Лаборатория 8-уровневой экономии контекста (75–92%)
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              AST .skeleton (ruskel), Diff-Only Reread [unchanged, blake3=...] и Spill-to-File (&gt;4 КБ) + read_slice
-            </p>
-            <div className="mt-2">
-              <ExplainDisclosure
-                compact
-                title="Зачем .skeleton, Diff-Only Reread и Spill-to-File?"
-                what=".skeleton убирает тела функций (оставляя только сигнатуры), Diff-Only заменяет неизменённый файл коротким хешем BLAKE3, а Spill выносит логи >4 КБ на диск."
-                why="Экономит 75–92% токенов на чтении исходников и выводе cargo/тестов, сохраняя доступ к нужным строкам через read_slice."
-              />
-            </div>
           </div>
 
-          {/* Live Workspace File Loader */}
-          <div className="p-2.5 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-300 shrink-0">
-                <FolderOpen className="w-3.5 h-3.5 text-blue-500" />
-                <span>Файл проекта:</span>
-              </div>
-              <select
-                aria-label="Реальный файл проекта для анализа контекста"
-                value={selectedWorkspaceFile}
-                onChange={(e) => setSelectedWorkspaceFile(e.target.value)}
-                className="flex-1 min-w-[180px] px-2 py-1 text-xs font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-              >
-                {workspaceFiles.length === 0 ? (
-                  <option value="">Загрузка дерева проекта...</option>
-                ) : (
-                  workspaceFiles.map((f) => (
-                    <option key={f} value={f}>
-                      {f}
-                    </option>
-                  ))
-                )}
-              </select>
-              <button
-                type="button"
-                onClick={() => void handleLoadWorkspaceFile()}
-                disabled={loadingWorkspaceFile || !selectedWorkspaceFile}
-                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50 whitespace-nowrap shrink-0"
-              >
-                <FileCode2 className="w-3.5 h-3.5" />
-                {loadingWorkspaceFile ? 'Загрузка...' : 'Загрузить файл'}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setSourceCode(SAMPLE_RUST_CODE);
-                  setActiveSourcePath('crates/omni-sandbox/src/vault.rs');
-                  setWorkspaceFileMeta(null);
-                  setSkeletonOut(null);
-                  setRereadOut(null);
-                }}
-                className="px-2 py-1 text-[11px] font-medium rounded border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
-              >
-                Пример Rust
-              </button>
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-500 dark:text-slate-400">
-              <span className="truncate">Активный источник: {activeSourcePath}</span>
-              {workspaceFileMeta && (
-                <span className="text-emerald-700 dark:text-emerald-400 truncate">{workspaceFileMeta}</span>
-              )}
-            </div>
-          </div>
-
-          <textarea
-            aria-label="Исходный код для AST skeleton и Diff-Only чтения"
-            rows={7}
-            value={sourceCode}
-            onChange={(e) => setSourceCode(e.target.value)}
-            className="w-full p-3 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-          />
-
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={handleSkeleton}
-              className="px-3 py-1.5 text-xs font-medium rounded-md bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 whitespace-nowrap shrink-0"
-            >
-              Извлечь .skeleton
-            </button>
-            <button
-              type="button"
-              onClick={handleReread}
-              className="px-3 py-1.5 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
-            >
-              Diff-Only повторное чтение
-            </button>
-            <button
-              type="button"
-              onClick={handleTestSpill}
-              className="px-3 py-1.5 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
-            >
-              Тест Spill-to-File (&gt;4 КБ)
-            </button>
-            {spillOut?.spilled && (
-              <button
-                type="button"
-                onClick={handleReadSlice}
-                className="px-3 py-1.5 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 whitespace-nowrap shrink-0"
-              >
-                read_slice(95, 6)
-              </button>
-            )}
-          </div>
-
-          {skeletonOut && (
-            <div className="pt-3 border-t border-slate-200 dark:border-slate-800">
-              <div className="text-xs font-mono text-emerald-700 dark:text-emerald-400 mb-1">
-                AST .skeleton готов · Экономия символов: -{skeletonOut.savingsPct}% · Символы: {skeletonOut.symbols.join(', ')}
-              </div>
-              <pre className="p-3 text-xs font-mono rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 overflow-x-auto text-slate-800 dark:text-slate-200">
-                {skeletonOut.skeleton}
-              </pre>
-            </div>
-          )}
-
-          {rereadOut && (
-            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 text-xs font-mono">
-              <div className="text-slate-500 dark:text-slate-400">
-                Режим: {rereadOut.mode} · Сэкономлено: {rereadOut.savedBytes} байт
-              </div>
-              <div className="mt-1 p-2 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 text-blue-700 dark:text-blue-400 break-all">
-                {rereadOut.output.slice(0, 180)}
-              </div>
-            </div>
-          )}
-
-          {spillOut && (
-            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 text-xs font-mono space-y-2">
-              <div className="text-amber-700 dark:text-amber-400">
-                Spill-to-File: {spillOut.filePath} ({spillOut.originalBytes} байт → сводка {spillOut.summaryBytes} байт)
-              </div>
-              {sliceOut && (
-                <pre className="p-2.5 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 text-emerald-700 dark:text-emerald-300 overflow-x-auto">
-                  {sliceOut}
-                </pre>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* 3. Sandbox dcg Guard + Multi-File Atomic Rollback + Replay/Fork */}
-        <div className="p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-5">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Песочница omni-sandbox: фильтр dcg и Атомарные транзакции
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              3-ступенчатый SIMD-фильтр команд &lt;10 мкс и откат пачки файлов по BLAKE3 CAS
-            </p>
-            <div className="mt-2">
-              <ExplainDisclosure
-                compact
-                title="Что проверяют dcg, CAS Rollback и .omnisess Fork?"
-                what="dcg перехватывает опасные команды (DENY или HITL), Atomic Batch откатывает всю пачку файлов при малейшей синтаксической ошибке, а Fork переносит шаг сессии в другого кодера."
-                why="Агент никогда не оставит проект в полусломанном состоянии, а работу можно без потерь продолжить из другого CLI-кодера."
-              />
-            </div>
-          </div>
-
-          <form onSubmit={handleCheckDcg} className="flex gap-2">
-            <input
-              aria-label="Команда оболочки для проверки фильтром dcg"
-              type="text"
-              value={cmdInput}
-              onChange={(e) => setCmdInput(e.target.value)}
-              className="flex-1 px-3 py-2 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-            />
-            <button
-              type="submit"
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 whitespace-nowrap shrink-0"
-            >
-              <ShieldCheck className="w-3.5 h-3.5" />
-              Проверить dcg
-            </button>
-          </form>
-
-          {dcgResult && (
-            <div className="p-3 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 text-xs">
-              <div className="flex items-center justify-between font-mono">
-                <span className={dcgResult.verdict === 'DENY' ? 'text-red-600 dark:text-red-400 font-semibold' : dcgResult.verdict === 'HITL_APPROVAL' ? 'text-amber-600 dark:text-amber-400 font-semibold' : 'text-emerald-600 dark:text-emerald-400 font-semibold'}>
-                  Вердикт: {dcgResult.verdict} (Stage {dcgResult.stage})
-                </span>
-                <span className="tabular-nums text-slate-500">{dcgResult.latencyMicros} мкс</span>
-              </div>
-              <p className="mt-1 text-slate-700 dark:text-slate-300">{dcgResult.reason} (правило: {dcgResult.rule})</p>
-            </div>
-          )}
-
-          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
+          <div className="lg:col-span-6 p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Multi-File Atomic Transactions (.omni/sandbox-work/ · CAS BLAKE3 Rollback)
+              <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Multi-File Atomic Transactions (CAS BLAKE3)
               </div>
               {sandboxWorkFiles.length > 0 && (
                 <select
@@ -645,7 +1059,7 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
             </div>
             <textarea
               aria-label="Содержимое файла в песочнице .omni/sandbox-work"
-              rows={4}
+              rows={7}
               value={sandboxDraft}
               onChange={(e) => setSandboxDraft(e.target.value)}
               className="w-full p-2.5 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
@@ -653,16 +1067,16 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => handleTestAtomicRollback(false)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 whitespace-nowrap shrink-0"
+                onClick={() => void handleTestAtomicRollback(false)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90"
               >
                 <Save className="w-3.5 h-3.5" />
-                Зафиксировать правку на диск
+                Зафиксировать на диск
               </button>
               <button
                 type="button"
-                onClick={() => handleTestAtomicRollback(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950 whitespace-nowrap shrink-0"
+                onClick={() => void handleTestAtomicRollback(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 Тест сломанной пачки → Rollback
@@ -676,10 +1090,8 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
             )}
             {sandboxSnapshots.length > 0 && (
               <div className="space-y-1.5 pt-1">
-                <div className="text-[11px] font-mono text-slate-500">
-                  CAS Snapshot History ({sandboxSnapshots.length}):
-                </div>
-                <div className="max-h-28 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F17] px-2.5">
+                <div className="text-[11px] font-mono text-slate-500">CAS Snapshot History ({sandboxSnapshots.length}):</div>
+                <div className="max-h-40 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F17] px-2.5">
                   {sandboxSnapshots.slice().reverse().map((snap) => (
                     <div key={snap.snapshotId} className="py-1.5 flex items-center justify-between gap-2 text-[11px] font-mono">
                       <span className="truncate text-slate-700 dark:text-slate-300">
@@ -687,10 +1099,10 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
                       </span>
                       <button
                         type="button"
-                        onClick={() => handleRollbackToSnapshot(snap.snapshotId)}
+                        onClick={() => void handleRollbackToSnapshot(snap.snapshotId)}
                         className="text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0"
                       >
-                        Откатить к снапшоту
+                        Откатить
                       </button>
                     </div>
                   ))}
@@ -698,48 +1110,106 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
               </div>
             )}
           </div>
+        </section>
+      )}
 
-          {/* .omnisess Replay & Fork from Step N */}
-          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Журнал .omnisess и Fork from Step N
-              </span>
-              <select
-                aria-label="Целевой кодер для Fork"
-                value={forkCoder}
-                onChange={(e) => setForkCoder(e.target.value)}
-                className="px-2 py-1 text-xs rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-              >
-                <option value="Claude Code">Fork → Claude Code</option>
-                <option value="OpenAI Codex">Fork → OpenAI Codex</option>
-                <option value="Google Antigravity">Fork → Antigravity</option>
-                <option value="OmniCoder Local">Fork → OmniCoder Local</option>
-              </select>
+      {/* TAB 4: Live Token Savings Calculator */}
+      {activeTab === 'calculator' && (
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div className="lg:col-span-6 p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-blue-500" />
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                Калькулятор экономии токенов (8-уровневый пайплайн)
+              </h2>
             </div>
-            <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-48 overflow-y-auto">
-              {state.sessionSteps.map((st) => (
-                <div key={`${st.step}-${st.blake3}`} className="py-2 flex items-center justify-between gap-2 text-xs">
-                  <div className="min-w-0">
-                    <span className="font-mono text-slate-400 mr-1.5">#{st.step}</span>
-                    <span className="font-medium text-slate-800 dark:text-slate-200">{st.coder}</span>
-                    <span className="text-slate-400 mx-1">·</span>
-                    <span className="text-slate-600 dark:text-slate-400">{st.summary}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleFork(st.step)}
-                    className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0"
-                  >
-                    <GitBranch className="w-3 h-3" />
-                    Fork
-                  </button>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {skeletonOut
+                ? `Используется реальный замер .skeleton для ${activeSourcePath} (-${skeletonOut.savingsPct}% + Diff-Only кэш).`
+                : 'Используется базовый коэффициент 82%. На вкладке «Контекст & .skeleton» можно снять реальный замер файла.'}
+            </p>
+            <div className="space-y-3 text-xs">
+              <label className="block space-y-1">
+                <div className="flex justify-between">
+                  <span className="text-slate-600 dark:text-slate-300">Запросов агентов в день</span>
+                  <span className="font-mono font-semibold tabular-nums">{calcDailyRequests}</span>
                 </div>
-              ))}
+                <input
+                  type="range"
+                  min={10}
+                  max={600}
+                  step={10}
+                  value={calcDailyRequests}
+                  onChange={(e) => setCalcDailyRequests(Number(e.target.value))}
+                  className="w-full accent-blue-600"
+                />
+              </label>
+              <label className="block space-y-1">
+                <div className="flex justify-between">
+                  <span className="text-slate-600 dark:text-slate-300">Средний контекст на запрос (токенов)</span>
+                  <span className="font-mono font-semibold tabular-nums">{calcAvgContextTokens.toLocaleString('ru-RU')}</span>
+                </div>
+                <input
+                  type="range"
+                  min={4000}
+                  max={120000}
+                  step={2000}
+                  value={calcAvgContextTokens}
+                  onChange={(e) => setCalcAvgContextTokens(Number(e.target.value))}
+                  className="w-full accent-blue-600"
+                />
+              </label>
+              <label className="block space-y-1">
+                <div className="flex justify-between">
+                  <span className="text-slate-600 dark:text-slate-300">Цена входа API ($ / 1M токенов)</span>
+                  <span className="font-mono font-semibold tabular-nums">${calcPricePerMillionUsd.toFixed(2)}</span>
+                </div>
+                <input
+                  type="range"
+                  min={0.5}
+                  max={15}
+                  step={0.5}
+                  value={calcPricePerMillionUsd}
+                  onChange={(e) => setCalcPricePerMillionUsd(Number(e.target.value))}
+                  className="w-full accent-blue-600"
+                />
+              </label>
             </div>
           </div>
-        </div>
-      </section>
+
+          <div className="lg:col-span-6 p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Прогноз на 30 дней</h3>
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="p-3 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800">
+                <div className="text-slate-500">Без OmniEconomy</div>
+                <div className="mt-1 text-xl font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                  ${calc.rawUsd.toFixed(0)}
+                </div>
+                <div className="font-mono text-[11px] text-slate-500">{(calc.rawMonthlyTokens / 1_000_000).toFixed(1)}M токенов</div>
+              </div>
+              <div className="p-3 rounded bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900">
+                <div className="text-emerald-700 dark:text-emerald-300">С OmniEconomy (-{calc.savingsPct}%)</div>
+                <div className="mt-1 text-xl font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                  ${calc.omniUsd.toFixed(0)}
+                </div>
+                <div className="font-mono text-[11px] text-emerald-700/80 dark:text-emerald-300/80">{(calc.omniMonthlyTokens / 1_000_000).toFixed(1)}M токенов</div>
+              </div>
+            </div>
+            <div className="space-y-1.5 text-xs">
+              <div className="flex justify-between font-mono">
+                <span className="text-slate-500">Экономия бюджета в месяц</span>
+                <span className="font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">${calc.savedUsd.toFixed(0)}</span>
+              </div>
+              <div className="h-3 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${calc.savingsPct}%` }} />
+              </div>
+              <div className="text-[11px] font-mono text-slate-500">
+                Сохранено {(calc.savedTokens / 1_000_000).toFixed(1)}M токенов контекста (в Tier 0 Local — $0 за API).
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
     </div>
   );
 };
