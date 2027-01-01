@@ -166,7 +166,19 @@ import {
   parseLocalWindowsModelAction,
   sanitizeModelName,
   sanitizeWindowsLoopbackUrl,
+  type WindowsLlmBackendId,
 } from '../src/engine/windows_local_agent';
+import {
+  completeWindowsTask,
+  decideWindowsAgentTask,
+  dispatchWindowsAgentTask,
+  getHostTelemetrySnapshot,
+  isWindowsNodeOnline,
+  loadWindowsAgentState,
+  pollNextWindowsTask,
+  saveWindowsAgentState,
+  upsertWindowsAgentNode,
+} from './windowsAgentRuntime';
 
 export interface RemoteBridgeServerContext {
   workspaceRoot: string;
@@ -3328,7 +3340,7 @@ export function attachRemoteBridgeServer(
         llmUrl: llmBaseUrl,
         deviceName,
       }).toString();
-      const oneLiner = `Invoke-WebRequest -Uri "${baseUrl}/api/windows-agent/script?${qs}" -OutFile "omni-windows-local-agent.ps1"; powershell -File .\\omni-windows-local-agent.ps1 -CheckOnly`;
+      const oneLiner = `Invoke-WebRequest -Uri "${baseUrl}/api/windows-agent/script?${qs}" -OutFile "omni-windows-local-agent.ps1"; powershell -File .\\omni-windows-local-agent.ps1 -Connect`;
       if (req.query.format === 'json') {
         res.json({
           ok: true,
@@ -3347,6 +3359,131 @@ export function attachRemoteBridgeServer(
       res.setHeader('Content-Disposition', 'attachment; filename="omni-windows-local-agent.ps1"');
       res.type('text/plain; charset=utf-8');
       res.send(script);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  const winState = loadWindowsAgentState(ctx.workspaceRoot);
+  const broadcastWindowsState = () => {
+    const nodes = winState.nodes.map((n) => ({ ...n, online: isWindowsNodeOnline(n) }));
+    broadcastToClients({
+      type: 'windows:update',
+      nodes,
+      tasks: winState.tasks.slice(0, 30),
+    });
+  };
+
+  app.get('/api/windows-agent/state', (req, res) => {
+    const baseUrl = resolveRequestBaseUrl(req);
+    const nodes = winState.nodes.map((n) => ({ ...n, online: isWindowsNodeOnline(n) }));
+    const onlineNodes = nodes.filter((n) => n.online).length;
+    const pendingHitl = winState.tasks.filter((t) => t.status === 'hitl_pending').length;
+    const executed = winState.tasks.filter((t) => t.status === 'completed').length;
+    const blocked = winState.tasks.filter((t) => t.status === 'blocked').length;
+    res.json({
+      ok: true,
+      nodes,
+      tasks: winState.tasks.slice(0, 30),
+      stats: { onlineNodes, pendingHitl, executed, blocked, total: winState.tasks.length },
+      host: getHostTelemetrySnapshot(),
+      connectOneLiner: `Invoke-WebRequest -Uri "${baseUrl}/api/windows-agent/script?backend=ollama&model=qwen2.5-coder:7b" -OutFile "omni-windows-local-agent.ps1"; powershell -File .\\omni-windows-local-agent.ps1 -Connect`,
+    });
+  });
+
+  app.post('/api/windows-agent/dispatch', async (req, res) => {
+    try {
+      const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt : '';
+      const backendId = (typeof req.body?.backend === 'string' ? req.body.backend : 'ollama') as WindowsLlmBackendId;
+      const model = typeof req.body?.model === 'string' ? req.body.model : undefined;
+      const llmBaseUrl = typeof req.body?.llmBaseUrl === 'string' ? req.body.llmBaseUrl : undefined;
+      const nodeId = typeof req.body?.nodeId === 'string' ? req.body.nodeId : undefined;
+      const task = await dispatchWindowsAgentTask({
+        workspaceRoot: ctx.workspaceRoot,
+        state: winState,
+        prompt,
+        backendId,
+        model,
+        llmBaseUrl,
+        nodeId,
+      });
+      broadcastWindowsState();
+      ctx.broadcastFleetEvent({
+        level: task.status === 'blocked' ? 'warn' : 'ok',
+        step: 'windows-agent',
+        message: `[Windows ${task.verdict.toUpperCase()}] ${task.prompt.slice(0, 48)} → ${task.status}`,
+      });
+      res.json({ ok: true, task, tasks: winState.tasks.slice(0, 30) });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/windows-agent/tasks/:id/decide', async (req, res) => {
+    try {
+      const decision = req.body?.decision === 'reject' ? 'reject' : 'approve';
+      const task = await decideWindowsAgentTask({
+        workspaceRoot: ctx.workspaceRoot,
+        state: winState,
+        taskId: req.params.id,
+        decision,
+      });
+      broadcastWindowsState();
+      res.json({ ok: true, task, tasks: winState.tasks.slice(0, 30) });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.delete('/api/windows-agent/tasks', (_req, res) => {
+    winState.tasks = [];
+    saveWindowsAgentState(ctx.workspaceRoot, winState);
+    broadcastWindowsState();
+    res.json({ ok: true, tasks: [] });
+  });
+
+  app.post('/api/windows-agent/heartbeat', (req, res) => {
+    try {
+      const node = upsertWindowsAgentNode(winState, (req.body || {}) as Record<string, unknown>);
+      saveWindowsAgentState(ctx.workspaceRoot, winState);
+      broadcastWindowsState();
+      const queuedCount = winState.tasks.filter(
+        (t) => t.status === 'queued' && (!t.targetNodeId || t.targetNodeId === node.id),
+      ).length;
+      res.json({ ok: true, node, queuedCount });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.get('/api/windows-agent/poll', (req, res) => {
+    const nodeId = String(req.query.nodeId || '').trim().slice(0, 64);
+    if (!nodeId) {
+      res.status(400).json({ error: 'Укажите nodeId.' });
+      return;
+    }
+    const task = pollNextWindowsTask(ctx.workspaceRoot, winState, nodeId);
+    if (task) broadcastWindowsState();
+    res.json({ ok: true, task });
+  });
+
+  app.post('/api/windows-agent/result', (req, res) => {
+    try {
+      const taskId = String(req.body?.taskId || '').trim();
+      if (!taskId) {
+        res.status(400).json({ error: 'Укажите taskId.' });
+        return;
+      }
+      const task = completeWindowsTask(ctx.workspaceRoot, winState, {
+        taskId,
+        nodeId: typeof req.body?.nodeId === 'string' ? req.body.nodeId : undefined,
+        stdout: typeof req.body?.stdout === 'string' ? req.body.stdout : '',
+        stderr: typeof req.body?.stderr === 'string' ? req.body.stderr : '',
+        exitCode: Number(req.body?.exitCode),
+        durationMs: Number(req.body?.durationMs),
+      });
+      broadcastWindowsState();
+      res.json({ ok: true, task });
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
     }

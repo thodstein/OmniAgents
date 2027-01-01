@@ -15,6 +15,7 @@ import {
   ListPlus,
   Mic,
   MicOff,
+  Monitor,
   Pencil,
   Pin,
   Plus,
@@ -72,6 +73,7 @@ import {
 import { MobileDiffViewer } from './mobile/MobileDiffViewer';
 import { MobileWorkspaceSheet } from './mobile/MobileWorkspaceSheet';
 import { MobileSessionSettingsDrawer } from './mobile/MobileSessionSettingsDrawer';
+import { MobileWindowsPanel } from './mobile/MobileWindowsPanel';
 import { AgentWatchersPanel } from './AgentWatchersPanel';
 import { AgentMarkdown } from './shared/AgentMarkdown';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -95,7 +97,7 @@ interface MobileFrankensteinAppProps {
   onExitToDesktop: () => void;
 }
 
-type MobileTab = 'agents' | 'files' | 'dag' | 'terminal' | 'approvals';
+type MobileTab = 'agents' | 'files' | 'dag' | 'terminal' | 'windows' | 'approvals';
 
 const CODER_OPTIONS: Array<{ id: RemoteCoderKind; label: string; short: string }> = [
   { id: 'antigravity', label: 'Antigravity', short: 'AG' },
@@ -179,6 +181,7 @@ export function MobileFrankensteinApp({
   const [newPermAction, setNewPermAction] = useState<SessionPermissionRule['action']>('allow');
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [editingMessageText, setEditingMessageText] = useState('');
+  const [winHitlCount, setWinHitlCount] = useState(0);
 
   // Mobile @file context picker
   const [mobileFilePickerOpen, setMobileFilePickerOpen] = useState(false);
@@ -2347,12 +2350,15 @@ export function MobileFrankensteinApp({
               </div>
             </div>
           )}
+          {tab === 'windows' && (
+            <MobileWindowsPanel onHitlBadgeChange={setWinHitlCount} />
+          )}
         </main>
 
         {/* Bottom Safe-Area Native Tab Bar */}
         <nav
           aria-label="Мобильная навигация"
-          className="shrink-0 grid grid-cols-5 border-t border-slate-800 bg-[#0E131F] pb-[env(safe-area-inset-bottom)]"
+          className="shrink-0 grid grid-cols-6 border-t border-slate-800 bg-[#0E131F] pb-[env(safe-area-inset-bottom)]"
         >
           {(
             [
@@ -2360,6 +2366,7 @@ export function MobileFrankensteinApp({
               { id: 'files', label: 'Файлы', icon: FolderGit2 },
               { id: 'dag', label: 'Рой', icon: Layers },
               { id: 'terminal', label: 'PTY', icon: Terminal },
+              { id: 'windows', label: 'Win-ПК', icon: Monitor, badge: winHitlCount > 0 ? winHitlCount : undefined, badgeColor: 'bg-sky-400' },
               { id: 'approvals', label: 'Аппрувы', icon: ShieldAlert, badge: badges.totalAttentionCount, badgeColor: 'bg-amber-500' },
             ] as Array<{
               id: MobileTab;

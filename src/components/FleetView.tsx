@@ -21,6 +21,7 @@ import { apiDelete, apiGet, apiPost, type OmniAppState, type SlashCommandDef, ty
 import type { LifecyclePhase } from '../engine/catalog';
 import { ExplainDisclosure } from './ExplainDisclosure';
 import { DashboardAgentsSummary } from './DashboardAgentsSummary';
+import { SystemCommandHub } from './SystemCommandHub';
 import type { MobilePersona } from '../hooks/useRemoteBridge';
 
 interface Props {
@@ -653,9 +654,15 @@ export const FleetView: React.FC<Props> = ({
 
   return (
     <div className="space-y-8">
-      {/* Informative Executive Summary KPI Strip */}
+      {/* Informative Executive Summary KPI Strip (all clickable to jump into full tab apps) */}
       <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 min-w-0 flex flex-col justify-between gap-2">
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => onNavigateTab('agents')}
+          onKeyDown={(e) => e.key === 'Enter' && onNavigateTab('agents')}
+          className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 hover:border-blue-500/70 transition-colors cursor-pointer min-w-0 flex flex-col justify-between gap-2"
+        >
           <div className="text-xs text-slate-500 dark:text-slate-400 truncate">Рой, Проекты и /Команды</div>
           <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 min-w-0">
             <span className="text-base font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap">
@@ -670,7 +677,13 @@ export const FleetView: React.FC<Props> = ({
           </div>
         </div>
 
-        <div className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 min-w-0 flex flex-col justify-between gap-2">
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => onNavigateTab('sync')}
+          onKeyDown={(e) => e.key === 'Enter' && onNavigateTab('sync')}
+          className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 hover:border-blue-500/70 transition-colors cursor-pointer min-w-0 flex flex-col justify-between gap-2"
+        >
           <div className="text-xs text-slate-500 dark:text-slate-400 truncate">Модели и CLOUD_CODE_URL</div>
           <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 min-w-0">
             <span className="text-base font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap">
@@ -684,7 +697,10 @@ export const FleetView: React.FC<Props> = ({
             <span className="truncate">{state.llmProviders.length} пров. · 9 кодеров</span>
             <button
               type="button"
-              onClick={() => onNavigateTab('sync')}
+              onClick={(e) => {
+                e.stopPropagation();
+                onNavigateTab('sync');
+              }}
               className="text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0"
             >
               Настроить
@@ -692,7 +708,13 @@ export const FleetView: React.FC<Props> = ({
           </div>
         </div>
 
-        <div className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 min-w-0 flex flex-col justify-between gap-2">
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => onNavigateTab('sync')}
+          onKeyDown={(e) => e.key === 'Enter' && onNavigateTab('sync')}
+          className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 hover:border-blue-500/70 transition-colors cursor-pointer min-w-0 flex flex-col justify-between gap-2"
+        >
           <div className="text-xs text-slate-500 dark:text-slate-400 truncate">Свитчер и Байпас</div>
           <div className="text-base font-semibold text-slate-900 dark:text-slate-100 truncate">
             {activeAccount?.label ?? 'Нет профиля'}
@@ -703,7 +725,13 @@ export const FleetView: React.FC<Props> = ({
           </div>
         </div>
 
-        <div className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 min-w-0 flex flex-col justify-between gap-2">
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => onNavigateTab('releases')}
+          onKeyDown={(e) => e.key === 'Enter' && onNavigateTab('releases')}
+          className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 hover:border-blue-500/70 transition-colors cursor-pointer min-w-0 flex flex-col justify-between gap-2"
+        >
           <div className="text-xs text-slate-500 dark:text-slate-400 truncate">VRAM и Арсенал</div>
           <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 min-w-0">
             <span className="text-base font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap">
@@ -719,7 +747,10 @@ export const FleetView: React.FC<Props> = ({
             </div>
             <button
               type="button"
-              onClick={handleQuickGc}
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleQuickGc();
+              }}
               disabled={busy}
               className="inline-flex items-center gap-1 text-xs text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0"
             >
@@ -735,6 +766,15 @@ export const FleetView: React.FC<Props> = ({
         state={state}
         onRefresh={onRefresh}
         onOpenAgentsTab={(sid) => (onOpenAgentsTab ? onOpenAgentsTab(sid) : onNavigateTab('agents'))}
+        onOpenMobileClient={onOpenMobileClient}
+      />
+
+      {/* Unified 12-Module System Command Center */}
+      <SystemCommandHub
+        state={state}
+        onRefresh={onRefresh}
+        onNavigateTab={onNavigateTab}
+        onPlanInOrchestrator={onPlanInOrchestrator}
         onOpenMobileClient={onOpenMobileClient}
       />
 

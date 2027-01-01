@@ -3533,6 +3533,113 @@ test('Test 50: Windows + Local Model Control Bridge — DCG PowerShell Guard, Sp
   assert.ok(ps.includes('/api/chat'));
   assert.ok(!ps.includes('sk-ant-'));
   assert.ok(!ps.includes('20128'));
+  assert.ok(ps.includes('/api/windows-agent/heartbeat'));
+  assert.ok(ps.includes('/api/windows-agent/poll'));
+  assert.ok(ps.includes('/api/windows-agent/result'));
+  assert.ok(!ps.includes('${PollSeconds}'));
+});
+
+test('Test 51: Live Windows Agent Runtime — Deterministic Planner, Host Telemetry Execution, HITL Queue & Remote Node Poll/Result', async () => {
+  const os = await import('node:os');
+  const wl = await import('./windows_local_agent');
+  const rt = await import('../../server/windowsAgentRuntime');
+
+  // 1) Deterministic Russian intent planning
+  assert.ok(wl.planDeterministicWindowsAction('Покажи топ процессов по памяти').command.startsWith('Get-Process'));
+  assert.equal(wl.planDeterministicWindowsAction('Запусти Блокнот').command, 'Start-Process notepad');
+  assert.equal(wl.planDeterministicWindowsAction('Форматируй диск C:').command, 'Format-Volume -DriveLetter C');
+  assert.equal(wl.classifyWindowsCommand(wl.planDeterministicWindowsAction('Запусти Блокнот').command).verdict, 'ask_hitl');
+  assert.equal(wl.classifyWindowsCommand(wl.planDeterministicWindowsAction('Форматируй диск C:').command).verdict, 'deny');
+
+  // 2) Full isolated runtime state: ALLOW -> live host stdout, ASK_HITL -> approve/reject, DENY -> blocked & cannot approve
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-win-agent-test-'));
+  try {
+    const state = rt.loadWindowsAgentState(tmpDir);
+    const snap = rt.getHostTelemetrySnapshot();
+    assert.ok(snap.cpuCount >= 1 && snap.ramTotalGb > 0);
+
+    // ALLOW executes real host inspection right now (fast timeout so offline loopback falls back cleanly)
+    const tAllow = await rt.dispatchWindowsAgentTask({
+      workspaceRoot: tmpDir,
+      state,
+      prompt: 'Сводка по ОС, памяти и uptime',
+      llmBaseUrl: 'http://127.0.0.1:1',
+      timeoutMs: 800,
+    });
+    assert.equal(tAllow.status, 'completed');
+    assert.equal(tAllow.verdict, 'allow');
+    assert.ok(tAllow.stdout && tAllow.stdout.includes('Hostname'));
+
+    // DENY is blocked immediately and cannot be approved
+    const tDeny = await rt.dispatchWindowsAgentTask({
+      workspaceRoot: tmpDir,
+      state,
+      prompt: 'Форматируй диск C:',
+      llmBaseUrl: 'http://127.0.0.1:1',
+      timeoutMs: 800,
+    });
+    assert.equal(tDeny.status, 'blocked');
+    assert.equal(tDeny.verdict, 'deny');
+    await assert.rejects(() =>
+      rt.decideWindowsAgentTask({ workspaceRoot: tmpDir, state, taskId: tDeny.id, decision: 'approve' }),
+    );
+
+    // ASK_HITL waits for explicit decision
+    const tHitl = await rt.dispatchWindowsAgentTask({
+      workspaceRoot: tmpDir,
+      state,
+      prompt: 'Запусти Блокнот',
+      llmBaseUrl: 'http://127.0.0.1:1',
+      timeoutMs: 800,
+    });
+    assert.equal(tHitl.status, 'hitl_pending');
+
+    // Connect a real remote Windows node via heartbeat -> approve queues task -> poll -> result
+    const node = rt.upsertWindowsAgentNode(state, {
+      nodeId: 'win-test-pc',
+      deviceName: 'Test-PC',
+      hostname: 'DESKTOP-TEST',
+      osVersion: 'Windows 11 Pro',
+      platform: 'win32',
+      cpuCount: 16,
+      ramTotalGb: 32,
+      ramFreeGb: 21.4,
+      llmOnline: true,
+      model: 'qwen2.5-coder:7b',
+    });
+    assert.equal(rt.isWindowsNodeOnline(node), true);
+
+    const approved = await rt.decideWindowsAgentTask({
+      workspaceRoot: tmpDir,
+      state,
+      taskId: tHitl.id,
+      decision: 'approve',
+    });
+    assert.equal(approved.status, 'queued');
+    assert.equal(approved.hitlApproved, true);
+
+    const polled = rt.pollNextWindowsTask(tmpDir, state, node.id);
+    assert.ok(polled);
+    assert.equal(polled!.id, tHitl.id);
+    assert.equal(polled!.status, 'running');
+
+    const completed = rt.completeWindowsTask(tmpDir, state, {
+      taskId: tHitl.id,
+      nodeId: node.id,
+      stdout: 'Notepad started (PID 4212)',
+      exitCode: 0,
+      durationMs: 142,
+    });
+    assert.equal(completed.status, 'completed');
+    assert.equal(completed.durationMs, 142);
+
+    // Persistence verified from disk
+    const reloaded = rt.loadWindowsAgentState(tmpDir);
+    assert.equal(reloaded.nodes.length, 1);
+    assert.equal(reloaded.tasks.length, 3);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 

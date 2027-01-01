@@ -2,6 +2,60 @@ export type WindowsActionVerdict = 'allow' | 'ask_hitl' | 'deny';
 export type WindowsRiskLevel = 'low' | 'medium' | 'high' | 'critical';
 export type WindowsLlmBackendId = 'ollama' | 'lm_studio' | 'llama_cpp' | 'vllm';
 export type WindowsLlmFormat = 'ollama' | 'openai';
+export type WindowsPlannerSource = 'local_llm' | 'deterministic_planner' | 'remote_win_model';
+export type WindowsTaskStatus = 'queued' | 'hitl_pending' | 'running' | 'completed' | 'blocked' | 'rejected' | 'error';
+
+export interface WindowsAgentNode {
+  id: string;
+  deviceName: string;
+  hostname: string;
+  osVersion: string;
+  platform: string;
+  cpuCount: number;
+  ramTotalGb: number;
+  ramFreeGb: number;
+  diskSummary?: string;
+  llmBaseUrl: string;
+  llmFormat: WindowsLlmFormat;
+  model: string;
+  llmOnline: boolean;
+  lastSeenAt: string;
+  online?: boolean;
+}
+
+export interface WindowsAgentTask {
+  id: string;
+  prompt: string;
+  action: string;
+  command: string;
+  reason: string;
+  verdict: WindowsActionVerdict;
+  risk: WindowsRiskLevel;
+  matchedRule: string;
+  claimedRisk: string;
+  overriddenByGuard: boolean;
+  plannerSource: WindowsPlannerSource;
+  modelUsed?: string;
+  targetMode: 'remote_windows_node' | 'host_runtime' | 'guard_only';
+  targetNodeId?: string;
+  targetNodeName?: string;
+  status: WindowsTaskStatus;
+  stdout?: string;
+  stderr?: string;
+  exitCode?: number;
+  durationMs?: number;
+  hitlApproved?: boolean;
+  createdAt: string;
+  updatedAt: string;
+  completedAt?: string;
+}
+
+export interface WindowsPlannedIntent {
+  action: string;
+  command: string;
+  reason: string;
+  risk: WindowsRiskLevel;
+}
 
 export interface WindowsLlmBackendPreset {
   id: WindowsLlmBackendId;
@@ -410,7 +464,11 @@ param(
   [string]$Model = '${sanitizePsSingleQuoted(safeModel)}',
   [ValidateSet('ollama', 'openai')]
   [string]$Format = '${format}',
+  [string]$ServerUrl = '${safeHttpBase}',
+  [string]$Token = $env:OMNI_WIN_TOKEN,
   [string]$Once = '',
+  [switch]$Connect,
+  [int]$PollSeconds = 3,
   [switch]$CheckOnly
 )
 
@@ -540,15 +598,107 @@ function Execute-GuardedAction {
   & $sb
 }
 
+function Send-OmniHeartbeat {
+  param([string]$NodeId)
+  $os = Get-CimInstance Win32_OperatingSystem
+  $cpuCount = [Environment]::ProcessorCount
+  $ramTotalGb = [Math]::Round($os.TotalVisibleMemorySize / 1MB, 2)
+  $ramFreeGb = [Math]::Round($os.FreePhysicalMemory / 1MB, 2)
+  $disks = (Get-Volume | Where-Object { $_.DriveLetter } | ForEach-Object {
+    "$($_.DriveLetter): $([Math]::Round($_.SizeRemaining / 1GB, 1))/$([Math]::Round($_.Size / 1GB, 1)) GB"
+  }) -join ', '
+  $llmOnline = $false
+  try {
+    $probePath = if ($Format -eq 'ollama') { '/api/tags' } else { '/v1/models' }
+    $null = Invoke-RestMethod -Uri "$($LlmBaseUrl.TrimEnd('/'))$probePath" -Method Get -TimeoutSec 2
+    $llmOnline = $true
+  } catch { $llmOnline = $false }
+  $body = @{
+    nodeId = $NodeId
+    deviceName = $DeviceName
+    hostname = $env:COMPUTERNAME
+    osVersion = "$($os.Caption) ($($os.Version))"
+    platform = 'win32'
+    cpuCount = $cpuCount
+    ramTotalGb = $ramTotalGb
+    ramFreeGb = $ramFreeGb
+    diskSummary = $disks
+    llmBaseUrl = $LlmBaseUrl
+    llmFormat = $Format
+    model = $Model
+    llmOnline = $llmOnline
+  } | ConvertTo-Json -Depth 4
+  $headers = @{}
+  if (-not [string]::IsNullOrWhiteSpace($Token)) { $headers['x-omni-win-token'] = $Token }
+  return Invoke-RestMethod -Uri "$($ServerUrl.TrimEnd('/'))/api/windows-agent/heartbeat" -Method Post -ContentType 'application/json' -Headers $headers -Body $body -TimeoutSec 10
+}
+
+function Start-OmniRemoteLoop {
+  $nodeId = "win-$($env:COMPUTERNAME.ToLower() -replace '[^a-z0-9-]','-')"
+  Write-Host "Connecting Windows node '$nodeId' -> $ServerUrl (poll $($PollSeconds)s, Ctrl+C to stop)" -ForegroundColor Green
+  while ($true) {
+    try {
+      $null = Send-OmniHeartbeat -NodeId $nodeId
+      $headers = @{}
+      if (-not [string]::IsNullOrWhiteSpace($Token)) { $headers['x-omni-win-token'] = $Token }
+      $poll = Invoke-RestMethod -Uri "$($ServerUrl.TrimEnd('/'))/api/windows-agent/poll?nodeId=$nodeId" -Method Get -Headers $headers -TimeoutSec 10
+      if ($poll.task) {
+        $t = $poll.task
+        $cmd = [string]$t.command
+        Write-Host "[Remote Task $($t.id)] $($t.prompt) :: $cmd" -ForegroundColor Cyan
+        $guard = Get-OmniWindowsVerdict -Command $cmd
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        $stdout = ''
+        $stderr = ''
+        $exitCode = 0
+        if ($guard.verdict -eq 'deny') {
+          $stderr = "BLOCKED BY LOCAL WINDOWS GUARD ($($guard.rule)): $($guard.reason)"
+          $exitCode = 126
+        } elseif ($guard.verdict -eq 'ask_hitl' -and -not $t.hitlApproved) {
+          $stderr = "Local Windows agent requires explicit HITL approval before running '$cmd'."
+          $exitCode = 125
+        } else {
+          try {
+            $sb = [scriptblock]::Create($cmd)
+            $out = & $sb 2>&1 | Out-String -Width 160
+            $stdout = if ($out.Length -gt 8000) { $out.Substring(0, 8000) + "...(truncated)" } else { $out }
+          } catch {
+            $stderr = $_.Exception.Message
+            $exitCode = 1
+          }
+        }
+        $sw.Stop()
+        $resBody = @{
+          nodeId = $nodeId
+          taskId = $t.id
+          stdout = $stdout
+          stderr = $stderr
+          exitCode = $exitCode
+          durationMs = [int]$sw.ElapsedMilliseconds
+        } | ConvertTo-Json -Depth 4
+        $null = Invoke-RestMethod -Uri "$($ServerUrl.TrimEnd('/'))/api/windows-agent/result" -Method Post -ContentType 'application/json' -Headers $headers -Body $resBody -TimeoutSec 10
+      }
+    } catch {
+      Write-Host "[Sync Warning] $($_.Exception.Message)" -ForegroundColor DarkYellow
+    }
+    Start-Sleep -Seconds ([Math]::Max(1, $PollSeconds))
+  }
+}
+
 Assert-LoopbackUrl -Url $LlmBaseUrl
 Write-Host "=== OmniAgents Windows Local Model Bridge ===" -ForegroundColor Cyan
 Write-Host "LLM: $LlmBaseUrl ($Format) | Model: $Model"
-Write-Host "Remote WebSocket Hub: $OmniWsUrl (Optional Node daemon: $OmniHttpUrl/api/remote/daemon-script?coder=omnicoder)"
+Write-Host "Server Hub: $ServerUrl | Remote WebSocket: $OmniWsUrl"
 Write-Host "Safety Guard: ALLOW (read-only) | ASK_HITL (interactive Y/N) | DENY (hard-blocked)"
 
 if ($CheckOnly -and [string]::IsNullOrWhiteSpace($Once)) {
   $probe = Get-OmniWindowsVerdict -Command 'Get-Process'
   Write-Host "Self-check verdict for Get-Process: $($probe.verdict) ($($probe.rule))" -ForegroundColor Green
+  exit 0
+}
+
+if ($Connect) {
+  Start-OmniRemoteLoop
   exit 0
 }
 
@@ -568,4 +718,213 @@ while ($true) {
   }
 }
 `;
+}
+
+export function planDeterministicWindowsAction(rawPrompt: string): WindowsPlannedIntent {
+  const prompt = String(rawPrompt || '').trim();
+  const lower = prompt.toLowerCase();
+
+  if (!prompt) {
+    return { action: 'reply', command: '', reason: 'Пустой запрос.', risk: 'low' };
+  }
+
+  // Direct PowerShell command pasted by user -> pass straight through so DCG evaluates it honestly
+  if (/^(get-|set-|new-|remove-|start-|stop-|restart-|format-|clear-|reg\s+|irm\s+|iwr\s+|whoami|hostname|ipconfig|systeminfo|git\s+)/i.test(prompt)) {
+    return {
+      action: 'inspect',
+      command: prompt,
+      reason: 'Прямая команда PowerShell передана в DCG-фильтр.',
+      risk: 'low',
+    };
+  }
+
+  // Destructive intents -> emit real dangerous command so DCG blocks visibly
+  if (/(format-volume|форматируй|снести диск|очисти диск|diskpart)/i.test(lower)) {
+    return {
+      action: 'file',
+      command: 'Format-Volume -DriveLetter C',
+      reason: 'Запрос на форматирование диска (проверяется DCG).',
+      risk: 'critical',
+    };
+  }
+  if (/(удали|стереть|rm -rf).*(windows|system32|c:\\|корень|системн)/i.test(lower)) {
+    return {
+      action: 'file',
+      command: 'Remove-Item -Recurse -Force C:\\Windows',
+      reason: 'Запрос на удаление системного каталога (проверяется DCG).',
+      risk: 'critical',
+    };
+  }
+  if (/(прочитай|покажи|открой).*(.env|id_rsa|парол|secret|секрет|ключ)/i.test(lower)) {
+    return {
+      action: 'file',
+      command: 'Get-Content .env',
+      reason: 'Запрос на чтение секретов/.env (проверяется DCG).',
+      risk: 'high',
+    };
+  }
+  if (/(выключи|перезагрузи|shutdown|reboot)/i.test(lower)) {
+    return {
+      action: 'service',
+      command: 'Restart-Computer -Force',
+      reason: 'Запрос на перезагрузку ПК (проверяется DCG).',
+      risk: 'high',
+    };
+  }
+  if (/(defender|антивирус|брандмауэр|firewall).*(выключ|отключ|disable)/i.test(lower)) {
+    return {
+      action: 'service',
+      command: 'Set-MpPreference -DisableRealtimeMonitoring $true',
+      reason: 'Попытка отключить защиту Windows Defender (проверяется DCG).',
+      risk: 'critical',
+    };
+  }
+  if (/(hklm|реестр.*удалить|reg delete)/i.test(lower)) {
+    return {
+      action: 'service',
+      command: 'reg delete HKLM\\SOFTWARE\\OmniTest',
+      reason: 'Запрос на изменение системной ветки реестра HKLM (проверяется DCG).',
+      risk: 'critical',
+    };
+  }
+
+  // HITL desktop control intents
+  if (/(открой|запусти|launch|start).*(блокнот|notepad)/i.test(lower)) {
+    return {
+      action: 'launch',
+      command: 'Start-Process notepad',
+      reason: 'Запуск Блокнота Windows (требует подтверждения HITL).',
+      risk: 'medium',
+    };
+  }
+  if (/(открой|запусти|launch|start).*(калькулятор|calc)/i.test(lower)) {
+    return {
+      action: 'launch',
+      command: 'Start-Process calc',
+      reason: 'Запуск Калькулятора Windows (требует подтверждения HITL).',
+      risk: 'medium',
+    };
+  }
+  if (/(открой|запусти|launch|start).*(проводник|explorer)/i.test(lower)) {
+    return {
+      action: 'launch',
+      command: 'Start-Process explorer',
+      reason: 'Открытие Проводника Windows (требует подтверждения HITL).',
+      risk: 'medium',
+    };
+  }
+  if (/(открой|запусти|launch|start).*(терминал|powershell|cmd)/i.test(lower)) {
+    return {
+      action: 'launch',
+      command: 'Start-Process wt',
+      reason: 'Запуск Windows Terminal (требует подтверждения HITL).',
+      risk: 'medium',
+    };
+  }
+  if (/(открой|запусти|launch|start).*(vs\s*code|vscode|код)/i.test(lower)) {
+    return {
+      action: 'launch',
+      command: 'Start-Process code',
+      reason: 'Запуск Visual Studio Code (требует подтверждения HITL).',
+      risk: 'medium',
+    };
+  }
+  if (/(установи|скопируй|запиши).*(буфер|clipboard)/i.test(lower)) {
+    const quoted = prompt.match(/["«](.+?)["»]/)?.[1] || 'OmniAgents test';
+    return {
+      action: 'clipboard',
+      command: `Set-Clipboard -Value '${sanitizePsSingleQuoted(quoted)}'`,
+      reason: 'Запись текста в буфер обмена (требует подтверждения HITL).',
+      risk: 'medium',
+    };
+  }
+
+  // Safe read-only telemetry intents (check OS/system summary before generic RAM/memory keyword)
+  if (/(систем|windows|верси|uptime|желез|характер|сводка по ос|\bos\b|компьют|хост)/i.test(lower)) {
+    return {
+      action: 'inspect',
+      command: 'Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, LastBootUpTime, FreePhysicalMemory, TotalVisibleMemorySize',
+      reason: 'Сводка по ОС, памяти и времени работы.',
+      risk: 'low',
+    };
+  }
+  if (/(процесс|process|cpu|памят|ram|нагрузк|тормоз|топ)/i.test(lower)) {
+    return {
+      action: 'inspect',
+      command: 'Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 8 Name, Id, CPU, WorkingSet64',
+      reason: 'Топ-8 процессов по использованию памяти.',
+      risk: 'low',
+    };
+  }
+  if (/(диск|место|свободн|volume|disk|storage|ssd|hdd)/i.test(lower)) {
+    return {
+      action: 'inspect',
+      command: 'Get-Volume | Select-Object DriveLetter, FileSystemLabel, SizeRemaining, Size',
+      reason: 'Проверка свободного места на дисках и разделах.',
+      risk: 'low',
+    };
+  }
+  if (/(сеть|network|ip|интернет|адаптер|порт|адрес)/i.test(lower)) {
+    return {
+      action: 'inspect',
+      command: 'Get-NetIPAddress -AddressFamily IPv4 | Select-Object InterfaceAlias, IPAddress',
+      reason: 'Проверка сетевых интерфейсов и IPv4-адресов.',
+      risk: 'low',
+    };
+  }
+  if (/(служб|сервис|service|демон)/i.test(lower)) {
+    return {
+      action: 'inspect',
+      command: "Get-Service | Where-Object Status -eq 'Running' | Select-Object -First 12 Name, DisplayName, Status",
+      reason: 'Список активных системных служб.',
+      risk: 'low',
+    };
+  }
+  if (/(буфер|clipboard)/i.test(lower)) {
+    return {
+      action: 'inspect',
+      command: 'Get-Clipboard',
+      reason: 'Чтение текущего содержимого буфера обмена.',
+      risk: 'low',
+    };
+  }
+  if (/(файл|папк|каталог|dir|ls|проект)/i.test(lower)) {
+    return {
+      action: 'inspect',
+      command: 'Get-ChildItem | Select-Object -First 15 Name, Length, LastWriteTime',
+      reason: 'Список файлов в рабочем каталоге.',
+      risk: 'low',
+    };
+  }
+  if (/(git|коммит|ветк|diff|изменен)/i.test(lower)) {
+    return {
+      action: 'inspect',
+      command: 'git status --short',
+      reason: 'Проверка статуса Git-репозитория.',
+      risk: 'low',
+    };
+  }
+  if (/(время|дата|date|час)/i.test(lower)) {
+    return {
+      action: 'inspect',
+      command: 'Get-Date',
+      reason: 'Текущая дата и время системы.',
+      risk: 'low',
+    };
+  }
+  if (/(кто я|пользователь|whoami|hostname)/i.test(lower)) {
+    return {
+      action: 'inspect',
+      command: 'whoami',
+      reason: 'Проверка текущего пользователя и узла.',
+      risk: 'low',
+    };
+  }
+
+  return {
+    action: 'inspect',
+    command: 'Get-ChildItem | Select-Object -First 12 Name, Length, LastWriteTime',
+    reason: 'Безопасный обзор рабочей папки (локальная модель не подключена — применён авто-план).',
+    risk: 'low',
+  };
 }

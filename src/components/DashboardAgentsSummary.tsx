@@ -58,6 +58,7 @@ export const DashboardAgentsSummary: React.FC<DashboardAgentsSummaryProps> = ({
   const [totalCodersCount, setTotalCodersCount] = useState<number>(6);
   const [worktreesCount, setWorktreesCount] = useState<number>(0);
   const [syncingAllCoders, setSyncingAllCoders] = useState(false);
+  const [winSummary, setWinSummary] = useState<{ onlineNodes: number; executed: number; ramPct: number } | null>(null);
 
   const bridge = useRemoteBridge({
     persona: 'antigravity_mobile',
@@ -76,12 +77,17 @@ export const DashboardAgentsSummary: React.FC<DashboardAgentsSummaryProps> = ({
   useEffect(() => {
     let cancelled = false;
     const loadConnectivity = async () => {
-      const [codersRes, wtRes] = await Promise.allSettled([
+      const [codersRes, wtRes, winRes] = await Promise.allSettled([
         apiGet<{
           ok: boolean;
           configs?: Array<{ coder: string; existsInWorkspace?: boolean; alreadyConfigured?: boolean }>;
         }>('/api/coders/status'),
         apiGet<{ ok: boolean; worktrees?: Array<{ slug: string }> }>('/api/worktrees'),
+        apiGet<{
+          ok: boolean;
+          stats?: { onlineNodes: number; executed: number };
+          host?: { ramUsagePct: number };
+        }>('/api/windows-agent/state'),
       ]);
       if (cancelled) return;
       if (codersRes.status === 'fulfilled' && Array.isArray(codersRes.value.configs)) {
@@ -91,6 +97,13 @@ export const DashboardAgentsSummary: React.FC<DashboardAgentsSummaryProps> = ({
       }
       if (wtRes.status === 'fulfilled' && Array.isArray(wtRes.value.worktrees)) {
         setWorktreesCount(wtRes.value.worktrees.length);
+      }
+      if (winRes.status === 'fulfilled' && winRes.value.stats && winRes.value.host) {
+        setWinSummary({
+          onlineNodes: winRes.value.stats.onlineNodes,
+          executed: winRes.value.stats.executed,
+          ramPct: winRes.value.host.ramUsagePct,
+        });
       }
     };
     void loadConnectivity();
@@ -277,6 +290,14 @@ export const DashboardAgentsSummary: React.FC<DashboardAgentsSummaryProps> = ({
             )}
             <span aria-hidden="true">·</span>
             <span className="whitespace-nowrap">{pendingApprovals.length} HITL</span>
+            {winSummary && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="whitespace-nowrap text-sky-600 dark:text-sky-400">
+                  Win:{winSummary.onlineNodes > 0 ? `${winSummary.onlineNodes} on` : `хост`} · RAM {winSummary.ramPct}%
+                </span>
+              </>
+            )}
           </div>
         </div>
 

@@ -141,6 +141,36 @@ export const GlobalCommandPalette: React.FC<Props> = ({
         },
       },
       {
+        id: 'op-win-top-processes',
+        group: 'Операции (1 клик)',
+        title: 'Windows-агент: Топ процессов по памяти (ALLOW)',
+        subtitle: 'Отправить безопасную проверку процессов в консоль Win-ПК / хост-телеметрию',
+        keywords: 'windows win процесс ram память локальная модель powershell',
+        keepOpen: true,
+        onExecute: async () => {
+          setActionStatus('Запрос процессов через Windows-агент…');
+          try {
+            const res = await apiPost<{ task: { status: string; verdict: string; durationMs?: number } }>(
+              '/api/windows-agent/dispatch',
+              { prompt: 'Покажи топ процессов по памяти', backend: 'ollama' },
+            );
+            setActionStatus(`[${res.task.verdict.toUpperCase()}] ${res.task.status} (${res.task.durationMs ?? 0} мс).`);
+          } catch (err) {
+            setActionStatus(`Ошибка: ${(err as Error).message}`);
+          }
+        },
+      },
+      {
+        id: 'op-win-open-cockpit',
+        group: 'Операции (1 клик)',
+        title: 'Открыть пульт управления Windows и локальной LLM',
+        subtitle: 'Перейти в раздел «Удалённый Mobile» с консолью Win-ПК и скриптом .ps1',
+        keywords: 'windows ps1 ollama lm studio пульт локальная модель',
+        onExecute: () => {
+          onNavigateTab('mobile');
+        },
+      },
+      {
         id: 'op-omniroute-failover',
         group: 'Операции (1 клик)',
         title: 'Тест 429 Failover (встроенный роутер)',
