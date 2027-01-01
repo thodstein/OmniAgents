@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BookCheck, Box, Download, Dumbbell, Film, Presentation, Save, ShieldCheck, Trash2 } from 'lucide-react';
+import { BookCheck, Box, Check, Copy, Download, Dumbbell, Film, Presentation, Save, ShieldCheck, Trash2 } from 'lucide-react';
 import { apiGet, apiPost } from '../api/client';
 import { ExplainDisclosure } from './ExplainDisclosure';
 import { AllSportsStudioView } from './AllSportsStudioView';
@@ -126,6 +126,11 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
   }) | null>(null);
   const [videoFile, setVideoFile] = useState('scrcpy_android_crash.mp4');
   const [videoCodec, setVideoCodec] = useState<'h264_nvenc' | 'hevc_nvenc'>('h264_nvenc');
+  const [videoResolution, setVideoResolution] = useState<'1280x720' | '1920x1080' | '3840x2160'>('1920x1080');
+  const [videoCrf, setVideoCrf] = useState(21);
+  const [ebuR128, setEbuR128] = useState(true);
+  const [sheetGrid, setSheetGrid] = useState<'2x2' | '4x2'>('4x2');
+  const [ffmpegCopied, setFfmpegCopied] = useState(false);
   const [ffmpegPlan, setFfmpegPlan] = useState<(Omit<FfmpegDryRunPlan, 'contactSheetFrames'> & {
     hostAvailable?: boolean;
     ffmpegVersion?: string;
@@ -332,8 +337,27 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
   };
 
   const handleFfmpegDryRun = async () => {
-    const res = await apiPost<NonNullable<typeof ffmpegPlan>>('/api/media/ffmpeg-dryrun', { inputFile: videoFile, codec: videoCodec });
+    const res = await apiPost<NonNullable<typeof ffmpegPlan>>('/api/media/ffmpeg-dryrun', {
+      inputFile: videoFile,
+      codec: videoCodec,
+      resolution: videoResolution,
+      crf: videoCrf,
+      ebuR128,
+      sheetGrid,
+    });
     setFfmpegPlan(res);
+  };
+
+  const handleDownloadFfmpegScript = () => {
+    if (!ffmpegPlan) return;
+    const script = `#!/usr/bin/env bash\nset -euo pipefail\nmkdir -p out\n${ffmpegPlan.dryRunCommand}\n`;
+    const blob = new Blob([script], { type: 'text/x-shellscript;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `omni-ffmpeg-${videoFile.replace(/[^a-zA-Z0-9_-]/g, '_')}.sh`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const currentSlide = deckData?.deck.slides[activeSlideIdx];
@@ -1065,8 +1089,40 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
               </div>
             </div>
           ) : (
-            <div className="p-5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-center text-xs text-slate-500">
-              Выберите процедурный пресет или загрузите .glb файл и нажмите «Разбор GLB + 6 ракурсов» для бинарного парсинга glTF 2.0 и ортографических проекций.
+            <div className="space-y-2.5 text-xs">
+              <div className="grid grid-cols-2 gap-2">
+                {(
+                  [
+                    { id: 'omni_drone' as const, name: 'omni_drone.glb', desc: 'Квадрокоптер · 4 луча · рама' },
+                    { id: 'icosa_core' as const, name: 'icosa_core.glb', desc: 'Икосаэдрическое ядро · симметрия' },
+                    { id: 'servo_arm' as const, name: 'servo_arm.glb', desc: 'Сервопривод · 2 плеча · шарнир' },
+                    { id: 'terrain_grid' as const, name: 'terrain_grid.glb', desc: 'Сетка рельефа · топология' },
+                  ]
+                ).map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => {
+                      setMeshPreset(preset.id);
+                      setUploadedGlbB64(null);
+                      setAssetName(preset.name);
+                      void handleAnalyze3d(preset.id);
+                    }}
+                    className={`text-left p-3 rounded-lg border transition-colors ${
+                      meshPreset === preset.id
+                        ? 'border-blue-500 bg-blue-50/50 dark:bg-blue-950/20'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F17] hover:border-blue-400'
+                    }`}
+                  >
+                    <div className="font-mono font-semibold text-slate-900 dark:text-slate-100">{preset.name}</div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{preset.desc}</div>
+                  </button>
+                ))}
+              </div>
+              <div className="p-2.5 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 text-[11px] font-mono text-slate-500 flex flex-wrap items-center justify-between gap-2">
+                <span>6 проекций: Front · Top · Side · Back · Bottom · Iso</span>
+                <span className="text-blue-600 dark:text-blue-400">glTF 2.0 + meshopt</span>
+              </div>
             </div>
           )}
         </div>
@@ -1134,6 +1190,58 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
             </button>
           </div>
 
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-2.5 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 text-[11px]">
+            <label className="space-y-1">
+              <span className="text-slate-500 block">Разрешение</span>
+              <select
+                aria-label="Целевое разрешение видео"
+                value={videoResolution}
+                onChange={(e) => setVideoResolution(e.target.value as '1280x720' | '1920x1080' | '3840x2160')}
+                className="w-full px-2 py-1 rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 font-mono text-slate-900 dark:text-slate-100"
+              >
+                <option value="1280x720">720p</option>
+                <option value="1920x1080">1080p</option>
+                <option value="3840x2160">4K</option>
+              </select>
+            </label>
+            <label className="space-y-1">
+              <span className="text-slate-500 flex justify-between font-mono">
+                <span>CQ/CRF</span>
+                <span className="text-slate-900 dark:text-slate-100 font-semibold">{videoCrf}</span>
+              </span>
+              <input
+                aria-label="Качество CRF для FFmpeg"
+                type="range"
+                min={16}
+                max={32}
+                value={videoCrf}
+                onChange={(e) => setVideoCrf(Number(e.target.value))}
+                className="w-full accent-emerald-600 mt-1"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-slate-500 block">Contact-Sheet</span>
+              <select
+                aria-label="Сетка раскадровки Contact-Sheet"
+                value={sheetGrid}
+                onChange={(e) => setSheetGrid(e.target.value as '2x2' | '4x2')}
+                className="w-full px-2 py-1 rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 font-mono text-slate-900 dark:text-slate-100"
+              >
+                <option value="2x2">2x2 (4 кадра)</option>
+                <option value="4x2">4x2 (8 кадров)</option>
+              </select>
+            </label>
+            <label className="flex items-center gap-1.5 pt-4 cursor-pointer text-slate-700 dark:text-slate-300">
+              <input
+                type="checkbox"
+                checked={ebuR128}
+                onChange={(e) => setEbuR128(e.target.checked)}
+                className="rounded accent-emerald-600"
+              />
+              <span className="font-mono">EBU R128</span>
+            </label>
+          </div>
+
           {ffmpegPlan ? (
             <div className="space-y-2.5 text-xs">
               {ffmpegPlan.ffmpegVersion && (
@@ -1150,10 +1258,25 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
                   )}
                 </div>
               )}
-              <pre className="p-2.5 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 font-mono text-[11px] overflow-x-auto text-slate-800 dark:text-slate-200">
-                {ffmpegPlan.dryRunCommand}
-              </pre>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-mono text-slate-500">
+                    Кадров: {ffmpegPlan.contactSheetFrames.length} · VRAM: ~{ffmpegPlan.estimatedVramMb} МБ
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleDownloadFfmpegScript}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <Download className="w-3 h-3" />
+                    Скачать .sh
+                  </button>
+                </div>
+                <pre className="p-2.5 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 font-mono text-[11px] overflow-x-auto text-slate-800 dark:text-slate-200 whitespace-pre-wrap">
+                  {ffmpegPlan.dryRunCommand}
+                </pre>
+              </div>
+              <div className={`grid gap-2 ${ffmpegPlan.contactSheetFrames.length > 4 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2'}`}>
                 {ffmpegPlan.contactSheetFrames.map((fr) => (
                   <div key={fr.timecode} className="p-2 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-1">
                     {fr.pngDataUrl && (
@@ -1165,11 +1288,39 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
                 ))}
               </div>
             </div>
-          ) : (
-            <div className="p-5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-center text-xs text-slate-500">
-              Сформируйте безопасный FFmpeg NVENC dryRun-план и раскадровку Contact-Sheets с таймкодами.
-            </div>
-          )}
+          ) : (() => {
+            const safeOut = videoFile.replace(/\.[^.]+$/, '') + `_${videoResolution}_${videoCodec}.mp4`;
+            const previewCmd = [
+              `ffmpeg -y -i "${videoFile}"`,
+              `-vf "scale=${videoResolution.replace('x', ':')}:flags=lanczos"`,
+              `-c:v ${videoCodec} -cq ${videoCrf} -preset p5`,
+              ebuR128 ? '-af "loudnorm=I=-14:TP=-1.5:LRA=11" -c:a aac -b:a 192k' : '-c:a copy',
+              `"out/${safeOut}"`,
+            ].join(' ');
+            const sheetCmd = `ffmpeg -i "${videoFile}" -vf "fps=1/5,scale=320:-1,tile=${sheetGrid}" "out/${videoFile.replace(/\.[^.]+$/, '')}_sheet.png"`;
+            return (
+              <div className="space-y-2 text-[11px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">Предпросмотр dryRun-команды (до запуска)</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(`${previewCmd}\n${sheetCmd}`);
+                      setFfmpegCopied(true);
+                      window.setTimeout(() => setFfmpegCopied(false), 1800);
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    {ffmpegCopied ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                    {ffmpegCopied ? 'Скопировано' : 'Копировать'}
+                  </button>
+                </div>
+                <pre className="p-2.5 rounded bg-slate-950 text-emerald-300 font-mono overflow-x-auto whitespace-pre-wrap leading-relaxed">
+                  {previewCmd}{'\n'}{sheetCmd}
+                </pre>
+              </div>
+            );
+          })()}
         </div>
       </section>
       )}

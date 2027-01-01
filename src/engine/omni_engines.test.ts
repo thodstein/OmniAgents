@@ -3642,6 +3642,64 @@ test('Test 51: Live Windows Agent Runtime — Deterministic Planner, Host Teleme
   }
 });
 
+test('Test 52: All 78/78 Donors Real Code Integration, 20/20 Valid Unified-Diff Patches & 13 Specialized Donor Engines', async () => {
+  const cat = await import('./catalog');
+  const lr = await import('./live_runtime');
+  const di = await import('./donor_integrations');
+
+  const root = process.cwd();
+  const cov = lr.getDonorGlueCoverage(root, cat.INITIAL_DONOR_TOOLS);
+  assert.equal(cov.totalDonors, 78, 'expected 78 catalog donors');
+  assert.equal(cov.ciOrGpuOnlyCount, 0, `unexpected ci_or_gpu_only donors: ${cov.rows.filter((r) => r.tier === 'ci_or_gpu_only').map((r) => r.id).join(',')}`);
+  assert.equal(cov.activeGluedCount, 78, 'expected all 78 donors actively integrated');
+  assert.equal(cov.sourceVerifiedCount, 78, `missing source files: ${cov.rows.filter((r) => !r.sourceExists).map((r) => `${r.id}:${r.sourcePath}`).join(',')}`);
+  assert.equal(cov.diffOverlayReadyCount, 20, 'expected all 20 patch overlays to be valid unified diffs');
+
+  for (const id of [
+    'mise',
+    'tracey',
+    'doc-parsers-rust',
+    'insta',
+    'truck',
+    'dssim',
+    'xcap',
+    'uiautomation-rs',
+    'scrcpy',
+    'flutter-device-agent',
+    'maestro',
+    'whisper-cpp',
+    'sherpa-onnx',
+  ]) {
+    const res = di.runSpecializedDonorEngine(root, id);
+    assert.ok(res, `specialized engine missing for ${id}`);
+    assert.equal(res!.ok, true, `specialized engine failed for ${id}: ${JSON.stringify(res!.result)}`);
+  }
+
+  const pFrank = await lr.runAnyDonorIntegrationProbe(root, cat.INITIAL_DONOR_TOOLS, 'claude-code-router');
+  assert.equal(pFrank.ok, true);
+  assert.equal(pFrank.mode, 'frankenstein');
+  const pSpec = await lr.runAnyDonorIntegrationProbe(root, cat.INITIAL_DONOR_TOOLS, 'truck');
+  assert.equal(pSpec.ok, true);
+  assert.equal(pSpec.mode, 'specialized');
+  const pSrc = await lr.runAnyDonorIntegrationProbe(root, cat.INITIAL_DONOR_TOOLS, 'git-worktree-harness');
+  assert.equal(pSrc.ok, true);
+  assert.equal(pSrc.mode, 'source');
+
+  const fakePdf = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Page >> endobj\nBT (Hello OmniAgents) Tj ET\n%%EOF');
+  const pdfParsed = di.parseOfflineDocumentBuffer(fakePdf, 'test.pdf');
+  assert.equal(pdfParsed.format, 'pdf');
+  assert.ok(pdfParsed.preview.includes('Hello OmniAgents'));
+  const same = di.computeDssimPerceptual(new Uint8Array([10, 50, 120, 200]), new Uint8Array([10, 50, 120, 200]));
+  assert.equal(same.dssim, 0);
+  const diff = di.computeDssimPerceptual(new Uint8Array([10, 50, 120, 200]), new Uint8Array([250, 10, 240, 20]));
+  assert.ok(diff.dssim > 0.2);
+
+  const lock = di.parseToolsLockToml(root);
+  assert.equal(lock.totalTools, 78);
+  assert.equal(lock.duplicateIds.length, 0);
+  assert.equal(lock.missingFields.length, 0);
+});
+
 
 
 

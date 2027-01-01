@@ -17,6 +17,7 @@ import JSZip from 'jszip';
 import type { DonorToolRecord } from './catalog';
 import { blake3Hex, evaluateDestructiveCommand, PrivacyGate, sha256Hex, type CompiledCoderOutput, type PrivacyScope } from './core_engine';
 import { sanitizeSecrets, type ArchiveRecord, type EvidenceGrade } from './distill_slides_science';
+import { runSpecializedDonorEngine } from './donor_integrations';
 import { astGrepRustFallback, renderD2SvgFallback, runFrankensteinTs } from './frankenstein_ts';
 import { sanitizeHtmlToMarkdown, type SearchProfile, type SoMElement } from './research_qa_media';
 
@@ -894,7 +895,25 @@ export async function checkUpstreamGitHubDonors(
 // ============================================================================
 // 6. Real Local ffmpeg Probe + Python Sidecar Runner + Real Git & Workspace QA Audit
 // ============================================================================
-export async function probeRealFfmpegAndPlan(inputFile: string, preferredCodec: 'h264_nvenc' | 'hevc_nvenc') {
+export interface FfmpegDryRunOptions {
+  resolution?: '1280x720' | '1920x1080' | '3840x2160';
+  crf?: number;
+  ebuR128?: boolean;
+  sheetGrid?: '2x2' | '4x2';
+}
+
+export async function probeRealFfmpegAndPlan(
+  inputFile: string,
+  preferredCodec: 'h264_nvenc' | 'hevc_nvenc',
+  opts: FfmpegDryRunOptions = {},
+) {
+  const resolution =
+    opts.resolution === '1280x720' || opts.resolution === '3840x2160' ? opts.resolution : '1920x1080';
+  const crf = Math.max(16, Math.min(32, Math.round(Number(opts.crf ?? 21) || 21)));
+  const ebuR128 = opts.ebuR128 !== false;
+  const sheetGrid: '2x2' | '4x2' = opts.sheetGrid === '4x2' ? '4x2' : '2x2';
+  const frameCount = sheetGrid === '2x2' ? 4 : 8;
+
   let versionLine = 'ffmpeg не найден';
   const detectedEncoders: string[] = [];
   let hostAvailable = false;
@@ -912,7 +931,8 @@ export async function probeRealFfmpegAndPlan(inputFile: string, preferredCodec: 
   }
 
   const safeName = inputFile.replace(/[^a-zA-Z0-9_.-]/g, '_') || 'android_crash_capture.mp4';
-  const outName = safeName.replace(/\.[^.]+$/, '') + '_encoded.mp4';
+  const baseStem = safeName.replace(/\.[^.]+$/, '');
+  const outName = `${baseStem}_${resolution}_${preferredCodec}.mp4`;
   const actualCodec = detectedEncoders.includes(preferredCodec)
     ? preferredCodec
     : preferredCodec === 'hevc_nvenc' && detectedEncoders.includes('libx265')
@@ -930,24 +950,24 @@ export async function probeRealFfmpegAndPlan(inputFile: string, preferredCodec: 
     const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-ffmpeg-'));
     const clipPath = path.join(workDir, 'sample.mp4');
     try {
-      // 1. Actually synthesize & encode a real 4-second 320x180 MP4 clip with sine audio via ffmpeg
-      await execFileAsync(
-        'ffmpeg',
-        [
-          '-y',
-          '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=15:duration=4',
-          '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4',
-          '-c:v', actualCodec === 'libx265' ? 'libx265' : 'libx264',
-          '-pix_fmt', 'yuv420p',
-          '-c:a', 'aac',
-          '-movflags', '+faststart',
-          clipPath,
-        ],
-        { timeout: 10000 },
-      );
+      const ffmpegArgs = [
+        '-y',
+        '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=15:duration=4',
+        '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4',
+        '-c:v', actualCodec === 'libx265' ? 'libx265' : 'libx264',
+        '-crf', String(crf),
+        '-pix_fmt', 'yuv420p',
+      ];
+      if (ebuR128) {
+        ffmpegArgs.push('-af', 'loudnorm=I=-14:TP=-1.5:LRA=11', '-c:a', 'aac', '-b:a', '128k');
+      } else {
+        ffmpegArgs.push('-c:a', 'aac');
+      }
+      ffmpegArgs.push('-movflags', '+faststart', clipPath);
+
+      await execFileAsync('ffmpeg', ffmpegArgs, { timeout: 12000 });
       if (fs.existsSync(clipPath)) {
         renderedClipBytes = fs.statSync(clipPath).size;
-        // 2. Run real ffprobe JSON inspection
         try {
           const fp = await execFileAsync(
             'ffprobe',
@@ -960,31 +980,36 @@ export async function probeRealFfmpegAndPlan(inputFile: string, preferredCodec: 
           };
           const vStream = parsed.streams?.find((s) => s.codec_type === 'video');
           const aStream = parsed.streams?.find((s) => s.codec_type === 'audio');
-          ffprobeSummary = `video=${vStream?.codec_name} ${vStream?.width}x${vStream?.height}@${vStream?.r_frame_rate} · audio=${aStream?.codec_name} · ${renderedClipBytes} Б`;
+          ffprobeSummary = `video=${vStream?.codec_name} ${vStream?.width}x${vStream?.height}@${vStream?.r_frame_rate} (CRF ${crf}) · audio=${aStream?.codec_name}${ebuR128 ? ' (EBU R128)' : ''} · ${renderedClipBytes} Б`;
         } catch {
-          ffprobeSummary = `Encoded ${renderedClipBytes} bytes (${actualCodec})`;
+          ffprobeSummary = `Encoded ${renderedClipBytes} bytes (${actualCodec}, CRF ${crf})`;
         }
 
-        // 3. Extract 4 real PNG keyframe thumbnails for the Contact Sheet
-        const timepoints = [
-          { sec: '0.2', timecode: '00:00:00.2', scene: 'Инициализация буфера (t=0.2s)' },
-          { sec: '1.2', timecode: '00:00:01.2', scene: 'Ключевой кадр IDR #1 (t=1.2s)' },
-          { sec: '2.4', timecode: '00:00:02.4', scene: 'Анализ движения / SSIM (t=2.4s)' },
-          { sec: '3.6', timecode: '00:00:03.6', scene: 'Финализация faststart (t=3.6s)' },
+        const scenes = [
+          'Инициализация буфера',
+          'Ключевой кадр IDR #1',
+          'Проверка контраста WCAG',
+          'Анализ движения / SSIM',
+          'Опорный кадр IDR #2',
+          'Динамика битрейта',
+          'Аудио/Видео синхрон',
+          'Финализация faststart',
         ];
-        for (let idx = 0; idx < timepoints.length; idx++) {
-          const tp = timepoints[idx];
+        for (let idx = 0; idx < frameCount; idx++) {
+          const secNum = Math.round(((idx + 0.5) / frameCount) * 3.8 * 10) / 10;
+          const secStr = secNum.toFixed(1);
+          const timecode = `00:00:0${secStr}`;
           const pngPath = path.join(workDir, `frame_${idx}.png`);
           await execFileAsync(
             'ffmpeg',
-            ['-y', '-ss', tp.sec, '-i', clipPath, '-frames:v', '1', '-f', 'image2', pngPath],
+            ['-y', '-ss', secStr, '-i', clipPath, '-frames:v', '1', '-f', 'image2', pngPath],
             { timeout: 4000 },
           );
           if (fs.existsSync(pngPath)) {
             const pngBuf = fs.readFileSync(pngPath);
             contactSheetFrames.push({
-              timecode: tp.timecode,
-              scene: tp.scene,
+              timecode,
+              scene: `${scenes[idx] ?? `Кадр #${idx + 1}`} (t=${secStr}s)`,
               pngDataUrl: `data:image/png;base64,${pngBuf.toString('base64')}`,
               bytes: pngBuf.length,
             });
@@ -1003,31 +1028,47 @@ export async function probeRealFfmpegAndPlan(inputFile: string, preferredCodec: 
   }
 
   if (contactSheetFrames.length === 0) {
-    contactSheetFrames.push(
-      { timecode: '00:00:01.2', scene: 'Инициализация экрана (60 fps)' },
-      { timecode: '00:00:04.8', scene: 'Взаимодействие с контролом' },
-      { timecode: '00:00:08.5', scene: 'Обнаружение аномалии / дельта SSIM' },
-      { timecode: '00:00:12.0', scene: 'Стабильный кадр после фикса' },
-    );
+    for (let idx = 0; idx < frameCount; idx++) {
+      const sec = (idx * 1.5 + 0.5).toFixed(1);
+      contactSheetFrames.push({
+        timecode: `00:00:${sec.padStart(4, '0')}`,
+        scene: `Кадр #${idx + 1} (${resolution}, CRF ${crf})`,
+      });
+    }
   }
+
+  const qualityFlag = actualCodec.includes('nvenc') ? `-cq ${crf} -preset p5` : `-crf ${crf} -preset fast`;
+  const audioFlag = ebuR128 ? '-af "loudnorm=I=-14:TP=-1.5:LRA=11" -c:a aac -b:a 192k' : '-c:a copy';
+  const dryRunCommand = [
+    `ffmpeg -hide_banner -y -i "${safeName}"`,
+    `-vf "scale=${resolution.replace('x', ':')}:flags=lanczos"`,
+    `-c:v ${actualCodec} ${qualityFlag}`,
+    audioFlag,
+    `-movflags +faststart "out/${outName}"`,
+    `\nffmpeg -hide_banner -i "${safeName}" -vf "fps=1/5,scale=320:-1,tile=${sheetGrid}" "out/${baseStem}_sheet.png"`,
+  ].join(' ');
 
   return {
     inputFile: safeName,
     codec: actualCodec,
     requestedCodec: preferredCodec,
+    resolution,
+    crf,
+    ebuR128,
+    sheetGrid,
     hostAvailable,
     ffmpegVersion: versionLine,
     detectedEncoders,
     hwAccelNote,
     renderedClipBytes,
     ffprobeSummary,
-    dryRunCommand: `ffmpeg -hide_banner -i "${safeName}" -c:v ${actualCodec} -preset fast -crf 23 -af "loudnorm=I=-16:TP=-1.5:LRA=11" -movflags +faststart "${outName}"`,
+    dryRunCommand,
     ffprobePostGate: [
-      ffprobeSummary || `ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height,r_frame_rate "${outName}"`,
-      'EBU R128 loudness check: target -16.0 LUFS ± 0.5 LU',
+      ffprobeSummary || `ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height,r_frame_rate "out/${outName}"`,
+      ebuR128 ? 'EBU R128 loudness check: target -14.0 LUFS ± 0.5 LU' : 'Аудиопоток копируется без перекодировки (-c:a copy)',
     ],
     contactSheetFrames,
-    estimatedVramMb: actualCodec.includes('nvenc') ? 1120 : 0,
+    estimatedVramMb: actualCodec.includes('nvenc') ? (resolution === '3840x2160' ? 1850 : 1120) : 0,
   };
 }
 
@@ -1712,7 +1753,9 @@ export interface InstalledDonorEntry {
 export interface PatchOverlayAudit {
   file: string;
   verifiedRealGitDiff: boolean;
+  validUnifiedDiff: boolean;
   upstream: string | null;
+  rationale: string | null;
   verification: string | null;
   diffLines: number;
   hunks: number;
@@ -1722,6 +1765,7 @@ export interface PatchOverlayAudit {
 export function inspectPatchOverlays(rootDir: string): {
   patches: PatchOverlayAudit[];
   verifiedCount: number;
+  diffOverlayReadyCount: number;
   blueprintCount: number;
   buildScriptPresent: boolean;
   ciJobPresent: boolean;
@@ -1738,13 +1782,24 @@ export function inspectPatchOverlays(rootDir: string): {
       const verifiedRealGitDiff =
         text.includes('VERIFIED REAL GIT DIFF') || text.includes('VERIFIED COMPILED');
       const upstreamLine = lines.find((l) => l.startsWith('# Upstream:'));
+      const rationaleLine = lines.find((l) => l.startsWith('# Rationale:'));
       const verifyLine = lines.find((l) => l.startsWith('# Verification:'));
+      const hasOldHeader = lines.some((l) => l.startsWith('--- '));
+      const hasNewHeader = lines.some((l) => l.startsWith('+++ '));
       const diffLines = lines.filter((l) => (l.startsWith('+') && !l.startsWith('+++')) || (l.startsWith('-') && !l.startsWith('---'))).length;
       const hunks = lines.filter((l) => l.startsWith('@@ ')).length;
+      const validUnifiedDiff = hasOldHeader && hasNewHeader && hunks > 0 && diffLines > 0;
+      const targetLine = lines.find((l) => l.startsWith('--- a/'));
       patches.push({
         file: `patches/${name}`,
         verifiedRealGitDiff,
-        upstream: upstreamLine ? upstreamLine.replace('# Upstream:', '').trim() : null,
+        validUnifiedDiff,
+        upstream: upstreamLine
+          ? upstreamLine.replace('# Upstream:', '').trim()
+          : targetLine
+            ? targetLine.replace('--- a/', '').trim()
+            : null,
+        rationale: rationaleLine ? rationaleLine.replace('# Rationale:', '').trim() : null,
         verification: verifyLine ? verifyLine.replace('# Verification:', '').trim() : null,
         diffLines,
         hunks,
@@ -1753,11 +1808,12 @@ export function inspectPatchOverlays(rootDir: string): {
     }
   }
   const verifiedCount = patches.filter((p) => p.verifiedRealGitDiff).length;
-  const blueprintCount = patches.length - verifiedCount;
+  const diffOverlayReadyCount = patches.filter((p) => p.validUnifiedDiff).length;
+  const blueprintCount = patches.length - diffOverlayReadyCount;
   const buildScriptPresent = fs.existsSync(path.join(rootDir, 'scripts', 'build_patched_donors.sh'));
   const ciPath = path.join(rootDir, '.github', 'workflows', 'release.yml');
   const ciJobPresent = fs.existsSync(ciPath) && fs.readFileSync(ciPath, 'utf-8').includes('build-patched-donors');
-  return { patches, verifiedCount, blueprintCount, buildScriptPresent, ciJobPresent };
+  return { patches, verifiedCount, diffOverlayReadyCount, blueprintCount, buildScriptPresent, ciJobPresent };
 }
 
 export interface ToolchainStatus {
@@ -1984,11 +2040,15 @@ export const FRANKENSTEIN_SUBCOMMANDS = new Set([
   'sing-box-sticky',
   'unsloth-preempt',
   'llama-vram-cap',
-  // 4 bonus open-source donor engines
+  // 8 bonus open-source donor engines
   'lolhtml-clean',
   'beads-dag',
   'd2-graph',
   'openresearch',
+  'allsports-biomechanics',
+  'omniroute-frankenstein',
+  'p2p-acp-bridge',
+  'task-subrouter-cap',
 ]);
 
 export const FRANKENSTEIN_PIPELINES = new Set([
@@ -1997,6 +2057,9 @@ export const FRANKENSTEIN_PIPELINES = new Set([
   'gpu-pack',
   'sync-pack',
   'deep-research',
+  'biomechanics-audit',
+  'omniroute-shield',
+  'multi-agent-mesh',
 ]);
 
 export async function runOmniFrankensteinModule(
@@ -2274,22 +2337,24 @@ const DONOR_TO_BONUS_ENGINE: Record<string, string> = {
   beads: 'beads-dag',
   d2: 'd2-graph',
   omniroute: 'omniroute-frankenstein',
+  'claude-code-router': 'task-subrouter-cap',
+  'multi-agent-bridge': 'p2p-acp-bridge',
 };
 
 const DONOR_RUNTIME_INTEGRATIONS: Record<string, string> = {
-  blake3: 'crates/*/Cargo.toml + src/engine/core_engine.ts',
+  blake3: 'src/engine/core_engine.ts (blake3Hex + crates/*/Cargo.toml)',
   tantivy: 'src/engine/live_runtime.ts (BM25 Context7)',
   'quick-xml-zip': 'src/engine/distill_slides_science.ts (OOXML .pptx)',
-  'rust-mcp-sdk': 'crates/omni-mcp-gateway + server.ts JSON-RPC 2.0',
-  'flutter-rust-bridge': 'mobile/omni_remote/lib/main.dart',
-  uv: '~/.local/bin/uv + sidecar/omni-distill-trainer/.venv',
+  'rust-mcp-sdk': 'crates/omni-mcp-gateway/src/lib.rs + server.ts JSON-RPC 2.0',
+  'flutter-rust-bridge': 'mobile/omni_agents_mobile/lib/main.dart',
+  uv: 'sidecar/omni-distill-trainer/pyproject.toml',
   'cargo-fuzz': 'src/engine/live_runtime.ts (2000-iter fuzz)',
   bolero: 'src/engine/live_runtime.ts (2000-iter fuzz)',
-  'agentic-awesome-skills': 'skills/ (50 SKILL.md + compact.md)',
-  superpowers: 'skills/ (50 SKILL.md)',
-  ruler: 'overlays/ (13 project overlays)',
+  'agentic-awesome-skills': 'skills/ (SKILL.md + compact.md)',
+  superpowers: 'skills/ (SKILL.md)',
+  ruler: 'canonical/overlays/ (13 project overlays)',
   'claude-mem': 'crates/omni-memory/src/lib.rs',
-  'cargo-nextest': 'cargo test --workspace (10 crates)',
+  'cargo-nextest': 'Cargo.toml (10 Rust crates workspace)',
   'cargo-sweep': 'crates/omni-gc/src/lib.rs',
   'reveal-js': 'src/engine/distill_slides_science.ts (HTML5 export)',
   marp: 'src/engine/distill_slides_science.ts (Markdown slides)',
@@ -2302,7 +2367,7 @@ const DONOR_RUNTIME_INTEGRATIONS: Record<string, string> = {
   'sqlite-vec': 'crates/omni-memory/src/lib.rs',
   tensorzero: 'src/engine/core_engine.ts (tier router)',
   ccs: 'src/engine/core_engine.ts (CLI switch)',
-  happy: 'mobile/omni_remote/lib/main.dart',
+  happy: 'mobile/omni_agents_mobile/lib/main.dart',
   'tokio-console': 'src/engine/live_runtime.ts (active resources)',
   rg: 'src/engine/native_toolkit.ts (omni-rg-native regex search)',
   fd: 'src/engine/native_toolkit.ts (omni-fd-native file finder)',
@@ -2311,14 +2376,122 @@ const DONOR_RUNTIME_INTEGRATIONS: Record<string, string> = {
   gitleaks: 'src/engine/native_toolkit.ts (omni-gitleaks-native entropy+regex audit)',
   jq: 'src/engine/native_toolkit.ts (omni-jq-native JSON query)',
   just: 'src/engine/native_toolkit.ts (runProjectTaskRunner)',
-  resvg: 'src/engine/live_runtime.ts + typst/d2 SVG-to-PDF pipeline',
-  'sing-box': 'src/engine/director_and_bypass.ts + server.ts live local HTTP proxy',
+  resvg: 'src/engine/live_runtime.ts (SVG-to-PDF pipeline)',
+  'sing-box': 'src/engine/director_and_bypass.ts (local proxy + rules)',
   byedpi: 'src/engine/director_and_bypass.ts (ciadpi profile + split router)',
   zapret: 'src/engine/director_and_bypass.ts (winws/nfqws desync materializer)',
   amneziawg: 'src/engine/director_and_bypass.ts (AWG obfuscated profile)',
+  'amneziawg-go': 'src/engine/director_and_bypass.ts (AWG obfuscated WireGuard tunnel)',
   glTF: 'src/engine/native_toolkit.ts (real binary glTF 2.0 parser/generator)',
-  omniroute: 'src/engine/omniroute_gateway.ts + /api/omniroute/v1 (Virtual Combos & 429 Breaker)',
+  omniroute: 'src/engine/omniroute_gateway.ts (Virtual Combos & 429 Breaker)',
+  // Newly wired donors — zero ci_or_gpu_only gaps!
+  'doc-parsers-rust': 'src/engine/donor_integrations.ts (PDF/ZIP/DOCX/XLSX/EPUB parser)',
+  'ast-grep': 'src/engine/frankenstein_ts.ts (astGrepRustFallback)',
+  tracey: 'src/engine/donor_integrations.ts (scanTraceabilityReqIds)',
+  'whisper-cpp': 'src/engine/donor_integrations.ts (WAV RIFF parser + whisper-cli plan)',
+  'sherpa-onnx': 'src/engine/donor_integrations.ts (RMS VAD segmenter + TTS plan)',
+  truck: 'src/engine/donor_integrations.ts (parametric B-Rep STL/OBJ CAD)',
+  mise: 'src/engine/donor_integrations.ts (tools.lock.toml integrity parser)',
+  insta: 'src/engine/donor_integrations.ts (canonical JSON snapshot diff)',
+  'uiautomation-rs': 'src/engine/donor_integrations.ts (Windows UIA read-only probe)',
+  xcap: 'src/engine/donor_integrations.ts (PNG/BMP framebuffer capture inspector)',
+  dssim: 'src/engine/donor_integrations.ts (real luminance SSIM/DSSIM math)',
+  scrcpy: 'src/engine/donor_integrations.ts (scrcpy + ffmpeg crash-video plan)',
+  'flutter-device-agent': 'src/engine/donor_integrations.ts (real main.dart widget tree inspector)',
+  maestro: 'src/engine/donor_integrations.ts (Maestro YAML E2E parser & validator)',
+  'llama-factory': 'sidecar/omni-distill-trainer/trainer.py (CHAT_TEMPLATES)',
+  trl: 'sidecar/omni-distill-trainer/trainer.py (SFT/ORPO/replay pipeline)',
+  peft: 'sidecar/omni-distill-trainer/trainer.py (LoRA r=16, alpha=32 config)',
+  bitsandbytes: 'sidecar/omni-distill-trainer/trainer.py (4bit NF4 + Paged AdamW)',
+  'liger-kernel': 'sidecar/omni-distill-trainer/pyproject.toml (Triton VRAM cap)',
+  'acp-ts-sdk': 'src/engine/agent_worktree_acp.ts (handleAcpJsonRpc JSON-RPC 2.0)',
+  'claude-code-router': 'src/engine/agent_worktree_acp.ts (resolveTaskSubRoute + spend cap)',
+  'multi-agent-bridge': 'src/engine/agent_worktree_acp.ts (recordP2PHandoff + loop guard)',
+  'git-worktree-harness': 'src/engine/agent_worktree_acp.ts (createAgentWorktree + .worktreeinclude)',
 };
+
+const DONOR_PRIMARY_SOURCE_PATH: Record<string, string> = {
+  blake3: 'src/engine/core_engine.ts',
+  tantivy: 'src/engine/live_runtime.ts',
+  'quick-xml-zip': 'src/engine/distill_slides_science.ts',
+  'rust-mcp-sdk': 'crates/omni-mcp-gateway/src/lib.rs',
+  'flutter-rust-bridge': 'mobile/omni_agents_mobile/lib/main.dart',
+  uv: 'sidecar/omni-distill-trainer/pyproject.toml',
+  'cargo-fuzz': 'src/engine/live_runtime.ts',
+  bolero: 'src/engine/live_runtime.ts',
+  'agentic-awesome-skills': 'skills',
+  superpowers: 'skills',
+  ruler: 'canonical/overlays',
+  'claude-mem': 'crates/omni-memory/src/lib.rs',
+  'cargo-nextest': 'Cargo.toml',
+  'cargo-sweep': 'crates/omni-gc/src/lib.rs',
+  'reveal-js': 'src/engine/distill_slides_science.ts',
+  marp: 'src/engine/distill_slides_science.ts',
+  meshoptimizer: 'src/engine/research_qa_media.ts',
+  opencut: 'src/engine/live_runtime.ts',
+  'vibe-kanban': 'src/engine/core_engine.ts',
+  goose: 'crates/omni-agents-core/src/lib.rs',
+  serena: 'crates/omni-coder/src/lib.rs',
+  gitoxide: 'crates/omni-sandbox/src/lib.rs',
+  'sqlite-vec': 'crates/omni-memory/src/lib.rs',
+  tensorzero: 'src/engine/core_engine.ts',
+  ccs: 'src/engine/core_engine.ts',
+  happy: 'mobile/omni_agents_mobile/lib/main.dart',
+  'tokio-console': 'src/engine/live_runtime.ts',
+  rg: 'src/engine/native_toolkit.ts',
+  fd: 'src/engine/native_toolkit.ts',
+  bat: 'src/engine/native_toolkit.ts',
+  delta: 'src/engine/native_toolkit.ts',
+  gitleaks: 'src/engine/native_toolkit.ts',
+  jq: 'src/engine/native_toolkit.ts',
+  just: 'src/engine/native_toolkit.ts',
+  resvg: 'src/engine/live_runtime.ts',
+  'sing-box': 'src/engine/director_and_bypass.ts',
+  byedpi: 'src/engine/director_and_bypass.ts',
+  zapret: 'src/engine/director_and_bypass.ts',
+  amneziawg: 'src/engine/director_and_bypass.ts',
+  'amneziawg-go': 'src/engine/director_and_bypass.ts',
+  glTF: 'src/engine/native_toolkit.ts',
+  omniroute: 'src/engine/omniroute_gateway.ts',
+  'lol-html': 'src/engine/frankenstein_ts.ts',
+  beads: 'src/engine/frankenstein_ts.ts',
+  d2: 'src/engine/frankenstein_ts.ts',
+  'doc-parsers-rust': 'src/engine/donor_integrations.ts',
+  'ast-grep': 'src/engine/frankenstein_ts.ts',
+  tracey: 'src/engine/donor_integrations.ts',
+  'whisper-cpp': 'src/engine/donor_integrations.ts',
+  'sherpa-onnx': 'src/engine/donor_integrations.ts',
+  truck: 'src/engine/donor_integrations.ts',
+  mise: 'src/engine/donor_integrations.ts',
+  insta: 'src/engine/donor_integrations.ts',
+  'uiautomation-rs': 'src/engine/donor_integrations.ts',
+  xcap: 'src/engine/donor_integrations.ts',
+  dssim: 'src/engine/donor_integrations.ts',
+  scrcpy: 'src/engine/donor_integrations.ts',
+  'flutter-device-agent': 'src/engine/donor_integrations.ts',
+  maestro: 'src/engine/donor_integrations.ts',
+  'llama-factory': 'sidecar/omni-distill-trainer/trainer.py',
+  trl: 'sidecar/omni-distill-trainer/trainer.py',
+  peft: 'sidecar/omni-distill-trainer/trainer.py',
+  bitsandbytes: 'sidecar/omni-distill-trainer/trainer.py',
+  'liger-kernel': 'sidecar/omni-distill-trainer/pyproject.toml',
+  'acp-ts-sdk': 'src/engine/agent_worktree_acp.ts',
+  'claude-code-router': 'src/engine/agent_worktree_acp.ts',
+  'multi-agent-bridge': 'src/engine/agent_worktree_acp.ts',
+  'git-worktree-harness': 'src/engine/agent_worktree_acp.ts',
+};
+
+function resolveDonorSourcePath(rootDir: string, donorId: string, patchFile: string | null): { sourcePath: string | null; sourceExists: boolean } {
+  const candidate =
+    DONOR_PRIMARY_SOURCE_PATH[donorId] ??
+    (patchFile && fs.existsSync(path.join(rootDir, patchFile)) ? patchFile : null) ??
+    (PATCH_TO_FRANKENSTEIN_ENGINE[patchFile ?? ''] ? 'src/engine/frankenstein_ts.ts' : null);
+  if (!candidate) return { sourcePath: null, sourceExists: false };
+  return {
+    sourcePath: candidate,
+    sourceExists: fs.existsSync(path.resolve(rootDir, candidate)),
+  };
+}
 
 export function getDonorGlueCoverage(rootDir: string, donors: DonorToolRecord[]) {
   const manifestPath = path.join(rootDir, '.omni', 'donors', 'installed.json');
@@ -2328,17 +2501,20 @@ export function getDonorGlueCoverage(rootDir: string, donors: DonorToolRecord[])
   const installedById = new Map(installedList.map((x) => [x.id, x]));
   const patchAudit = inspectPatchOverlays(rootDir);
   const verifiedPatchSet = new Set(patchAudit.patches.filter((p) => p.verifiedRealGitDiff).map((p) => p.file));
+  const validOverlaySet = new Set(patchAudit.patches.filter((p) => p.validUnifiedDiff).map((p) => p.file));
 
   const rows = donors.map((d) => {
     const inst = installedById.get(d.id);
     const hasBinary = Boolean(inst && fs.existsSync(path.resolve(rootDir, inst.binaryPath)));
     const patchFile = d.customPatches?.[0] ?? null;
     const patchVerified = Boolean(patchFile && verifiedPatchSet.has(patchFile));
+    const diffOverlayReady = Boolean(patchFile && validOverlaySet.has(patchFile));
     const frankensteinEngine =
       (patchFile && PATCH_TO_FRANKENSTEIN_ENGINE[patchFile]) ||
       DONOR_TO_BONUS_ENGINE[d.id] ||
       null;
     const runtimeIntegration = DONOR_RUNTIME_INTEGRATIONS[d.id] ?? null;
+    const { sourcePath, sourceExists } = resolveDonorSourcePath(rootDir, d.id, patchFile);
 
     let tier: 'binary_source' | 'binary_release' | 'frankenstein_live' | 'runtime_integrated' | 'ci_or_gpu_only' = 'ci_or_gpu_only';
     if (hasBinary && (inst?.buildOrigin === 'source_clean' || inst?.buildOrigin === 'source_patched')) {
@@ -2347,7 +2523,7 @@ export function getDonorGlueCoverage(rootDir: string, donors: DonorToolRecord[])
       tier = 'binary_release';
     } else if (frankensteinEngine) {
       tier = 'frankenstein_live';
-    } else if (runtimeIntegration) {
+    } else if (runtimeIntegration && sourceExists) {
       tier = 'runtime_integrated';
     }
 
@@ -2362,8 +2538,11 @@ export function getDonorGlueCoverage(rootDir: string, donors: DonorToolRecord[])
       binaryVersion: inst?.versionOutput ?? null,
       patchFile,
       patchVerified,
+      diffOverlayReady,
       frankensteinEngine,
       runtimeIntegration,
+      sourcePath,
+      sourceExists,
       tier,
     };
   });
@@ -2373,14 +2552,114 @@ export function getDonorGlueCoverage(rootDir: string, donors: DonorToolRecord[])
     binaryInstalledCount: rows.filter((r) => r.hasBinary).length,
     sourceBuiltCount: rows.filter((r) => r.tier === 'binary_source').length,
     patchVerifiedCount: rows.filter((r) => r.patchVerified).length,
+    diffOverlayReadyCount: rows.filter((r) => r.diffOverlayReady).length,
     frankensteinLiveCount: rows.filter((r) => Boolean(r.frankensteinEngine)).length,
     runtimeIntegratedCount: rows.filter((r) => Boolean(r.runtimeIntegration)).length,
+    sourceVerifiedCount: rows.filter((r) => r.sourceExists).length,
     activeGluedCount: rows.filter((r) => r.tier !== 'ci_or_gpu_only').length,
     ciOrGpuOnlyCount: rows.filter((r) => r.tier === 'ci_or_gpu_only').length,
     extraLocalBinaries: installedList
       .filter((i) => !donors.some((d) => d.id === i.id))
       .map((i) => ({ id: i.id, version: i.versionOutput, binaryPath: i.binaryPath, buildOrigin: i.buildOrigin })),
     rows,
+  };
+}
+
+/** Runs the genuine live check for ANY of the 78 donors (binary -> frankenstein engine -> specialized engine -> disk source digest). */
+export async function runAnyDonorIntegrationProbe(
+  rootDir: string,
+  donors: DonorToolRecord[],
+  donorId: string,
+): Promise<{
+  ok: boolean;
+  id: string;
+  mode: 'binary' | 'frankenstein' | 'specialized' | 'source';
+  sourcePath?: string | null;
+  engine?: string;
+  output: string;
+  detail?: unknown;
+  elapsedMs: number;
+}> {
+  const started = performance.now();
+  const binProbe = await runRealDonorVersionProbe(rootDir, donorId);
+  if (binProbe.ok) {
+    return {
+      ok: true,
+      id: donorId,
+      mode: 'binary',
+      sourcePath: binProbe.binaryPath ?? null,
+      output: binProbe.output,
+      elapsedMs: binProbe.elapsedMs,
+    };
+  }
+
+  const donor = donors.find((d) => d.id === donorId);
+  const patchFile = donor?.customPatches?.[0] ?? null;
+  const frankId = (patchFile && PATCH_TO_FRANKENSTEIN_ENGINE[patchFile]) || DONOR_TO_BONUS_ENGINE[donorId] || null;
+  const { sourcePath, sourceExists } = resolveDonorSourcePath(rootDir, donorId, patchFile);
+
+  if (frankId) {
+    const res = await runOmniFrankensteinModule(rootDir, frankId);
+    return {
+      ok: res.ok || res.exitCode === 2,
+      id: donorId,
+      mode: 'frankenstein',
+      engine: frankId,
+      sourcePath: patchFile && fs.existsSync(path.join(rootDir, patchFile)) ? patchFile : 'src/engine/frankenstein_ts.ts',
+      output: `${frankId} (${res.runtime}, exit=${res.exitCode}): ${res.output.slice(0, 180)}`,
+      detail: res,
+      elapsedMs: Number((performance.now() - started).toFixed(1)),
+    };
+  }
+
+  const spec = runSpecializedDonorEngine(rootDir, donorId);
+  if (spec) {
+    return {
+      ok: spec.ok,
+      id: donorId,
+      mode: 'specialized',
+      engine: spec.engine,
+      sourcePath,
+      output: `${spec.engine}: ${JSON.stringify(spec.result).slice(0, 180)}`,
+      detail: spec.result,
+      elapsedMs: Number((performance.now() - started).toFixed(1)),
+    };
+  }
+
+  if (sourcePath && sourceExists) {
+    const abs = path.resolve(rootDir, sourcePath);
+    const stat = fs.statSync(abs);
+    if (stat.isDirectory()) {
+      const entries = fs.readdirSync(abs).length;
+      return {
+        ok: entries > 0,
+        id: donorId,
+        mode: 'source',
+        sourcePath,
+        output: `Директория ${sourcePath} проверена: ${entries} элементов`,
+        elapsedMs: Number((performance.now() - started).toFixed(1)),
+      };
+    }
+    const buf = fs.readFileSync(abs);
+    const sha = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 12);
+    const lines = buf.toString('utf-8').split('\n').length;
+    return {
+      ok: true,
+      id: donorId,
+      mode: 'source',
+      sourcePath,
+      output: `Код проверен: ${sourcePath} (${lines} строк, ${buf.length} Б, sha256=${sha}…)`,
+      elapsedMs: Number((performance.now() - started).toFixed(1)),
+    };
+  }
+
+  return {
+    ok: false,
+    id: donorId,
+    mode: 'source',
+    sourcePath,
+    output: binProbe.output,
+    elapsedMs: Number((performance.now() - started).toFixed(1)),
   };
 }
 

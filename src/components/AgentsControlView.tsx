@@ -1980,31 +1980,31 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                       {sess.subagentRole ? `sub:${sess.subagentRole} · ` : ''}
                       {sess.executionMode.toUpperCase()} · {sess.coder} · {sess.model}
                     </div>
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-                      <span>ctx {pct}%</span>
+                    <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[10px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                      <span className="whitespace-nowrap">ctx {pct}%</span>
                       <span aria-hidden="true">·</span>
-                      <span>план {doneT}/{sess.todos.length}</span>
+                      <span className="whitespace-nowrap">{doneT}/{sess.todos.length}</span>
                       {childCount > 0 && (
                         <>
                           <span aria-hidden="true">·</span>
-                          <span className="text-indigo-600 dark:text-indigo-400">суб {childCount}</span>
+                          <span className="text-indigo-600 dark:text-indigo-400 whitespace-nowrap shrink-0">суб {childCount}</span>
                         </>
                       )}
                       {pendingD > 0 && (
                         <>
                           <span aria-hidden="true">·</span>
-                          <span className="text-amber-600 dark:text-amber-400">diff {pendingD}</span>
+                          <span className="text-amber-600 dark:text-amber-400 whitespace-nowrap shrink-0">diff {pendingD}</span>
                         </>
                       )}
                       <span aria-hidden="true">·</span>
                       <span
-                        className={
+                        className={`whitespace-nowrap shrink-0 ${
                           sess.status === 'running'
                             ? 'text-amber-600 dark:text-amber-400'
                             : sess.daemonDeviceId
                               ? 'text-emerald-600 dark:text-emerald-400'
                               : 'text-slate-500 dark:text-slate-400'
-                        }
+                        }`}
                       >
                         {sess.status === 'running' ? 'в работе' : sess.daemonDeviceId ? 'CLI' : 'готов'}
                       </span>

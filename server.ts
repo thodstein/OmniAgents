@@ -254,6 +254,7 @@ import {
   runLiveMetaSearch,
   runLiveTypstCompile,
   runMcpStdioHandshakeProbe,
+  runAnyDonorIntegrationProbe,
   runOmniFrankensteinModule,
   runRealDonorVersionProbe,
   runRealGitHistoryInspect,
@@ -837,9 +838,13 @@ function saveState(st: PersistedState): void {
 }
 
 const state = loadState();
-const canonicalAgentsCore = fs.existsSync(path.join(WORKSPACE_ROOT, 'canonical/AGENTS.core.md'))
-  ? fs.readFileSync(path.join(WORKSPACE_ROOT, 'canonical/AGENTS.core.md'), 'utf-8')
-  : '# AGENTS.core.md';
+const CANONICAL_AGENTS_PATH = path.join(WORKSPACE_ROOT, 'canonical/AGENTS.core.md');
+function readCanonicalAgentsCore(): string {
+  return fs.existsSync(CANONICAL_AGENTS_PATH)
+    ? fs.readFileSync(CANONICAL_AGENTS_PATH, 'utf-8')
+    : '# AGENTS.core.md';
+}
+let canonicalAgentsCore = readCanonicalAgentsCore();
 
 const skillRouter = new OmniSkillRouterV2(canonicalAgentsCore, state.skills);
 const contextEconomy = new ContextEconomyEngine();
@@ -894,7 +899,7 @@ memoryEngine.addDagNode({ id: 'dag-a7', parentId: 'dag-a1', title: 'Этап A7:
 memoryEngine.addDagNode({ id: 'dag-a8', parentId: 'dag-a7', title: 'Этап A8: OmniDistill QLoRA + Shadow Exam + Android OTA', status: 'in_progress' });
 
 // Safe confined file reader for inspecting monorepo files (canonical configs, overlays, 50 skills, patches, 9 Rust crates, CI, Flutter, archive, distill)
-const ALLOWED_INSPECT_ROOTS = ['canonical', 'crates', '.github', 'sidecar', 'mobile', 'skills', 'patches', 'archive', 'distill', 'Cargo.toml'];
+const ALLOWED_INSPECT_ROOTS = ['canonical', 'crates', '.github', 'sidecar', 'mobile', 'skills', 'patches', 'archive', 'distill', 'Cargo.toml', 'src/engine', 'scripts'];
 
 function readConfinedProjectFile(relPath: string): { path: string; content: string; blake3: string; bytes: number } | null {
   if (!relPath || relPath.includes('..') || relPath.includes('.env')) return null;
@@ -3269,8 +3274,53 @@ async function startServer() {
     res.json({ ok: true, skill: newSkill, writtenPath, totalSkills: state.skills.length });
   });
 
-  // 7. OmniSync 7-Coder Compilation (real disk write!) & OmniSwitch Failover 429
+  // 7. OmniSync 9-Coder Compilation (live canonical editor + atomic batch write!)
+  app.get('/api/sync/canonical', (_req, res) => {
+    canonicalAgentsCore = readCanonicalAgentsCore();
+    const stat = fs.existsSync(CANONICAL_AGENTS_PATH) ? fs.statSync(CANONICAL_AGENTS_PATH) : null;
+    res.json({
+      path: 'canonical/AGENTS.core.md',
+      content: canonicalAgentsCore,
+      bytes: Buffer.byteLength(canonicalAgentsCore, 'utf-8'),
+      lines: canonicalAgentsCore.split('\n').length,
+      blake3: blake3Hex(canonicalAgentsCore),
+      updatedAt: stat ? stat.mtime.toISOString() : new Date().toISOString(),
+    });
+  });
+
+  app.post('/api/sync/canonical', (req, res) => {
+    const rawContent = typeof req.body?.content === 'string' ? req.body.content : '';
+    if (!rawContent.trim()) {
+      res.status(400).json({ error: 'Содержимое AGENTS.core.md не может быть пустым' });
+      return;
+    }
+    const redaction = ccSwitchRedactSecretsTs(rawContent);
+    const sanitized = redaction.sanitizedText;
+    const prev = readCanonicalAgentsCore();
+    const backupDir = path.join(WORKSPACE_ROOT, '.omni', 'backups', 'canonical');
+    fs.mkdirSync(backupDir, { recursive: true });
+    const backupName = `AGENTS.core.${blake3Hex(prev).slice(0, 10)}.md`;
+    const backupPath = path.join(backupDir, backupName);
+    fs.writeFileSync(backupPath, prev, 'utf-8');
+    fs.mkdirSync(path.dirname(CANONICAL_AGENTS_PATH), { recursive: true });
+    fs.writeFileSync(CANONICAL_AGENTS_PATH, sanitized, 'utf-8');
+    canonicalAgentsCore = sanitized;
+    const redactedChanged = redaction.secretsFound > 0;
+    res.json({
+      ok: true,
+      path: 'canonical/AGENTS.core.md',
+      content: sanitized,
+      bytes: Buffer.byteLength(sanitized, 'utf-8'),
+      lines: sanitized.split('\n').length,
+      blake3: blake3Hex(sanitized),
+      backupPath: `.omni/backups/canonical/${backupName}`,
+      redactedChanged,
+      updatedAt: new Date().toISOString(),
+    });
+  });
+
   app.post('/api/sync/compile', (req, res) => {
+    canonicalAgentsCore = readCanonicalAgentsCore();
     const coderId = String(req.body?.coderId ?? 'google_antigravity');
     const simulateOversize = Boolean(req.body?.simulateOversize);
     const rulesSource = simulateOversize ? `${canonicalAgentsCore}\n\n${'/* Extended rule block */\n'.repeat(1100)}` : canonicalAgentsCore;
@@ -3285,6 +3335,59 @@ async function startServer() {
     const compiled = compileOmniSyncForCoder(coderId, rulesSource, state.skills.length, sampleSchema);
     const writtenFiles = materializeOmniSyncFiles(WORKSPACE_ROOT, coderId, compiled);
     res.json({ ...compiled, writtenFiles });
+  });
+
+  app.post('/api/sync/compile-all', (req, res) => {
+    canonicalAgentsCore = readCanonicalAgentsCore();
+    const simulateOversize = Boolean(req.body?.simulateOversize);
+    const rulesSource = simulateOversize ? `${canonicalAgentsCore}\n\n${'/* Extended rule block */\n'.repeat(1100)}` : canonicalAgentsCore;
+    const sampleSchema = {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        query: { type: 'string', default: 'rust', oneOf: [{ type: 'string' }] },
+        target: { $ref: '#/defs/Target' },
+      },
+    };
+    const receipts: Array<{
+      coderId: string;
+      name: string;
+      filesCount: number;
+      totalBytes: number;
+      tokenBudgetPct: number;
+      blake3: string;
+      firstFile: string;
+    }> = [];
+    let totalFiles = 0;
+    let totalBytes = 0;
+    let lastCompiled: ReturnType<typeof compileOmniSyncForCoder> | null = null;
+    for (const cp of ALL_9_CODERS) {
+      const compiled = compileOmniSyncForCoder(cp.id, rulesSource, state.skills.length, sampleSchema);
+      const written = materializeOmniSyncFiles(WORKSPACE_ROOT, cp.id, compiled);
+      const coderBytes = written.reduce((sum, f) => sum + f.bytes, 0);
+      totalFiles += written.length;
+      totalBytes += coderBytes;
+      receipts.push({
+        coderId: cp.id,
+        name: cp.name,
+        filesCount: written.length,
+        totalBytes: coderBytes,
+        tokenBudgetPct: compiled.tokenBudgetPct,
+        blake3: written[0]?.blake3 ?? '',
+        firstFile: written[0]?.path ?? '',
+      });
+      lastCompiled = compiled;
+    }
+    res.json({
+      ok: true,
+      canonicalBlake3: blake3Hex(canonicalAgentsCore),
+      canonicalBytes: Buffer.byteLength(canonicalAgentsCore, 'utf-8'),
+      totalFiles,
+      totalBytes,
+      receipts,
+      lastCompiled,
+      files: listSyncedFiles(WORKSPACE_ROOT),
+    });
   });
 
   app.get('/api/sync/files', (_req, res) => {
@@ -3319,7 +3422,12 @@ async function startServer() {
       res.status(400).json({ error: 'Укажите id донора' });
       return;
     }
-    res.json(await runRealDonorVersionProbe(WORKSPACE_ROOT, donorId));
+    const strictBinary = Boolean(req.body?.binaryOnly);
+    if (strictBinary) {
+      res.json(await runRealDonorVersionProbe(WORKSPACE_ROOT, donorId));
+      return;
+    }
+    res.json(await runAnyDonorIntegrationProbe(WORKSPACE_ROOT, state.donors, donorId));
   });
 
   app.post('/api/frankenstein/run', async (req, res) => {
@@ -5744,6 +5852,92 @@ async function startServer() {
     res.json(indexAndSearchWorkspaceDocs(WORKSPACE_ROOT, query));
   });
 
+  app.get('/api/research/manifests', (_req, res) => {
+    const manifests: Array<{ manifest: string; ecosystem: string; count: number; topPackages: string[]; queryHint: string }> = [];
+    // Real package.json
+    const pkgPath = path.join(WORKSPACE_ROOT, 'package.json');
+    if (fs.existsSync(pkgPath)) {
+      try {
+        const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8')) as {
+          dependencies?: Record<string, string>;
+          devDependencies?: Record<string, string>;
+        };
+        const deps = [...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.devDependencies ?? {})];
+        manifests.push({
+          manifest: 'package.json',
+          ecosystem: 'Node / TS',
+          count: deps.length,
+          topPackages: deps.slice(0, 5),
+          queryHint: deps.includes('express') ? 'express' : deps[0] ?? 'react',
+        });
+      } catch {
+        // ignore parse error
+      }
+    }
+    // Real Cargo.toml crates
+    const cratesDir = path.join(WORKSPACE_ROOT, 'crates');
+    if (fs.existsSync(cratesDir)) {
+      const crateDeps = new Set<string>();
+      const entries = fs.readdirSync(cratesDir, { withFileTypes: true }).filter((d) => d.isDirectory());
+      for (const d of entries) {
+        const cargoPath = path.join(cratesDir, d.name, 'Cargo.toml');
+        if (!fs.existsSync(cargoPath)) continue;
+        const txt = fs.readFileSync(cargoPath, 'utf-8');
+        let inDeps = false;
+        for (const rawLine of txt.split('\n')) {
+          const line = rawLine.trim();
+          if (line.startsWith('[')) {
+            inDeps = line === '[dependencies]' || line === '[dev-dependencies]';
+            continue;
+          }
+          if (inDeps && line && !line.startsWith('#')) {
+            const rawName = line.split('=')[0]?.trim() ?? '';
+            const name = rawName.replace(/\.workspace$/, '');
+            if (name) crateDeps.add(name);
+          }
+        }
+      }
+      const list = Array.from(crateDeps);
+      manifests.push({
+        manifest: `Cargo.toml (${entries.length} кр.)`,
+        ecosystem: 'Rust',
+        count: list.length,
+        topPackages: list.slice(0, 5),
+        queryHint: list.includes('blake3') ? 'blake3' : list[0] ?? 'serde',
+      });
+    }
+    // Real pubspec.yaml (mobile/flutter if present)
+    const pubspecCandidates = [
+      path.join(WORKSPACE_ROOT, 'pubspec.yaml'),
+      path.join(WORKSPACE_ROOT, 'mobile', 'pubspec.yaml'),
+      path.join(WORKSPACE_ROOT, 'android', 'pubspec.yaml'),
+    ];
+    const pubspecFound = pubspecCandidates.find((p) => fs.existsSync(p));
+    if (pubspecFound) {
+      const txt = fs.readFileSync(pubspecFound, 'utf-8');
+      const names = txt
+        .split('\n')
+        .map((l) => l.match(/^\s{2}([a-zA-Z0-9_]+):/)?.[1])
+        .filter((x): x is string => Boolean(x));
+      manifests.push({
+        manifest: path.relative(WORKSPACE_ROOT, pubspecFound),
+        ecosystem: 'Flutter / Dart',
+        count: names.length,
+        topPackages: names.slice(0, 5),
+        queryHint: names[0] ?? 'flutter',
+      });
+    } else {
+      manifests.push({
+        manifest: 'SKILL.md арсенал',
+        ecosystem: 'OmniAgents',
+        count: state.skills.length,
+        topPackages: state.skills.slice(0, 4).map((s) => s.id),
+        queryHint: 'rust',
+      });
+    }
+    res.json({ manifests });
+  });
+
   // OpenResearch Frankenstein Engine (Multi-Angle STORM Planner + arXiv/OpenAlex/Crossref/GitHub/Context7 + Citation Gate + Disk Dossiers)
   app.post('/api/research/openresearch/run', async (req, res) => {
     const { topic = '', mode = 'deep_academic_code', depth = 2, customUrls = [] } = req.body ?? {};
@@ -6401,7 +6595,14 @@ async function startServer() {
   app.post('/api/media/ffmpeg-dryrun', async (req, res) => {
     const inputFile = String(req.body?.inputFile ?? 'scrcpy_android_crash.mp4');
     const codec = req.body?.codec === 'hevc_nvenc' ? 'hevc_nvenc' : 'h264_nvenc';
-    res.json(await probeRealFfmpegAndPlan(inputFile, codec));
+    const resolution =
+      req.body?.resolution === '1280x720' || req.body?.resolution === '3840x2160'
+        ? req.body.resolution
+        : '1920x1080';
+    const crf = Number(req.body?.crf ?? 21);
+    const ebuR128 = req.body?.ebuR128 !== false;
+    const sheetGrid = req.body?.sheetGrid === '2x2' ? '2x2' : '4x2';
+    res.json(await probeRealFfmpegAndPlan(inputFile, codec, { resolution, crf, ebuR128, sheetGrid }));
   });
 
   // 14B. Live Native CLI Toolkit Endpoint (rg, fd, bat, delta, gitleaks, jq, just)

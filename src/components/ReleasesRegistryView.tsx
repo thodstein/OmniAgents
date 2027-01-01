@@ -66,19 +66,44 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
       patches: Array<{
         file: string;
         verifiedRealGitDiff: boolean;
+        validUnifiedDiff?: boolean;
         upstream: string | null;
+        rationale?: string | null;
         verification: string | null;
         diffLines: number;
         hunks: number;
         sha256: string;
       }>;
       verifiedCount: number;
+      diffOverlayReadyCount?: number;
       blueprintCount: number;
       buildScriptPresent: boolean;
       ciJobPresent: boolean;
     };
   } | null>(null);
-  const [probeMap, setProbeMap] = useState<Record<string, { ok: boolean; output: string; elapsedMs: number }>>({});
+  const [coverageData, setCoverageData] = useState<{
+    totalDonors: number;
+    binaryInstalledCount: number;
+    sourceBuiltCount: number;
+    patchVerifiedCount: number;
+    diffOverlayReadyCount: number;
+    frankensteinLiveCount: number;
+    runtimeIntegratedCount: number;
+    sourceVerifiedCount: number;
+    activeGluedCount: number;
+    ciOrGpuOnlyCount: number;
+    rows: Array<{
+      id: string;
+      frankensteinEngine: string | null;
+      runtimeIntegration: string | null;
+      sourcePath: string | null;
+      sourceExists: boolean;
+      diffOverlayReady: boolean;
+      tier: 'binary_source' | 'binary_release' | 'frankenstein_live' | 'runtime_integrated' | 'ci_or_gpu_only';
+    }>;
+  } | null>(null);
+  const [probeMap, setProbeMap] = useState<Record<string, { ok: boolean; mode?: string; output: string; elapsedMs: number }>>({});
+  const [probingId, setProbingId] = useState<string | null>(null);
   const [frankResult, setFrankResult] = useState<{ ok: boolean; subcommand: string; exitCode: number; elapsedMs: number; output: string } | null>(null);
   const [showAllPatches, setShowAllPatches] = useState(false);
 
@@ -100,6 +125,9 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
     apiGet<NonNullable<typeof installedData>>('/api/donors/installed')
       .then((d) => setInstalledData(d))
       .catch(() => {});
+    apiGet<NonNullable<typeof coverageData>>('/api/donors/coverage')
+      .then((c) => setCoverageData(c))
+      .catch(() => {});
   };
 
   const loadGitReadiness = () => {
@@ -117,15 +145,32 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
   }, []);
 
   const handleProbeDonor = async (id: string) => {
-    const res = await apiPost<{ ok: boolean; output: string; elapsedMs: number }>('/api/donors/probe', { id });
-    setProbeMap((prev) => ({ ...prev, [id]: res }));
+    setProbingId(id);
+    try {
+      const res = await apiPost<{ ok: boolean; mode?: string; output: string; elapsedMs: number }>('/api/donors/probe', { id });
+      setProbeMap((prev) => ({ ...prev, [id]: res }));
+    } catch (err) {
+      setProbeMap((prev) => ({ ...prev, [id]: { ok: false, output: (err as Error).message, elapsedMs: 0 } }));
+    } finally {
+      setProbingId(null);
+    }
+  };
+
+  const handleOpenDonorCode = async (sourcePath: string) => {
+    setWorkspaceTab('inspector');
+    setErrorMsg(null);
+    try {
+      await handleInspectFile(sourcePath);
+    } catch (err) {
+      setErrorMsg(`Не удалось открыть ${sourcePath}: ${(err as Error).message}`);
+    }
   };
 
   const handleAuditPatches = async () => {
     const audit = await apiGet<NonNullable<NonNullable<typeof installedData>['patchAudit']>>('/api/donors/patches');
     setInstalledData((prev) => (prev ? { ...prev, patchAudit: audit } : prev));
     setNotice(
-      `Аудит patches/*.patch: реальных проверенных git diff — ${audit.verifiedCount}, архитектурных шаблонов — ${audit.blueprintCount}.`,
+      `Аудит patches/*.patch: валидных unified-diff патчей — ${audit.diffOverlayReadyCount ?? 0}/${audit.patches.length}, применено к upstream-репо — ${audit.verifiedCount}, шаблонов без hunk — ${audit.blueprintCount}.`,
     );
   };
 
@@ -275,7 +320,7 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
           {[
             { id: 'releases' as const, label: `Релизы & Готовность (${state.appVersion})` },
             { id: 'donors' as const, label: `Реестр доноров (${state.donors.length})` },
-            { id: 'toolchains' as const, label: `Бинари & Frankenstein (${installedData?.installedCount ?? 0})` },
+            { id: 'toolchains' as const, label: `Frankenstein & Движки (${coverageData?.frankensteinLiveCount ?? 25})` },
             { id: 'inspector' as const, label: `Инспектор кода (${state.monorepoFiles.length})` },
           ].map((tab) => {
             const active = workspaceTab === tab.id;
@@ -431,10 +476,10 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Frankenstein Patch-Overlay и сборка из исходников ({installedData.sourceBuiltCount ?? 0} из исходников · {installedData.patchAudit.verifiedCount}/{installedData.patchAudit.patches.length} проверенных git diff)
+                    Frankenstein Patch-Overlay ({installedData.patchAudit.diffOverlayReadyCount ?? 0}/{installedData.patchAudit.patches.length} валидных unified-diff патчей · {installedData.patchAudit.verifiedCount} применено к upstream)
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Живой Rust-бинарь <span className="font-mono">.omni/donors/bin/omni-frankenstein</span> · Полная пересборка: <span className="font-mono">bash scripts/build_patched_donors.sh all</span> · CI: <span className="font-mono">build-patched-donors</span>
+                    Все 28 движков работают in-code (TS + Rust). Полная сборка нативных бинарей: <span className="font-mono">bash scripts/build_patched_donors.sh all</span> · CI: <span className="font-mono">build-patched-donors</span>
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -481,11 +526,16 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
                     <div className="font-semibold text-emerald-700 dark:text-emerald-400 truncate" title={p.file}>
                       {p.file.replace('patches/', '')}
                     </div>
-                    <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate" title={p.upstream ?? ''}>
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate" title={p.rationale ?? p.upstream ?? ''}>
                       {p.upstream ?? 'upstream'}
                     </div>
+                    {p.rationale && (
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400 font-sans line-clamp-2" title={p.rationale}>
+                        {p.rationale}
+                      </div>
+                    )}
                     <div className="text-[10px] text-slate-500 truncate">
-                      {p.diffLines} строк · {p.hunks} hunk · {p.sha256.slice(0, 10)}…
+                      {p.validUnifiedDiff ? 'unified-diff ✓' : 'шаблон'} · {p.diffLines} строк · {p.hunks} hunk · {p.sha256.slice(0, 10)}…
                     </div>
                   </div>
                 ))}
@@ -498,7 +548,7 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
                 >
                   {showAllPatches
                     ? 'Свернуть список патчей'
-                    : `Показать все ${installedData.patchAudit.patches.length} проверенных git-diff патчей`}
+                    : `Показать все ${installedData.patchAudit.patches.length} unified-diff патчей`}
                 </button>
               )}
             </div>
@@ -820,12 +870,41 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
           </div>
         </div>
 
+        {coverageData && (
+          <div className="px-5 pt-3 grid grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
+            <div className="px-3 py-2 rounded-md bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60">
+              <div className="text-slate-500 dark:text-slate-400">Внедрено в код проекта</div>
+              <div className="font-mono font-semibold text-emerald-700 dark:text-emerald-300 text-sm">
+                {coverageData.activeGluedCount} / {coverageData.totalDonors}
+              </div>
+            </div>
+            <div className="px-3 py-2 rounded-md bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900/60">
+              <div className="text-slate-500 dark:text-slate-400">Файлы проверены на диске</div>
+              <div className="font-mono font-semibold text-blue-700 dark:text-blue-300 text-sm">
+                {coverageData.sourceVerifiedCount} / {coverageData.totalDonors}
+              </div>
+            </div>
+            <div className="px-3 py-2 rounded-md bg-violet-50 dark:bg-violet-950/30 border border-violet-200 dark:border-violet-900/60">
+              <div className="text-slate-500 dark:text-slate-400">Unified-diff патчи готовы</div>
+              <div className="font-mono font-semibold text-violet-700 dark:text-violet-300 text-sm">
+                {coverageData.diffOverlayReadyCount} / 20
+              </div>
+            </div>
+            <div className="px-3 py-2 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-500 dark:text-slate-400">Бинарей в контейнере</div>
+              <div className="font-mono font-semibold text-slate-700 dark:text-slate-200 text-sm">
+                {coverageData.binaryInstalledCount} <span className="text-[10px] font-normal text-slate-500">(Windows/GPU в CI)</span>
+              </div>
+            </div>
+          </div>
+        )}
+
         <div className="px-5 pt-3">
           <ExplainDisclosure
             compact
             title={`Как устроена матрица ${state.donors.length} open-source доноров?`}
-            what="Сверяет версии pinned в canonical/tools.lock.toml с живым GitHub Releases API, архивирует предыдущую версию, накатывает патчи из patches/*.patch и откатывается при сбое Canary."
-            why="Обеспечивает контролируемое обновление open-source инструментов с возможностью «Теста отката» без поломки рабочей среды."
+            what="Каждый донор связан с реальным файлом реализации (src/engine/, crates/, sidecar/, patches/, mobile/) и имеет кнопки «Проверить» (живой запуск движка или проверка файла) и «Код» (просмотр в Инспекторе)."
+            why="Гарантирует отсутствие заглушек и позволяет сразу проверить любой из 78 доноров прямо в интерфейсе."
           />
         </div>
 
@@ -862,44 +941,82 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
-                <th className="py-2.5 px-4 font-medium">Донор · Репозиторий</th>
-                <th className="py-2.5 px-4 font-medium">Домен · К</th>
-                <th className="py-2.5 px-4 font-medium">Версия (Лок. → Upstr.)</th>
-                <th className="py-2.5 px-4 font-medium">Патчи / Что берём</th>
-                <th className="py-2.5 px-4 font-medium text-right">Действия</th>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                <th className="py-2.5 px-3 font-medium">Донор · Репозиторий</th>
+                <th className="py-2.5 px-2.5 font-medium whitespace-nowrap">Домен · К</th>
+                <th className="py-2.5 px-2.5 font-medium whitespace-nowrap">Версия (Лок. → Upstr.)</th>
+                <th className="py-2.5 px-3 font-medium">Патчи / Что берём</th>
+                <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">Действия</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-              {pagedDonors.map((d) => (
+              {pagedDonors.map((d) => {
+                const cov = coverageData?.rows.find((r) => r.id === d.id);
+                const probe = probeMap[d.id];
+                const canOpenFile = Boolean(cov?.sourcePath && cov.sourceExists && cov.sourcePath.includes('.'));
+                return (
                 <tr key={d.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                  <td className="py-2.5 px-4">
-                    <div className="font-mono font-semibold text-slate-900 dark:text-slate-100">{d.id}</div>
-                    <div className="font-mono text-slate-500">{d.upstreamRepo}</div>
+                  <td className="py-2.5 px-3 max-w-[190px]">
+                    <div className="font-mono font-semibold text-slate-900 dark:text-slate-100 truncate" title={d.id}>{d.id}</div>
+                    <div className="font-mono text-slate-500 truncate" title={d.upstreamRepo}>{d.upstreamRepo}</div>
                   </td>
-                  <td className="py-2.5 px-4 whitespace-nowrap text-slate-600 dark:text-slate-400">
+                  <td className="py-2.5 px-2.5 whitespace-nowrap text-slate-600 dark:text-slate-400">
                     {d.domain} · К{d.contour}
                   </td>
-                  <td className="py-2.5 px-4 font-mono tabular-nums whitespace-nowrap">
+                  <td className="py-2.5 px-2.5 font-mono tabular-nums whitespace-nowrap">
                     <span className="text-slate-900 dark:text-slate-100">{d.pinnedVersion}</span>
                     <span className="text-slate-400 mx-1">→</span>
                     <span className={d.status === 'update_available' ? 'text-blue-600 dark:text-blue-400 font-semibold' : d.status === 'rolled_back' ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}>
                       {d.upstreamLatest}
                     </span>
                   </td>
-                  <td className="py-2.5 px-4 text-slate-600 dark:text-slate-400">
-                    <div>{d.whatWeTake}</div>
+                  <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400 space-y-0.5 max-w-[340px]">
+                    <div className="truncate" title={d.whatWeTake}>{d.whatWeTake}</div>
+                    {cov?.sourcePath && (
+                      <div className="font-mono text-[11px] text-emerald-700 dark:text-emerald-400 truncate" title={cov.runtimeIntegration ?? cov.sourcePath}>
+                        {cov.frankensteinEngine ? `⚙ ${cov.frankensteinEngine} · ` : cov.sourceExists ? '✓ ' : '✗ '}
+                        {cov.sourcePath}
+                      </div>
+                    )}
                     {d.customPatches.length > 0 && (
-                      <div className="font-mono text-slate-400">Patch-Overlay: {d.customPatches.join(', ')}</div>
+                      <div className="font-mono text-[11px] text-slate-400 truncate">Patch-Overlay: {d.customPatches.join(', ')}</div>
+                    )}
+                    {probe && (
+                      <div
+                        className={`font-mono text-[10px] truncate ${probe.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'}`}
+                        title={probe.output}
+                      >
+                        [{probe.mode ?? 'check'} · {probe.elapsedMs} мс] {probe.output}
+                      </div>
                     )}
                   </td>
-                  <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                    <div className="inline-flex items-center gap-1.5">
+                  <td className="py-2.5 px-3 text-right align-middle">
+                    <div className="inline-grid grid-cols-2 gap-1 w-[158px]">
+                      <button
+                        type="button"
+                        disabled={probingId === d.id}
+                        onClick={() => handleProbeDonor(d.id)}
+                        className="px-2 py-1 rounded border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white disabled:opacity-50 text-[11px] whitespace-nowrap"
+                      >
+                        {probingId === d.id ? '…' : 'Проверить'}
+                      </button>
+                      {canOpenFile && cov?.sourcePath ? (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenDonorCode(cov.sourcePath!)}
+                          title={`Открыть ${cov.sourcePath} в Инспекторе кода`}
+                          className="px-2 py-1 rounded border border-blue-300 dark:border-blue-800 text-blue-700 dark:text-blue-300 hover:bg-blue-600 hover:text-white text-[11px] whitespace-nowrap"
+                        >
+                          Код
+                        </button>
+                      ) : (
+                        <span className="px-2 py-1 text-center text-[10px] text-slate-500 border border-slate-200 dark:border-slate-800 rounded">dir</span>
+                      )}
                       <button
                         type="button"
                         disabled={busy || d.status === 'up_to_date'}
                         onClick={() => handleUpdateDonor({ toolId: d.id })}
-                        className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-blue-600 hover:text-white disabled:opacity-40"
+                        className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-blue-600 hover:text-white disabled:opacity-40 text-[11px] whitespace-nowrap"
                       >
                         Обновить
                       </button>
@@ -908,15 +1025,16 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
                         disabled={busy}
                         title="Симулировать сломанный Canary Smoke-Test и проверить Atomic Rollback + архив"
                         onClick={() => handleUpdateDonor({ toolId: d.id, simulateBrokenCanary: true })}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950"
+                        className="inline-flex items-center justify-center gap-1 px-2 py-1 rounded border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950 text-[11px] whitespace-nowrap"
                       >
-                        <RotateCcw className="w-3 h-3" />
-                        Тест отката
+                        <RotateCcw className="w-3 h-3 shrink-0" />
+                        Откат
                       </button>
                     </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

@@ -257,7 +257,16 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
       const res = await apiGet<{ files: string[] }>('/api/sync/files');
       setSyncedFiles(res.files);
       if (res.files.length > 0 && !selectedSynced) {
-        setSelectedSynced(res.files[0]);
+        const first = res.files[0];
+        setSelectedSynced(first);
+        try {
+          const data = await apiGet<{ path: string; content: string; bytes: number; blake3: string }>(
+            `/api/sync/file?path=${encodeURIComponent(first)}`,
+          );
+          setSyncedContent(data);
+        } catch {
+          // ignore preview error
+        }
       }
     } catch {
       // ignore initial load error
@@ -277,9 +286,27 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
     }
   };
 
+  const [canonicalText, setCanonicalText] = useState('');
+  const [canonicalMeta, setCanonicalMeta] = useState<{ bytes: number; lines: number; blake3: string; updatedAt: string } | null>(null);
+  const [canonicalOpen, setCanonicalOpen] = useState(false);
+  const [canonicalSaving, setCanonicalSaving] = useState(false);
+  const [canonicalNotice, setCanonicalNotice] = useState<string | null>(null);
+  const [compileReceipts, setCompileReceipts] = useState<Record<string, { filesCount: number; totalBytes: number; tokenBudgetPct: number; blake3: string }>>({});
+
+  const loadCanonicalAgents = async () => {
+    try {
+      const res = await apiGet<{ content: string; bytes: number; lines: number; blake3: string; updatedAt: string }>('/api/sync/canonical');
+      setCanonicalText(res.content);
+      setCanonicalMeta({ bytes: res.bytes, lines: res.lines, blake3: res.blake3, updatedAt: res.updatedAt });
+    } catch {
+      // ignore initial load error
+    }
+  };
+
   useEffect(() => {
     void loadSyncedFiles();
     void loadOmniRouteStatus();
+    void loadCanonicalAgents();
   }, []);
 
   useEffect(() => {
@@ -466,13 +493,84 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
     setSyncedContent(data);
   };
 
-  const handleCompile = async () => {
+  const [compileAllBusy, setCompileAllBusy] = useState(false);
+
+  const handleCompile = async (overrideCoderId?: string) => {
+    const targetId = overrideCoderId ?? selectedCoder;
+    if (overrideCoderId) setSelectedCoder(overrideCoderId);
     const res = await apiPost<CompiledCoderOutput & { writtenFiles?: Array<{ path: string; bytes: number; blake3: string }> }>('/api/sync/compile', {
-      coderId: selectedCoder,
+      coderId: targetId,
       simulateOversize,
     });
     setCompiled(res);
     await loadSyncedFiles();
+    if (res.writtenFiles && res.writtenFiles.length > 0) {
+      await handleOpenSyncedFile(res.writtenFiles[0].path);
+    }
+  };
+
+  const handleCompileAllPlatforms = async () => {
+    setCompileAllBusy(true);
+    setCanonicalNotice(null);
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        canonicalBlake3: string;
+        canonicalBytes: number;
+        totalFiles: number;
+        totalBytes: number;
+        receipts: Array<{ coderId: string; name: string; filesCount: number; totalBytes: number; tokenBudgetPct: number; blake3: string; firstFile: string }>;
+        lastCompiled?: CompiledCoderOutput;
+        files: string[];
+      }>('/api/sync/compile-all', { simulateOversize });
+      const map: Record<string, { filesCount: number; totalBytes: number; tokenBudgetPct: number; blake3: string }> = {};
+      for (const r of res.receipts) {
+        map[r.coderId] = {
+          filesCount: r.filesCount,
+          totalBytes: r.totalBytes,
+          tokenBudgetPct: r.tokenBudgetPct,
+          blake3: r.blake3,
+        };
+      }
+      setCompileReceipts(map);
+      if (res.lastCompiled) setCompiled(res.lastCompiled);
+      setSyncedFiles(res.files);
+      setCanonicalNotice(
+        `Собраны все ${res.receipts.length} кодеров: ${res.totalFiles} файлов (${res.totalBytes} Б) из AGENTS.core.md [${res.canonicalBlake3.slice(0, 10)}]`,
+      );
+      if (res.files.length > 0) {
+        await handleOpenSyncedFile(res.files[0]);
+      }
+    } finally {
+      setCompileAllBusy(false);
+    }
+  };
+
+  const handleSaveCanonical = async (recompileAllAfter: boolean) => {
+    setCanonicalSaving(true);
+    setCanonicalNotice(null);
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        content: string;
+        bytes: number;
+        lines: number;
+        blake3: string;
+        backupPath: string;
+        redactedChanged: boolean;
+        updatedAt: string;
+      }>('/api/sync/canonical', { content: canonicalText });
+      setCanonicalText(res.content);
+      setCanonicalMeta({ bytes: res.bytes, lines: res.lines, blake3: res.blake3, updatedAt: res.updatedAt });
+      setCanonicalNotice(
+        `Сохранено canonical/AGENTS.core.md (${res.bytes} Б · ${res.blake3.slice(0, 10)}) · CAS бэкап: ${res.backupPath}${res.redactedChanged ? ' · секреты замаскированы' : ''}`,
+      );
+      if (recompileAllAfter) {
+        await handleCompileAllPlatforms();
+      }
+    } finally {
+      setCanonicalSaving(false);
+    }
   };
 
   const handleInjectAllToCoder = async () => {
@@ -988,11 +1086,20 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
             </select>
             <button
               type="button"
-              onClick={handleCompile}
+              onClick={() => void handleCompile()}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 whitespace-nowrap shrink-0"
             >
               <Cpu className="w-3.5 h-3.5" />
               Скомпилировать конфиг
+            </button>
+            <button
+              type="button"
+              disabled={compileAllBusy}
+              onClick={() => void handleCompileAllPlatforms()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-emerald-400/70 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 whitespace-nowrap shrink-0 disabled:opacity-60"
+            >
+              <Layers className="w-3.5 h-3.5" />
+              {compileAllBusy ? 'Сборка 9/9…' : 'Собрать все 9'}
             </button>
             <button
               type="button"
@@ -1011,6 +1118,158 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
           why="Каждый кодер имеет жёсткие лимиты приёмки: Codex требует TOML, Antigravity падает при >24 КБ в одном файле и >128 навыках, а Gemini CLI отклоняет схемы с $ref/oneOf/additionalProperties."
           how="Использует реальный stdio сервер scripts/omni-mcp-stdio.mjs, проверяет 6 правил приёмки и записывает файлы в .omni/synced/ и .omni/directed/."
         />
+
+        {/* Live canonical/AGENTS.core.md Source Editor */}
+        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F17] overflow-hidden">
+          <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <FileCode2 className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+              <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">canonical/AGENTS.core.md</span>
+              {canonicalMeta && (
+                <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  {canonicalMeta.bytes} Б · {canonicalMeta.lines} стр. · BLAKE3 {canonicalMeta.blake3.slice(0, 10)}
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setCanonicalOpen((v) => !v)}
+                className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 font-medium"
+              >
+                {canonicalOpen ? 'Скрыть редактор' : 'Редактировать источник'}
+              </button>
+              {canonicalOpen && (
+                <>
+                  <button
+                    type="button"
+                    disabled={canonicalSaving}
+                    onClick={() => void loadCanonicalAgents()}
+                    className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+                  >
+                    Сбросить с диска
+                  </button>
+                  <button
+                    type="button"
+                    disabled={canonicalSaving || compileAllBusy}
+                    onClick={() => void handleSaveCanonical(false)}
+                    className="px-2.5 py-1 rounded bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 font-medium disabled:opacity-60"
+                  >
+                    Сохранить
+                  </button>
+                  <button
+                    type="button"
+                    disabled={canonicalSaving || compileAllBusy}
+                    onClick={() => void handleSaveCanonical(true)}
+                    className="px-2.5 py-1 rounded bg-blue-600 text-white hover:bg-blue-700 font-medium disabled:opacity-60"
+                  >
+                    Сохранить и собрать 9
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+          {canonicalNotice && (
+            <div role="status" className="px-3.5 py-2 border-t border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/30 text-[11px] font-mono text-emerald-800 dark:text-emerald-300">
+              {canonicalNotice}
+            </div>
+          )}
+          {canonicalOpen && (
+            <div className="p-3 border-t border-slate-200 dark:border-slate-800">
+              <textarea
+                aria-label="Редактор канонического файла AGENTS.core.md"
+                rows={10}
+                value={canonicalText}
+                onChange={(e) => setCanonicalText(e.target.value)}
+                className="w-full p-3 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827] font-mono text-[11px] text-slate-900 dark:text-slate-100 leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+          )}
+        </div>
+
+        {/* 9-Platform Matrix Grid */}
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-slate-800 dark:text-slate-200">
+              Матрица целевых платформ ({state.coderPlatforms.length} кодеров из единого AGENTS.core.md)
+            </span>
+            <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+              Навыков в каталоге: {state.skills.length} · MCP-серверов: {state.mcpServers.length}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {state.coderPlatforms.map((cp) => {
+              const isSelected = selectedCoder === cp.id;
+              const compiledForThis = compiled?.coderId === cp.id;
+              const receipt = compileReceipts[cp.id];
+              const matchingSyncedCount = syncedFiles.filter((f) => f.includes(cp.id)).length;
+              return (
+                <div
+                  key={cp.id}
+                  onClick={() => setSelectedCoder(cp.id)}
+                  className={`cursor-pointer p-3 rounded-lg border transition-colors space-y-2 ${
+                    isSelected
+                      ? 'bg-blue-50/50 dark:bg-blue-950/20 border-blue-400 dark:border-blue-700'
+                      : 'bg-slate-50 dark:bg-[#0B0F17] border-slate-200 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-600'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {cp.name}
+                      </div>
+                      <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                        {cp.connectionMode} · {cp.tier}
+                      </div>
+                    </div>
+                    <span className={`shrink-0 px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold ${
+                      receipt || compiledForThis || matchingSyncedCount > 0
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                        : 'bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                    }`}>
+                      {receipt
+                        ? `OK · ${receipt.totalBytes} Б`
+                        : compiledForThis
+                          ? 'OK'
+                          : matchingSyncedCount > 0
+                            ? `${matchingSyncedCount} файл.`
+                            : 'ожидает'}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-600 dark:text-slate-400 line-clamp-2 leading-snug">
+                    {cp.adaptationSummary}
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {cp.configFiles.slice(0, 2).map((cf) => (
+                      <span
+                        key={cf}
+                        className="px-1.5 py-0.5 rounded bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 font-mono text-[10px] text-slate-600 dark:text-slate-300 truncate max-w-full"
+                      >
+                        {cf}
+                      </span>
+                    ))}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/70 dark:border-slate-800/70 text-[10px] font-mono">
+                    <span className="text-slate-500 tabular-nums">
+                      {cp.maxRuleBytes ? `Лимит ${Math.round(cp.maxRuleBytes / 1024)} КБ` : 'Без лимита КБ'}
+                      {cp.maxSkills ? ` · ≤${cp.maxSkills} SKILL` : ''}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleCompile(cp.id);
+                      }}
+                      className="px-2 py-0.5 rounded bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 font-medium hover:opacity-90 whitespace-nowrap"
+                    >
+                      Собрать →
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
 
         {directAllRes && (
           <div className="p-3.5 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
@@ -1056,36 +1315,75 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
           </div>
         )}
 
-        {syncedFiles.length > 0 && (
-          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="text-slate-500">Файлов в .omni/synced/: <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">{syncedFiles.length}</span></span>
-            <div className="flex items-center gap-2">
-              <select
-                aria-label="Выбор сгенерированного файла OmniSync"
-                value={selectedSynced}
-                onChange={(e) => handleOpenSyncedFile(e.target.value)}
-                className="px-2.5 py-1 font-mono rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 max-w-xs"
-              >
+        {/* Always-visible .omni/synced/ disk explorer */}
+        <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+              <FileCode2 className="w-3.5 h-3.5 text-blue-600" />
+              Файлы на диске (.omni/synced/):{' '}
+              <span className="font-mono text-blue-600 dark:text-blue-400 tabular-nums">{syncedFiles.length}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => void loadSyncedFiles()}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <RefreshCw className="w-3 h-3" />
+              Обновить список
+            </button>
+          </div>
+          {syncedFiles.length > 0 ? (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+              <div className="lg:col-span-5 max-h-48 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F17]">
                 {syncedFiles.map((f) => (
-                  <option key={f} value={f}>{f}</option>
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => void handleOpenSyncedFile(f)}
+                    className={`w-full text-left px-3 py-1.5 font-mono text-[11px] truncate transition-colors ${
+                      selectedSynced === f
+                        ? 'bg-blue-600 text-white'
+                        : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                    }`}
+                  >
+                    {f}
+                  </button>
                 ))}
-              </select>
+              </div>
+              <div className="lg:col-span-7 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F17] p-3 flex flex-col">
+                {syncedContent ? (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 mb-1.5 border-b border-slate-200 dark:border-slate-800 font-mono text-[11px]">
+                      <span className="font-semibold text-slate-800 dark:text-slate-200 truncate">{syncedContent.path}</span>
+                      <span className="text-slate-500 shrink-0">{syncedContent.bytes} Б · {syncedContent.blake3.slice(0, 12)}</span>
+                    </div>
+                    <pre className="font-mono text-[11px] text-slate-700 dark:text-slate-300 overflow-auto max-h-40 whitespace-pre-wrap">
+                      {syncedContent.content}
+                    </pre>
+                  </>
+                ) : (
+                  <div className="m-auto text-center text-slate-500 py-6">
+                    Выберите любой сгенерированный файл слева для просмотра содержимого и BLAKE3-хэша.
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="p-4 rounded border border-dashed border-slate-300 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3 bg-slate-50/60 dark:bg-[#0B0F17]/60">
+              <div className="text-slate-600 dark:text-slate-400">
+                Каталог <span className="font-mono">.omni/synced/</span> пока пуст. Нажмите «Собрать все 9» или кнопку «Собрать →» на любой карточке выше.
+              </div>
               <button
                 type="button"
-                onClick={() => handleOpenSyncedFile(selectedSynced)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700"
+                disabled={compileAllBusy}
+                onClick={() => void handleCompileAllPlatforms()}
+                className="px-3 py-1.5 rounded bg-blue-600 text-white font-medium hover:bg-blue-700 whitespace-nowrap disabled:opacity-60"
               >
-                <FileCode2 className="w-3.5 h-3.5" />
-                Открыть
+                {compileAllBusy ? 'Сборка…' : 'Сгенерировать для всех 9 кодеров'}
               </button>
             </div>
-            {syncedContent && (
-              <pre className="w-full p-2.5 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F17] font-mono overflow-x-auto max-h-40 whitespace-pre-wrap">
-                {syncedContent.content}
-              </pre>
-            )}
-          </div>
-        )}
+          )}
+        </div>
       </section>
       )}
 
@@ -2139,7 +2437,40 @@ ${agyChatResult.responsePreview || agyChatResult.error || ''}`}
                       </div>
                     </td>
                     <td className="py-2.5 px-3 font-mono tabular-nums text-right text-slate-700 dark:text-slate-300">
-                      {acc.quota5hPct}% / {acc.quota7dPct}%
+                      <div className="inline-flex flex-col items-end gap-1 min-w-[104px]">
+                        <div className="flex items-center gap-1.5 text-[11px]">
+                          <span className="text-slate-400">5ч</span>
+                          <div className="w-12 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${
+                                acc.quota5hPct >= 50
+                                  ? 'bg-emerald-500'
+                                  : acc.quota5hPct >= 20
+                                    ? 'bg-amber-500'
+                                    : 'bg-red-500'
+                              }`}
+                              style={{ width: `${Math.max(0, Math.min(100, acc.quota5hPct))}%` }}
+                            />
+                          </div>
+                          <span className="w-8 text-right">{acc.quota5hPct}%</span>
+                        </div>
+                        <div className="flex items-center gap-1.5 text-[11px]">
+                          <span className="text-slate-400">7д</span>
+                          <div className="w-12 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${
+                                acc.quota7dPct >= 50
+                                  ? 'bg-blue-500'
+                                  : acc.quota7dPct >= 20
+                                    ? 'bg-amber-500'
+                                    : 'bg-red-500'
+                              }`}
+                              style={{ width: `${Math.max(0, Math.min(100, acc.quota7dPct))}%` }}
+                            />
+                          </div>
+                          <span className="w-8 text-right">{acc.quota7dPct}%</span>
+                        </div>
+                      </div>
                     </td>
                     <td className="py-2.5 px-3">
                       <select

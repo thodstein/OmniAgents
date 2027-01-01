@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { BookOpen, Bug, ClipboardList, Globe, Search, ShieldCheck, Sparkles, Zap } from 'lucide-react';
-import { apiPost, type OmniAppState } from '../api/client';
+import { apiGet, apiPost, type OmniAppState } from '../api/client';
 import { ExplainDisclosure } from './ExplainDisclosure';
 import { OpenResearchPanel } from './OpenResearchPanel';
 import { SemanticMemoryPanel } from './SemanticMemoryPanel';
@@ -98,7 +98,33 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh, initialRe
   const beforeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const afterCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const diffCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [searchHistory, setSearchHistory] = useState<Array<{ query: string; profile: SearchProfile }>>(() => {
+    try {
+      const raw = localStorage.getItem('omni.research.searchHistory');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed.slice(0, 6);
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return SEARCH_PRESETS.map((p) => ({ query: p.query, profile: p.profile }));
+  });
+  const [dssimThreshold, setDssimThreshold] = useState(0.015);
+  const [workspaceManifests, setWorkspaceManifests] = useState<
+    Array<{ manifest: string; ecosystem: string; count: number; topPackages: string[]; queryHint: string }>
+  >([]);
   const [qaBusy, setQaBusy] = useState(false);
+
+  useEffect(() => {
+    void apiGet<{ manifests: Array<{ manifest: string; ecosystem: string; count: number; topPackages: string[]; queryHint: string }> }>(
+      '/api/research/manifests',
+    )
+      .then((res) => setWorkspaceManifests(res.manifests))
+      .catch(() => {
+        // ignore if unreachable
+      });
+  }, []);
   const [qaRes, setQaRes] = useState<(OmniQaSuiteReport & {
     realAuditDetails?: {
       rustFilesScanned: number;
@@ -141,6 +167,15 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh, initialRe
         profile: prof,
       });
       setSearchRes(res);
+      setSearchHistory((prev) => {
+        const next = [{ query: q, profile: prof }, ...prev.filter((item) => item.query !== q)].slice(0, 6);
+        try {
+          localStorage.setItem('omni.research.searchHistory', JSON.stringify(next));
+        } catch {
+          // ignore storage errors
+        }
+        return next;
+      });
     } catch (err) {
       setSearchRes(null);
       setSearchErr((err as Error).message);
@@ -509,7 +544,7 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh, initialRe
               </div>
             )}
 
-            {searchRes && (
+            {searchRes ? (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="font-mono text-emerald-700 dark:text-emerald-400">
@@ -529,6 +564,26 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh, initialRe
                       <div className="font-mono text-[11px] text-slate-500 truncate">{item.url}</div>
                       <p className="text-slate-600 dark:text-slate-400 leading-relaxed">{item.snippetMarkdown}</p>
                     </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="p-3 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                  <span className="font-medium text-slate-700 dark:text-slate-300">Недавние запросы (сохраняются локально)</span>
+                  <span className="font-mono">5 профилей · кэш SQLite · 0 ₽</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {searchHistory.map((h) => (
+                    <button
+                      key={`${h.profile}-${h.query}`}
+                      type="button"
+                      onClick={() => void handleMetaSearch(undefined, h)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 hover:border-blue-500 text-slate-700 dark:text-slate-300"
+                    >
+                      <span className="font-mono text-[10px] text-blue-600 dark:text-blue-400">{h.profile}</span>
+                      <span className="truncate max-w-[200px]">{h.query}</span>
+                    </button>
                   ))}
                 </div>
               </div>
@@ -586,7 +641,7 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh, initialRe
                 </div>
               )}
 
-              {cdpRes && (
+              {cdpRes ? (
                 <div className="space-y-2.5 text-xs">
                   <div className="flex flex-wrap justify-between gap-2 font-mono">
                     <span className="text-emerald-700 dark:text-emerald-400">
@@ -612,6 +667,19 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh, initialRe
                       </div>
                     ))}
                   </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+                  {[
+                    { title: 'SSRF-фильтр', desc: 'Блокировка 127.0.0.1 / 169.254.x.x' },
+                    { title: 'AdBlock лист', desc: 'Вырезает gtag, analytics, trackers' },
+                    { title: 'SoM SVG-карта', desc: 'Компактные метки [SoM #1..N]' },
+                  ].map((feat) => (
+                    <div key={feat.title} className="p-2.5 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800">
+                      <div className="font-semibold text-slate-800 dark:text-slate-200">{feat.title}</div>
+                      <div className="text-slate-500 dark:text-slate-400 mt-0.5">{feat.desc}</div>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
@@ -659,7 +727,7 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh, initialRe
                 </button>
               </form>
 
-              {docsRes && (
+              {docsRes ? (
                 <div className="space-y-2 text-xs">
                   <div className="font-mono text-emerald-700 dark:text-emerald-400">
                     Найдено: {docsRes.hits.length} за {docsRes.elapsedMs} мс · Индекс: {docsRes.indexedPackages} пакетов
@@ -678,6 +746,30 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh, initialRe
                       </div>
                     ))}
                   </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+                  {(workspaceManifests.length > 0
+                    ? workspaceManifests
+                    : [
+                        { manifest: 'package.json', ecosystem: 'Node / TS', count: 0, topPackages: ['загрузка…'], queryHint: 'express' },
+                      ]
+                  ).map((m) => (
+                    <button
+                      key={m.manifest}
+                      type="button"
+                      onClick={() => void handleDocsSearch(undefined, m.queryHint)}
+                      className="text-left p-2.5 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 hover:border-emerald-500 transition-colors"
+                    >
+                      <div className="flex items-center justify-between gap-1 font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+                        <span className="truncate">{m.manifest}</span>
+                        {m.count > 0 && <span className="text-[10px] text-slate-500 shrink-0">{m.count}</span>}
+                      </div>
+                      <div className="text-slate-500 dark:text-slate-400 mt-0.5 truncate" title={m.topPackages.join(', ')}>
+                        {m.ecosystem}: {m.topPackages.join(', ')}
+                      </div>
+                    </button>
+                  ))}
                 </div>
               )}
             </div>
@@ -772,6 +864,36 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh, initialRe
                 </div>
               </div>
             )}
+
+            {!impactRes && !bisectRes && (
+              <div className="space-y-2.5 pt-1 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {[
+                    { file: 'src/engine/core_engine.ts', note: 'OmniSync · SkillRouter · RTK' },
+                    { file: 'src/engine/windows_local_agent.ts', note: 'Windows мост · LLM локал' },
+                    { file: 'src/engine/native_toolkit.ts', note: 'rg · fd · gitleaks · delta' },
+                    { file: 'crates/omni-sandbox/src/lib.rs', note: 'Rust песочница · seccomp' },
+                  ].map((item) => (
+                    <button
+                      key={item.file}
+                      type="button"
+                      onClick={() => setChangedCrate(item.file)}
+                      className={`text-left p-2.5 rounded border transition-colors ${
+                        changedCrate === item.file
+                          ? 'border-blue-500 bg-blue-50/60 dark:bg-blue-950/20'
+                          : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F17] hover:border-slate-400'
+                      }`}
+                    >
+                      <div className="font-mono text-[11px] font-semibold text-slate-800 dark:text-slate-200 truncate">{item.file}</div>
+                      <div className="text-[10px] text-slate-500 mt-0.5">{item.note}</div>
+                    </button>
+                  ))}
+                </div>
+                <div className="p-2.5 rounded bg-slate-950 text-emerald-300 font-mono text-[11px] overflow-x-auto">
+                  git bisect start HEAD HEAD~12 &amp;&amp; git bisect run npx tsx --test src/engine/omni_engines.test.ts
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="lg:col-span-6 p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
@@ -821,7 +943,7 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh, initialRe
               </button>
             </div>
 
-            {clipRes && (
+            {clipRes ? (
               <div className="p-3 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 text-xs space-y-2">
                 <div className="font-semibold text-slate-900 dark:text-slate-100">
                   Сигнатура: {clipRes.analysis.detectedSignature} · Файл: <span className="font-mono">{clipRes.analysis.fileReference}</span>
@@ -839,6 +961,15 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh, initialRe
                     Воркер «{clipRes.analysis.reproFirstTaskTitle}» запущен во Флоте.
                   </div>
                 )}
+              </div>
+            ) : (
+              <div className="p-3 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-400 space-y-1.5">
+                <div className="font-semibold text-slate-800 dark:text-slate-200">Поддерживаемые форматы перехвата</div>
+                <div className="grid grid-cols-3 gap-2 font-mono text-[10px]">
+                  <div className="p-2 rounded bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">rustc E0xxx / panic</div>
+                  <div className="p-2 rounded bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">Node / TS TypeError</div>
+                  <div className="p-2 rounded bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">Flutter RenderFlex</div>
+                </div>
               </div>
             )}
           </div>
@@ -875,8 +1006,8 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh, initialRe
             <div className="lg:col-span-5 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-medium text-slate-700 dark:text-slate-300">Canvas Golden Master Diff</span>
-                <span className={`font-mono font-semibold tabular-nums ${ssimMetrics.dssim <= 0.015 ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
-                  DSSIM {ssimMetrics.dssim.toFixed(4)} {ssimMetrics.dssim <= 0.015 ? '≤ 0.015 PASS' : '> 0.015 FAIL'}
+                <span className={`font-mono font-semibold tabular-nums ${ssimMetrics.dssim <= dssimThreshold ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
+                  DSSIM {ssimMetrics.dssim.toFixed(4)} {ssimMetrics.dssim <= dssimThreshold ? `≤ ${dssimThreshold.toFixed(3)} PASS` : `> ${dssimThreshold.toFixed(3)} FAIL`}
                 </span>
               </div>
 
@@ -944,6 +1075,23 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh, initialRe
                 onChange={(e) => setSsimSlider(Number(e.target.value))}
                 className="w-full accent-blue-600"
               />
+
+              <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1">
+                <div className="flex items-center justify-between text-[11px] font-mono">
+                  <span className="text-slate-500">Порог гейта DSSIM</span>
+                  <span className="text-slate-800 dark:text-slate-200 font-semibold tabular-nums">{dssimThreshold.toFixed(3)}</span>
+                </div>
+                <input
+                  aria-label="Порог приёмки DSSIM"
+                  type="range"
+                  min={0.005}
+                  max={0.08}
+                  step={0.005}
+                  value={dssimThreshold}
+                  onChange={(e) => setDssimThreshold(Number(e.target.value))}
+                  className="w-full accent-emerald-600"
+                />
+              </div>
             </div>
 
             <div className="lg:col-span-7">
@@ -989,8 +1137,44 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh, initialRe
                   )}
                 </div>
               ) : (
-                <div className="p-6 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-center text-xs text-slate-500">
-                  Нажмите «Прогнать весь OmniQA Lab» для живого аудита Rust-крейтов, gitleaks, fuzzing и расчёта DSSIM.
+                <div className="space-y-2.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">
+                      Чек-лист проверок OmniQA (5 контуров)
+                    </span>
+                    <span className="font-mono text-[11px] text-slate-500">
+                      Навыков: {state.skills.length} · MCP: {state.mcpServers.length}
+                    </span>
+                  </div>
+                  <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F17]">
+                    {[
+                      { name: 'Rust Audit & cargo test', detail: 'Проверка unwrap/unsafe и прогон крейтов в crates/', status: 'готов' },
+                      { name: 'omni-gitleaks-native', detail: 'Сканирование src/ и конфигов на утечки ключей/токенов', status: 'готов' },
+                      { name: 'Live Fuzzing инвариантов', detail: 'HTML-санитайзер, DCG-политики и границы путей', status: 'готов' },
+                      { name: 'Subprocess & Sidecar Probes', detail: 'uv / ffmpeg / Node stdio MCP smoke-check', status: 'готов' },
+                      {
+                        name: 'Canvas Golden Master DSSIM',
+                        detail: `Текущий расчёт: DSSIM ${ssimMetrics.dssim.toFixed(4)} / порог ${dssimThreshold.toFixed(3)}`,
+                        status: ssimMetrics.dssim <= dssimThreshold ? 'PASS' : 'FAIL',
+                      },
+                    ].map((row) => (
+                      <div key={row.name} className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-800 dark:text-slate-200 truncate">{row.name}</div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{row.detail}</div>
+                        </div>
+                        <span className={`shrink-0 font-mono text-[10px] font-semibold px-2 py-0.5 rounded ${
+                          row.status === 'PASS'
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                            : row.status === 'FAIL'
+                              ? 'bg-red-500/15 text-red-600 dark:text-red-400'
+                              : 'bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                        }`}>
+                          {row.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>

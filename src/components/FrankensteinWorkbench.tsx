@@ -65,8 +65,11 @@ interface CoverageRow {
   binaryVersion: string | null;
   patchFile: string | null;
   patchVerified: boolean;
+  diffOverlayReady?: boolean;
   frankensteinEngine: string | null;
   runtimeIntegration: string | null;
+  sourcePath?: string | null;
+  sourceExists?: boolean;
   tier: 'binary_source' | 'binary_release' | 'frankenstein_live' | 'runtime_integrated' | 'ci_or_gpu_only';
 }
 
@@ -75,8 +78,10 @@ interface CoverageData {
   binaryInstalledCount: number;
   sourceBuiltCount: number;
   patchVerifiedCount: number;
+  diffOverlayReadyCount?: number;
   frankensteinLiveCount: number;
   runtimeIntegratedCount: number;
+  sourceVerifiedCount?: number;
   activeGluedCount: number;
   ciOrGpuOnlyCount: number;
   extraLocalBinaries: Array<{ id: string; version: string; binaryPath: string; buildOrigin?: string }>;
@@ -761,7 +766,7 @@ export const FrankensteinWorkbench: React.FC = () => {
                 Честный аудит склейки всех {coverage.totalDonors} доноров
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Склейка вживую: <strong className="text-emerald-400">{coverage.activeGluedCount}/{coverage.totalDonors}</strong> · Бинари на диске: <strong>{coverage.binaryInstalledCount + coverage.extraLocalBinaries.length}</strong> ({coverage.binaryInstalledCount} из каталога + {coverage.extraLocalBinaries.length} доп., в т.ч. <span className="font-mono">omni-frankenstein</span>) · В коде (Rust + TS parity): <strong>28/28</strong> · Патчи git diff: <strong>{coverage.patchVerifiedCount}/20</strong> · CI/GPU-only: <strong>{coverage.ciOrGpuOnlyCount}</strong>
+                Внедрено в код: <strong className="text-emerald-400">{coverage.activeGluedCount}/{coverage.totalDonors}</strong> · Файлы на диске: <strong className="text-sky-400">{coverage.sourceVerifiedCount ?? coverage.activeGluedCount}/{coverage.totalDonors}</strong> · Бинари на хосте: <strong>{coverage.binaryInstalledCount + coverage.extraLocalBinaries.length}</strong> · Движки (Rust + TS parity): <strong>28/28</strong> · Unified-diff патчи: <strong>{coverage.diffOverlayReadyCount ?? 0}/20</strong> · Применено к upstream: <strong>{coverage.patchVerifiedCount}/20</strong> · CI/GPU-only: <strong>{coverage.ciOrGpuOnlyCount}</strong>
               </p>
             </div>
             <button
@@ -831,9 +836,9 @@ export const FrankensteinWorkbench: React.FC = () => {
                             </span>
                           </td>
                           <td className="px-2.5 py-1.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                            {row.frankensteinEngine ?? (row.patchVerified ? 'patch ok' : '—')}
+                            {row.frankensteinEngine ?? (row.diffOverlayReady ? 'diff ready' : row.sourcePath ? row.sourcePath.split('/').pop() : '—')}
                           </td>
-                          <td className="px-2.5 py-1.5 text-[11px] text-slate-600 dark:text-slate-300 max-w-xs truncate">
+                          <td className="px-2.5 py-1.5 text-[11px] text-slate-600 dark:text-slate-300 max-w-xs truncate" title={row.runtimeIntegration || row.sourcePath || ''}>
                             {row.binaryVersion || row.runtimeIntegration || row.whatWeTake}
                           </td>
                         </tr>

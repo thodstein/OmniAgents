@@ -1,7 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Database,
   Download,
   FlaskConical,
@@ -15,6 +17,7 @@ import {
   ShieldCheck,
   Sparkles,
   SlidersHorizontal,
+  Terminal,
   Trash2,
 } from 'lucide-react';
 import { apiPost, type OmniAppState } from '../api/client';
@@ -138,6 +141,7 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [loraCmdCopied, setLoraCmdCopied] = useState(false);
 
   const stats = useMemo(() => {
     const traces = state.distillTraces;
@@ -1014,6 +1018,110 @@ ${chosen.replace(SECRET_PREVIEW_RE, '[REDACTED_SECRET]')}${kind === 'orpo_correc
                 </div>
               </div>
             ))}
+          </div>
+
+          {/* Shadow Exam Side-by-Side Comparison + llama.cpp CLI Command Builder */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pt-3 border-t border-slate-200 dark:border-slate-800">
+            <div className="lg:col-span-6 p-4 rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                  <FlaskConical className="w-3.5 h-3.5 text-emerald-600" />
+                  Сравнение адаптеров (Shadow Exam vs база)
+                </h3>
+                <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                  Лидер: {(stats.bestExam * 100).toFixed(1)}%
+                </span>
+              </div>
+              <div className="space-y-2.5 text-[11px]">
+                {state.loras.map((lora) => {
+                  const pct = Math.min(100, Math.round(lora.shadowExamScore * 1000) / 10);
+                  const prevPct = Math.min(100, Math.round((lora.previousScore || 0) * 1000) / 10);
+                  const delta = Math.round((pct - prevPct) * 10) / 10;
+                  return (
+                    <div key={`cmp-${lora.id}`} className="space-y-1">
+                      <div className="flex items-center justify-between gap-2 font-mono">
+                        <span className="truncate text-slate-800 dark:text-slate-200">
+                          {lora.active ? '● ' : ''}{lora.domain} ({lora.sizeMb} МБ)
+                        </span>
+                        <span className="shrink-0 tabular-nums">
+                          <span className="font-semibold text-emerald-600 dark:text-emerald-400">{pct.toFixed(1)}%</span>
+                          <span className={`ml-1.5 ${delta >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-500'}`}>
+                            {delta >= 0 ? `+${delta.toFixed(1)}` : delta.toFixed(1)}
+                          </span>
+                        </span>
+                      </div>
+                      <div className="relative h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                        <div
+                          className="absolute inset-y-0 left-0 bg-slate-400/50 dark:bg-slate-600/60 rounded-full"
+                          style={{ width: `${prevPct}%` }}
+                          title={`Предыдущий балл: ${prevPct.toFixed(1)}%`}
+                        />
+                        <div
+                          className={`relative h-full rounded-full ${lora.active ? 'bg-emerald-500' : 'bg-blue-500'}`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800 text-[10px] font-mono text-slate-500">
+                <span>Суммарно LoRA: {state.loras.reduce((s, l) => s + l.sizeMb, 0)} МБ</span>
+                <span>Серый фон — previousScore · Потолок RTX 3060: {VRAM_BUDGET_GB} ГБ</span>
+              </div>
+            </div>
+
+            <div className="lg:col-span-6 p-4 rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-3 flex flex-col">
+              {(() => {
+                const active = stats.activeLora ?? state.loras[0] ?? null;
+                const cliCmd = active
+                  ? `llama-server \\\n  --model models/${active.baseModel}.gguf \\\n  --lora .omni/loras/${active.filename} \\\n  --ctx-size ${maxSeqLen} \\\n  --n-gpu-layers 99 \\\n  --flash-attn \\\n  --host 127.0.0.1 --port 8080`
+                  : 'llama-server --model models/Qwen3-Coder-7B-Q4_K_M.gguf --ctx-size 4096 --n-gpu-layers 99';
+                return (
+                  <>
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                        <Terminal className="w-3.5 h-3.5 text-blue-600" />
+                        Команда запуска llama.cpp (--lora)
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(cliCmd);
+                          setLoraCmdCopied(true);
+                          window.setTimeout(() => setLoraCmdCopied(false), 1800);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                      >
+                        {loraCmdCopied ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                        {loraCmdCopied ? 'Скопировано' : 'Копировать'}
+                      </button>
+                    </div>
+                    <pre className="p-3 rounded bg-slate-950 text-emerald-300 font-mono text-[11px] overflow-x-auto leading-relaxed whitespace-pre">
+                      {cliCmd}
+                    </pre>
+                    {active && (
+                      <div className="grid grid-cols-3 gap-2 text-[11px] font-mono mt-auto pt-1">
+                        <div className="p-2 rounded bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+                          <div className="text-[10px] text-slate-500">Шаблон</div>
+                          <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">{active.template}</div>
+                        </div>
+                        <div className="p-2 rounded bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+                          <div className="text-[10px] text-slate-500">Размер</div>
+                          <div className="font-semibold text-slate-900 dark:text-slate-100">{active.sizeMb} МБ</div>
+                        </div>
+                        <div className="p-2 rounded bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+                          <div className="text-[10px] text-slate-500">OTA Android</div>
+                          <div className={`font-semibold ${active.androidOtaReady ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
+                            {active.androidOtaReady ? 'Готов' : 'ПК-only'}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
           </div>
         </section>
       )}
