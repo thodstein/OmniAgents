@@ -106,6 +106,7 @@ export const MobileWorkspaceSheet: React.FC<MobileWorkspaceSheetProps> = ({
   const [newFilePath, setNewFilePath] = useState('src/utils/new_helper.ts');
   const [newFileContent, setNewFileContent] = useState('');
   const [createFileBusy, setCreateFileBusy] = useState(false);
+  const [subReviewBusy, setSubReviewBusy] = useState(false);
 
   const loadBranches = useCallback(async () => {
     try {
@@ -438,6 +439,31 @@ export const MobileWorkspaceSheet: React.FC<MobileWorkspaceSheetProps> = ({
               {viewerMeta.blake3 ? ` · ${viewerMeta.blake3.slice(0, 8)}` : ''}
             </span>
             <div className="shrink-0 flex items-center gap-2">
+              {activeSessionId && (
+                <button
+                  type="button"
+                  disabled={subReviewBusy}
+                  onClick={async () => {
+                    if (subReviewBusy) return;
+                    setSubReviewBusy(true);
+                    try {
+                      await apiPost(`/api/remote/sessions/${encodeURIComponent(activeSessionId)}/subagent`, {
+                        role: 'review',
+                        task: `/diff ${viewerPath}`,
+                        autoRun: true,
+                      });
+                      setNotice(`Субагент-ревью запущен для ${viewerPath}`);
+                    } catch (err) {
+                      setNotice(`Ошибка субагента: ${(err as Error).message}`);
+                    } finally {
+                      setSubReviewBusy(false);
+                    }
+                  }}
+                  className="font-medium text-cyan-300 hover:underline whitespace-nowrap disabled:opacity-40"
+                >
+                  {subReviewBusy ? 'Запуск…' : 'Субагент'}
+                </button>
+              )}
               {onReviewFile && (
                 <button
                   type="button"
@@ -457,6 +483,12 @@ export const MobileWorkspaceSheet: React.FC<MobileWorkspaceSheetProps> = ({
                 </button>
               )}
             </div>
+          </div>
+        )}
+        {notice && (
+          <div className="shrink-0 px-3 py-1 bg-emerald-950/60 border-b border-emerald-800/70 text-[10px] font-mono text-emerald-200 flex items-center justify-between gap-2">
+            <span className="truncate">{notice}</span>
+            <button type="button" onClick={() => setNotice(null)} className="text-slate-400">×</button>
           </div>
         )}
         <div className="flex-1 min-h-0 overflow-auto bg-[#05070B] font-mono text-[11px] leading-relaxed">
@@ -650,15 +682,45 @@ export const MobileWorkspaceSheet: React.FC<MobileWorkspaceSheetProps> = ({
 
           {selectedDiffPath && (
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-[11px] font-mono text-slate-300">
+              <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-300">
                 <span className="truncate">Diff: {selectedDiffPath}</span>
-                <button
-                  type="button"
-                  onClick={() => setSelectedDiffPath(null)}
-                  className="text-slate-400 hover:text-white shrink-0"
-                >
-                  Закрыть
-                </button>
+                <div className="shrink-0 flex items-center gap-2.5">
+                  {activeSessionId && (
+                    <button
+                      type="button"
+                      disabled={subReviewBusy}
+                      onClick={async () => {
+                        if (subReviewBusy) return;
+                        setSubReviewBusy(true);
+                        try {
+                          const target = selectedDiffPath.startsWith('(')
+                            ? '/diff'
+                            : `/diff ${selectedDiffPath.replace(/\s*\(staged\)$/, '')}`;
+                          await apiPost(`/api/remote/sessions/${encodeURIComponent(activeSessionId)}/subagent`, {
+                            role: 'review',
+                            task: target,
+                            autoRun: true,
+                          });
+                          setNotice(`Субагент-ревью запущен (${target})`);
+                        } catch (err) {
+                          setNotice(`Ошибка субагента: ${(err as Error).message}`);
+                        } finally {
+                          setSubReviewBusy(false);
+                        }
+                      }}
+                      className="font-medium text-cyan-300 hover:underline whitespace-nowrap disabled:opacity-40"
+                    >
+                      {subReviewBusy ? 'Запуск…' : 'Субагент'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDiffPath(null)}
+                    className="text-slate-400 hover:text-white shrink-0"
+                  >
+                    Закрыть
+                  </button>
+                </div>
               </div>
               {diffLoading ? (
                 <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-400">

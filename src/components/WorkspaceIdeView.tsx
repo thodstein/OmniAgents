@@ -22,6 +22,7 @@ import {
   Save,
   Search,
   Send,
+  ShieldCheck,
   Sparkles,
   Terminal,
   Trash2,
@@ -192,6 +193,7 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
   const [editorMode, setEditorMode] = useState<'code' | 'diff'>('code');
   const [saving, setSaving] = useState(false);
   const [sendingDiff, setSendingDiff] = useState(false);
+  const [spawningReviewSub, setSpawningReviewSub] = useState(false);
   const [showBackups, setShowBackups] = useState(false);
   const [showSymbols, setShowSymbols] = useState(false);
   const [showFindBar, setShowFindBar] = useState(false);
@@ -838,6 +840,38 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
     }
   };
 
+  const handleSpawnFileReviewSubagent = async () => {
+    if (!activeTab || spawningReviewSub) return;
+    setSpawningReviewSub(true);
+    try {
+      const list = await apiGet<{ sessions?: Array<{ id: string; archived?: boolean; parentSessionId?: string | null }> }>(
+        '/api/remote/sessions',
+      );
+      const target =
+        list.sessions?.find((s) => !s.archived && !s.parentSessionId) ??
+        list.sessions?.[0];
+      if (!target) {
+        setNotice('Не найдена активная сессия агента для запуска субагента-ревьюера.');
+        return;
+      }
+      const res = await apiPost<{ subagent?: { title?: string } }>(
+        `/api/remote/sessions/${encodeURIComponent(target.id)}/subagent`,
+        {
+          role: 'review',
+          task: `/diff ${activeTab.path}`,
+          autoRun: true,
+        },
+      );
+      setNotice(
+        `Субагент-ревью запущен для ${activeTab.path}${res.subagent?.title ? ` («${res.subagent.title}»)` : ''}. Откройте «Управление агентами» для слияния отчёта.`,
+      );
+    } catch (err) {
+      setNotice(`Ошибка запуска субагента-ревью: ${(err as Error).message}`);
+    } finally {
+      setSpawningReviewSub(false);
+    }
+  };
+
   const handleReplaceInFile = (replaceAll: boolean) => {
     if (!activeTab || !findText) return;
     const content = activeTab.draftContent;
@@ -1024,14 +1058,25 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
             </button>
           )}
           {activeTab && (
-            <button
-              type="button"
-              onClick={() => void onSendFileToAgent(activeTab.path)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-indigo-500/50 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50"
-            >
-              <Bot className="w-3.5 h-3.5" />
-              Обсудить с агентом (@файл)
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={spawningReviewSub}
+                onClick={() => void handleSpawnFileReviewSubagent()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-cyan-500/50 bg-cyan-50 dark:bg-cyan-950/30 text-cyan-700 dark:text-cyan-300 hover:bg-cyan-100 dark:hover:bg-cyan-900/40 disabled:opacity-40"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                {spawningReviewSub ? 'Запуск…' : 'Субагент-ревью'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void onSendFileToAgent(activeTab.path)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-indigo-500/50 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50"
+              >
+                <Bot className="w-3.5 h-3.5" />
+                Обсудить с агентом (@файл)
+              </button>
+            </>
           )}
           <button
             type="button"

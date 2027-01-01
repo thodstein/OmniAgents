@@ -309,7 +309,7 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
         </div>
 
         <form onSubmit={handleRunRouter} className="mt-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <div className="lg:col-span-5">
+          <div className="lg:col-span-4">
             <label htmlFor="router-intent" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
               Запрос / Намерение (Signal 3: Semantic Intent)
             </label>
@@ -349,7 +349,7 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
               ))}
             </select>
           </div>
-          <div className="lg:col-span-2 flex flex-col justify-between">
+          <div className="lg:col-span-3 flex flex-col justify-between">
             <label htmlFor="router-tier" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
               Уровень модели
             </label>
@@ -358,7 +358,7 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
                 id="router-tier"
                 value={tier}
                 onChange={(e) => setTier(e.target.value as CoderTier)}
-                className="w-full px-2 py-2 text-xs rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                className="flex-1 min-w-[92px] px-2.5 py-2 text-xs rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
               >
                 <option value="Tier0Local">Tier 0</option>
                 <option value="Tier1Fast">Tier 1</option>

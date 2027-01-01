@@ -230,57 +230,57 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
   return (
     <div className="space-y-6">
       {/* Studio Category Sub-tabs */}
-      <div className="flex flex-wrap items-center gap-2 p-1.5 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-medium">
+      <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-medium">
         <button
           type="button"
           onClick={() => setActiveStudioTab('allsports_3d')}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-lg transition-all ${
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all whitespace-nowrap ${
             activeStudioTab === 'allsports_3d'
               ? 'bg-emerald-600 text-white font-semibold shadow-md'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
           }`}
         >
-          <Dumbbell className="w-4 h-4" />
-          <span>AllSports 3D Биомеханика (1678 видов спорта)</span>
+          <Dumbbell className="w-3.5 h-3.5 shrink-0" />
+          <span>AllSports 3D (1678 видов)</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveStudioTab('omni_slides')}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-lg transition-all ${
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all whitespace-nowrap ${
             activeStudioTab === 'omni_slides'
               ? 'bg-blue-600 text-white font-semibold shadow-md'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
           }`}
         >
-          <Presentation className="w-4 h-4" />
-          <span>Студия OmniSlides (.pptx · Typst · HTML5)</span>
+          <Presentation className="w-3.5 h-3.5 shrink-0" />
+          <span>OmniSlides (.pptx · Typst)</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveStudioTab('media_3d_video')}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-lg transition-all ${
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all whitespace-nowrap ${
             activeStudioTab === 'media_3d_video'
               ? 'bg-indigo-600 text-white font-semibold shadow-md'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
           }`}
         >
-          <Film className="w-4 h-4" />
-          <span>3D GLB & FFmpeg Видео</span>
+          <Film className="w-3.5 h-3.5 shrink-0" />
+          <span>3D GLB и FFmpeg Видео</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveStudioTab('omni_science')}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-lg transition-all ${
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all whitespace-nowrap ${
             activeStudioTab === 'omni_science'
               ? 'bg-purple-600 text-white font-semibold shadow-md'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
           }`}
         >
-          <BookCheck className="w-4 h-4" />
-          <span>OmniScience & MedVerify (PubMed · Crossref)</span>
+          <BookCheck className="w-3.5 h-3.5 shrink-0" />
+          <span>OmniScience и MedVerify</span>
         </button>
       </div>
 

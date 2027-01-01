@@ -72,6 +72,7 @@ import {
 import { MobileDiffViewer } from './mobile/MobileDiffViewer';
 import { MobileWorkspaceSheet } from './mobile/MobileWorkspaceSheet';
 import { MobileSessionSettingsDrawer } from './mobile/MobileSessionSettingsDrawer';
+import { AgentWatchersPanel } from './AgentWatchersPanel';
 import { AgentMarkdown } from './shared/AgentMarkdown';
 import { PWAInstallButton } from './PWAInstallButton';
 import { OfflineIndicator } from './OfflineIndicator';
@@ -171,6 +172,11 @@ export function MobileFrankensteinApp({
   const [expandedToolIds, setExpandedToolIds] = useState<Record<string, boolean>>({});
   const [mobileNotice, setMobileNotice] = useState<string | null>(null);
   const [showArchivedSessions, setShowArchivedSessions] = useState(false);
+  const [sessionSearchOpen, setSessionSearchOpen] = useState(false);
+  const [sessionSearchQuery, setSessionSearchQuery] = useState('');
+  const [handoffTargetId, setHandoffTargetId] = useState('');
+  const [newPermPattern, setNewPermPattern] = useState('');
+  const [newPermAction, setNewPermAction] = useState<SessionPermissionRule['action']>('allow');
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [editingMessageText, setEditingMessageText] = useState('');
 
@@ -249,15 +255,21 @@ export function MobileFrankensteinApp({
   );
 
   const visibleSessions = useMemo(() => {
-    const filtered = bridge.sessions.filter(
-      (s) => showArchivedSessions || !s.archived || s.id === activeSession?.id,
-    );
+    const q = sessionSearchQuery.trim().toLowerCase();
+    const filtered = bridge.sessions.filter((s) => {
+      if (!showArchivedSessions && s.archived && s.id !== activeSession?.id) return false;
+      if (q && s.id !== activeSession?.id) {
+        const hay = `${s.title} ${s.coder} ${s.subagentRole || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
     return [...filtered].sort((a, b) => {
       const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
       if (pinDiff !== 0) return pinDiff;
       return 0;
     });
-  }, [bridge.sessions, showArchivedSessions, activeSession?.id]);
+  }, [bridge.sessions, showArchivedSessions, sessionSearchQuery, activeSession?.id]);
 
   const activeAccount = useMemo(() => {
     const list = appState?.accounts ?? [];
@@ -512,6 +524,34 @@ export function MobileFrankensteinApp({
     }
   };
 
+  const handleSpawnMobileSubagentSwarm = async () => {
+    if (!dagGoal.trim() || dagBusy || !activeSession) return;
+    setDagBusy(true);
+    setDagFeedback(null);
+    try {
+      const goalText = dagGoal.trim();
+      const targets: Array<{ role: SubagentRole; task: string }> = [
+        { role: 'security', task: '/gitleaks src' },
+        { role: 'explore', task: `/rg ${goalText.split(/\s+/)[0] || 'blake3'}` },
+        { role: 'plan', task: `[Swarm Plan] ${goalText.slice(0, 120)}` },
+        { role: 'test', task: '/typecheck' },
+      ];
+      const results = await Promise.allSettled(
+        targets.map((t) =>
+          bridge.spawnSubagent(activeSession.id, { role: t.role, task: t.task, autoRun: true }),
+        ),
+      );
+      const okCount = results.filter((r) => r.status === 'fulfilled').length;
+      setDagFeedback(`Рой субагентов запущен: ${okCount}/4 дочерних агентов (security, explore, plan, test).`);
+      if (prefs.haptics) triggerHaptic([30, 20, 30]);
+      setTab('agents');
+    } catch (err) {
+      setDagFeedback(`Ошибка роя субагентов: ${(err as Error).message}`);
+    } finally {
+      setDagBusy(false);
+    }
+  };
+
   const handleSpawnSwarmWorker = async () => {
     if (!dagGoal.trim() || dagBusy) return;
     setDagBusy(true);
@@ -711,8 +751,54 @@ export function MobileFrankensteinApp({
           {/* TAB 1: AGENTS CHAT & MULTI-SESSION THREAD */}
           {tab === 'agents' && (
             <div className="flex-1 min-h-0 flex flex-col">
-              {/* Session Selector Strip */}
+              {/* Session Selector Strip + Search */}
+              {sessionSearchOpen && (
+                <div className="shrink-0 px-3 py-1.5 border-b border-slate-800/80 bg-[#090D16] flex items-center gap-1.5">
+                  <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <input
+                    type="text"
+                    value={sessionSearchQuery}
+                    onChange={(e) => setSessionSearchQuery(e.target.value)}
+                    placeholder="Поиск по сессиям, кодерам, sub:роли..."
+                    aria-label="Поиск по сессиям"
+                    className="flex-1 min-w-0 bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none"
+                  />
+                  {sessionSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSessionSearchQuery('')}
+                      className="text-slate-400 hover:text-white text-[10px] font-mono"
+                    >
+                      Сброс
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSessionSearchOpen(false);
+                      setSessionSearchQuery('');
+                    }}
+                    className="p-0.5 text-slate-400 hover:text-white"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
               <div className="shrink-0 px-3 py-2 border-b border-slate-800/80 bg-[#0C111B] flex items-center gap-1.5 overflow-x-auto">
+                {bridge.sessions.length > 3 && (
+                  <button
+                    type="button"
+                    aria-label="Поиск по сессиям"
+                    onClick={() => setSessionSearchOpen((v) => !v)}
+                    className={`shrink-0 p-1.5 rounded-md border ${
+                      sessionSearchOpen
+                        ? 'bg-cyan-950/60 border-cyan-600 text-cyan-200'
+                        : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Search className="w-3.5 h-3.5" />
+                  </button>
+                )}
                 {visibleSessions.map((sess) => {
                   const selected = sess.id === activeSession?.id;
                   return (
@@ -1645,17 +1731,76 @@ export function MobileFrankensteinApp({
                     + Воркер во Флот
                   </button>
                 </div>
-                <button
-                  type="button"
-                  disabled={dagBusy || bridge.sessions.length === 0}
-                  onClick={() => void handleBroadcastAll()}
-                  className="w-full py-2 px-3 rounded-lg text-xs font-medium bg-indigo-950/60 border border-indigo-700/80 text-indigo-200 hover:bg-indigo-900/60 disabled:opacity-50"
-                >
-                  Разослать всем сессиям ({bridge.sessions.length})
-                </button>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={dagBusy || !activeSession}
+                    onClick={() => void handleSpawnMobileSubagentSwarm()}
+                    className="py-2 px-3 rounded-lg text-xs font-medium bg-cyan-950/70 border border-cyan-700/80 text-cyan-200 hover:bg-cyan-900/60 disabled:opacity-50"
+                  >
+                    Рой субагентов (4)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={dagBusy || bridge.sessions.length === 0}
+                    onClick={() => void handleBroadcastAll()}
+                    className="py-2 px-3 rounded-lg text-xs font-medium bg-indigo-950/60 border border-indigo-700/80 text-indigo-200 hover:bg-indigo-900/60 disabled:opacity-50"
+                  >
+                    Всем сессиям ({bridge.sessions.length})
+                  </button>
+                </div>
                 {dagFeedback && (
                   <div className="text-xs text-emerald-300 bg-emerald-950/40 border border-emerald-800/60 rounded-lg px-2.5 py-2">
                     {dagFeedback}
+                  </div>
+                )}
+                {activeSession && bridge.sessions.length > 1 && (
+                  <div className="pt-2 border-t border-slate-800 flex items-center gap-1.5">
+                    <select
+                      aria-label="Целевая сессия для P2P handoff"
+                      value={handoffTargetId || bridge.sessions.find((s) => s.id !== activeSession.id && !s.archived)?.id || ''}
+                      onChange={(e) => setHandoffTargetId(e.target.value)}
+                      className="flex-1 min-w-0 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-[11px] text-slate-200 truncate"
+                    >
+                      {bridge.sessions
+                        .filter((s) => s.id !== activeSession.id && !s.archived)
+                        .map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.coder}: {s.title.slice(0, 32)}
+                          </option>
+                        ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={dagBusy || !dagGoal.trim()}
+                      onClick={async () => {
+                        const targetId =
+                          handoffTargetId || bridge.sessions.find((s) => s.id !== activeSession.id && !s.archived)?.id;
+                        if (!targetId) return;
+                        setDagBusy(true);
+                        setDagFeedback(null);
+                        try {
+                          const res = await bridge.sendP2PHandoff({
+                            fromSessionId: activeSession.id,
+                            toSessionId: targetId,
+                            prompt: dagGoal.trim(),
+                            autoExecute: true,
+                          });
+                          if (res.message.loopBlocked) {
+                            setDagFeedback(`Loop Guard остановил handoff (hop ${res.message.hopIndex}/${res.message.maxHops}).`);
+                          } else {
+                            setDagFeedback(`P2P Handoff выполнен (hop ${res.message.hopIndex}/${res.message.maxHops}).`);
+                          }
+                        } catch (err) {
+                          setDagFeedback(`Ошибка handoff: ${(err as Error).message}`);
+                        } finally {
+                          setDagBusy(false);
+                        }
+                      }}
+                      className="shrink-0 px-2.5 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 text-[11px] font-medium text-white disabled:opacity-50 whitespace-nowrap"
+                    >
+                      P2P Handoff
+                    </button>
                   </div>
                 )}
               </div>
@@ -1813,6 +1958,18 @@ export function MobileFrankensteinApp({
                     </div>
                   ))}
                 </div>
+              </div>
+
+              {/* Background Watchers (Cron/Guard parity with Desktop) */}
+              <div className="dark p-3.5 rounded-xl bg-[#111827] border border-slate-800">
+                <AgentWatchersPanel
+                  sessions={bridge.sessions}
+                  activeSessionId={activeSession?.id}
+                  onNotify={(msg) => setDagFeedback(msg)}
+                  onSessionUpdated={async () => {
+                    await bridge.refreshStatus();
+                  }}
+                />
               </div>
             </div>
           )}
@@ -1995,6 +2152,134 @@ export function MobileFrankensteinApp({
                   ))
                 )}
               </div>
+
+              {/* Live Session Permission Rules & Auto-Accept (parity with OpenCode/Antigravity) */}
+              {activeSession && (
+                <div className="p-3.5 rounded-xl bg-[#111827] border border-slate-800 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                      <ShieldCheck className="w-4 h-4 text-cyan-400 shrink-0" />
+                      <span>Правила разрешений</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void bridge.updateSession(activeSession.id, {
+                          autoAccept: !activeSession.autoAccept,
+                        })
+                      }
+                      className={`px-2 py-0.5 rounded border text-[10px] font-mono ${
+                        activeSession.autoAccept
+                          ? 'bg-emerald-600 border-emerald-500 text-white'
+                          : 'bg-slate-900 border-slate-700 text-slate-300'
+                      }`}
+                    >
+                      Auto-Accept: {activeSession.autoAccept ? 'ВКЛ' : 'ВЫКЛ'}
+                    </button>
+                  </div>
+                  {(() => {
+                    const rules: SessionPermissionRule[] =
+                      Array.isArray(activeSession.permissionRules) && activeSession.permissionRules.length > 0
+                        ? activeSession.permissionRules
+                        : createDefaultPermissionRules();
+                    const cycleAction = (a: SessionPermissionRule['action']): SessionPermissionRule['action'] =>
+                      a === 'allow' ? 'ask' : a === 'ask' ? 'deny' : 'allow';
+                    const actionStyle = (a: SessionPermissionRule['action']) =>
+                      a === 'allow'
+                        ? 'bg-emerald-950/70 border-emerald-700 text-emerald-300'
+                        : a === 'deny'
+                          ? 'bg-red-950/70 border-red-700 text-red-300'
+                          : 'bg-amber-950/70 border-amber-700 text-amber-300';
+                    return (
+                      <div className="space-y-1.5">
+                        {rules.map((r) => (
+                          <div
+                            key={r.id}
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="font-mono text-slate-100 truncate">{r.pattern}</div>
+                              {r.description && (
+                                <div className="text-[10px] text-slate-400 truncate">{r.description}</div>
+                              )}
+                            </div>
+                            <div className="shrink-0 flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const next = rules.map((x) =>
+                                    x.id === r.id ? { ...x, action: cycleAction(x.action) } : x,
+                                  );
+                                  void bridge.savePermissionRules(activeSession.id, next);
+                                }}
+                                className={`px-2 py-0.5 rounded border font-mono text-[10px] uppercase ${actionStyle(r.action)}`}
+                              >
+                                {r.action}
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Удалить правило ${r.pattern}`}
+                                onClick={() => {
+                                  const next = rules.filter((x) => x.id !== r.id);
+                                  void bridge.savePermissionRules(activeSession.id, next);
+                                }}
+                                className="p-1 text-slate-500 hover:text-red-400"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                        <form
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            const pat = newPermPattern.trim();
+                            if (!pat) return;
+                            const next: SessionPermissionRule[] = [
+                              ...rules,
+                              {
+                                id: `perm-m-${Date.now().toString(36)}`,
+                                pattern: pat,
+                                action: newPermAction,
+                                description: 'Добавлено из Mobile Approvals',
+                              },
+                            ];
+                            await bridge.savePermissionRules(activeSession.id, next);
+                            setNewPermPattern('');
+                          }}
+                          className="pt-1.5 flex items-center gap-1.5"
+                        >
+                          <input
+                            type="text"
+                            value={newPermPattern}
+                            onChange={(e) => setNewPermPattern(e.target.value)}
+                            aria-label="Шаблон нового правила"
+                            placeholder="Напр. shell:npm test*"
+                            className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 font-mono text-[11px] text-white focus:outline-none focus:border-cyan-500"
+                          />
+                          <select
+                            aria-label="Действие нового правила"
+                            value={newPermAction}
+                            onChange={(e) => setNewPermAction(e.target.value as SessionPermissionRule['action'])}
+                            className="shrink-0 px-1.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 font-mono text-[10px] uppercase text-slate-200"
+                          >
+                            <option value="allow">allow</option>
+                            <option value="ask">ask</option>
+                            <option value="deny">deny</option>
+                          </select>
+                          <button
+                            type="submit"
+                            disabled={!newPermPattern.trim()}
+                            className="shrink-0 px-2.5 py-1.5 rounded-lg bg-cyan-700 hover:bg-cyan-600 text-[11px] font-medium text-white disabled:opacity-40"
+                          >
+                            +
+                          </button>
+                        </form>
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
 
               {/* All Pending Colored Diff Proposals */}
               <div className="p-3.5 rounded-xl bg-[#111827] border border-slate-800 space-y-2">

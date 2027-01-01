@@ -624,7 +624,7 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
                     <option key={c.id} value={c.id}>{c.name}</option>
                   ))}
                 </select>
-                <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+                <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 sm:col-span-2">
                   <input
                     type="checkbox"
                     checked={applyToWorkspace}

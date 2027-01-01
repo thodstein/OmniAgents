@@ -18,6 +18,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import { apiPost } from '../../api/client';
 import type {
   ExecutionBackend,
   PermissionPolicy,
@@ -55,6 +56,7 @@ interface MobileSessionSettingsDrawerProps {
   onMergeSubagent: (childSessionId: string) => Promise<void>;
   onSavePermissionRules: (rules: SessionPermissionRule[]) => Promise<void>;
   onUpdateSession: (patch: {
+    title?: string;
     model?: string;
     coder?: RemoteCoderKind;
     executionBackend?: ExecutionBackend;
@@ -139,6 +141,9 @@ export const MobileSessionSettingsDrawer: React.FC<MobileSessionSettingsDrawerPr
   const [macroBusy, setMacroBusy] = useState(false);
   const [skillFilter, setSkillFilter] = useState('');
   const [wtCreating, setWtCreating] = useState(false);
+  const [titleDraft, setTitleDraft] = useState('');
+  const [titleLoadedFor, setTitleLoadedFor] = useState('');
+  const [harvestingDistill, setHarvestingDistill] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
   if (!open || !session) return null;
@@ -146,6 +151,10 @@ export const MobileSessionSettingsDrawer: React.FC<MobileSessionSettingsDrawerPr
   if (rulesLoadedFor !== session.id) {
     setRulesLoadedFor(session.id);
     setRulesDraft(session.customRules || '');
+  }
+  if (titleLoadedFor !== session.id) {
+    setTitleLoadedFor(session.id);
+    setTitleDraft(session.title || '');
   }
 
   const flash = (msg: string) => {
@@ -234,6 +243,58 @@ export const MobileSessionSettingsDrawer: React.FC<MobileSessionSettingsDrawerPr
             >
               <Archive className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">{session.archived ? 'Из архива' : 'В архив'}</span>
+            </button>
+          </div>
+
+          {/* Inline Session Rename + One-Tap OmniDistill Trace Harvest */}
+          <div className="space-y-2">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const nextTitle = titleDraft.trim();
+                if (!nextTitle) return;
+                await onUpdateSession({ title: nextTitle });
+                flash('Название сессии обновлено');
+              }}
+              className="flex gap-1.5"
+            >
+              <input
+                type="text"
+                value={titleDraft}
+                onChange={(e) => setTitleDraft(e.target.value)}
+                aria-label="Название сессии"
+                placeholder="Название сессии..."
+                className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-white focus:outline-none focus:border-cyan-500"
+              />
+              <button
+                type="submit"
+                disabled={!titleDraft.trim() || titleDraft.trim() === session.title}
+                className="shrink-0 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-100 disabled:opacity-40"
+              >
+                Переименовать
+              </button>
+            </form>
+            <button
+              type="button"
+              disabled={harvestingDistill}
+              onClick={async () => {
+                if (harvestingDistill) return;
+                setHarvestingDistill(true);
+                try {
+                  const res = await apiPost<{ ok: boolean; harvestedCount: number; redactedSecrets: number }>(
+                    '/api/distill/harvest-session',
+                    { sessionId: session.id },
+                  );
+                  flash(`В OmniDistill сохранено: ${res.harvestedCount} (скрыто секретов: ${res.redactedSecrets})`);
+                } catch (err) {
+                  flash(`Ошибка Distill: ${(err as Error).message}`);
+                } finally {
+                  setHarvestingDistill(false);
+                }
+              }}
+              className="w-full py-1.5 px-3 rounded-lg bg-violet-950/60 hover:bg-violet-900/60 border border-violet-700/80 text-[11px] font-medium text-violet-200 disabled:opacity-50"
+            >
+              {harvestingDistill ? 'Экспорт трассы…' : 'Сохранить трассу в OmniDistill'}
             </button>
           </div>
 

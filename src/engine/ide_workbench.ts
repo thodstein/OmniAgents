@@ -796,9 +796,16 @@ export async function getIdeGitDiff(workspaceRoot: string, relPath?: string, sta
       diff: text ? text.slice(0, 12000) : `Нет незакоммиченных diff-изменений для ${label}.`,
     };
   } catch (err) {
+    const rawMsg = (err as Error).message || '';
+    if (/not a git repository/i.test(rawMsg)) {
+      return {
+        path: label,
+        diff: 'Git-репозиторий не инициализирован в рабочей папке — незафиксированных изменений нет.',
+      };
+    }
     return {
       path: label,
-      diff: `Не удалось получить git diff: ${(err as Error).message}`,
+      diff: `Не удалось получить git diff: ${rawMsg.split('\n')[0]}`,
     };
   }
 }

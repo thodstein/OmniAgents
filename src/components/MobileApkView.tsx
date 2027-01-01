@@ -37,6 +37,7 @@ import {
 import { extractThinkingBlock } from '../engine/agent_client_helpers';
 import { ExplainDisclosure } from './ExplainDisclosure';
 import { PWAInstallButton } from './PWAInstallButton';
+import { AgentMarkdown } from './shared/AgentMarkdown';
 
 interface HostPairingInfo {
   hostname: string;
@@ -600,9 +601,13 @@ export const MobileApkView: React.FC<Props> = ({ state, onRefresh, onOpenMobileC
                               [Thinking · {parsed.thinking.length} симв.]
                             </div>
                           )}
-                          <pre className="whitespace-pre-wrap break-words font-sans">
-                            {parsed ? parsed.answer || m.content : m.content}
-                          </pre>
+                          {m.role === 'user' || m.role === 'tool' ? (
+                            <pre className="whitespace-pre-wrap break-words font-sans">
+                              {parsed ? parsed.answer || m.content : m.content}
+                            </pre>
+                          ) : (
+                            <AgentMarkdown content={parsed ? parsed.answer || m.content : m.content} />
+                          )}
                         </div>
                       );
                     })}

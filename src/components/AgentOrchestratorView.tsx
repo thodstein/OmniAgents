@@ -11,6 +11,7 @@ import {
   Flame,
   History,
   Layers,
+  Network,
   Play,
   Plus,
   RotateCcw,
@@ -117,6 +118,7 @@ export const AgentOrchestratorView: React.FC<Props> = ({
   const [zeroStubAudit, setZeroStubAudit] = useState<ZeroStubReport | null>(null);
   const [auditLoading, setAuditLoading] = useState(false);
   const [dispatchingToAgent, setDispatchingToAgent] = useState(false);
+  const [spawningSwarm, setSpawningSwarm] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -563,6 +565,83 @@ export const AgentOrchestratorView: React.FC<Props> = ({
     }
   };
 
+  const handleDispatchDagAsSubagentSwarm = async () => {
+    if (!dag || spawningSwarm) return;
+    setSpawningSwarm(true);
+    setError(null);
+    try {
+      const enabledNodes = dag.nodes.filter((n) => n.enabled !== false);
+      const res = await apiPost<{
+        ok: boolean;
+        session: { id: string; title: string; coder: string };
+        todosCount: number;
+        pinnedSkillsCount: number;
+      }>('/api/orchestrator/dispatch-to-agent', {
+        prompt: dag.userPrompt,
+        coder: selectedCoder,
+        detectedDomain: dag.detectedDomain,
+        policyProfile: dag.policyProfile,
+        selectedSkills: dag.routedSkillIds,
+        selectedMcps: dag.activatedMcpIds,
+        steps: enabledNodes.map((n) => ({
+          title: n.tool.name,
+          phase: n.phase,
+          targetId: n.tool.id,
+        })),
+      });
+
+      const phaseRoleMap: Record<string, 'explore' | 'plan' | 'review' | 'test' | 'security'> = {
+        Phase0_SafetyAndPolicy: 'security',
+        Phase1_DiscoveryAndContext: 'explore',
+        Phase2_CoreExecution: 'plan',
+        Phase3_VerificationAndImpact: 'test',
+        Phase4_CommitAndSeal: 'review',
+      };
+      const pickedRoles = new Set<string>();
+      const spawnTargets: Array<{ role: 'explore' | 'plan' | 'review' | 'test' | 'security'; task: string }> = [];
+      for (const n of enabledNodes) {
+        const mapped = phaseRoleMap[n.phase] || 'plan';
+        if (!pickedRoles.has(mapped) && spawnTargets.length < 4) {
+          pickedRoles.add(mapped);
+          spawnTargets.push({
+            role: mapped,
+            task:
+              mapped === 'explore'
+                ? `/rg ${dag.detectedDomain.split(' ')[0] || 'blake3'}`
+                : mapped === 'test'
+                  ? '/typecheck'
+                  : mapped === 'security'
+                    ? '/gitleaks src'
+                    : `[${n.phase}] ${n.tool.name}: ${dag.userPrompt.slice(0, 110)}`,
+          });
+        }
+      }
+
+      const spawnResults = await Promise.allSettled(
+        spawnTargets.map((t) =>
+          apiPost(`/api/remote/sessions/${encodeURIComponent(res.session.id)}/subagent`, {
+            role: t.role,
+            task: t.task,
+            coder: selectedCoder,
+            autoRun: true,
+          }),
+        ),
+      );
+      const spawnedCount = spawnResults.filter((r) => r.status === 'fulfilled').length;
+
+      setNotice(
+        `Рой субагентов запущен: родитель «${res.session.title}» + ${spawnedCount} дочерних субагентов.`,
+      );
+      if (onOpenAgentsTab) {
+        onOpenAgentsTab(res.session.id);
+      }
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSpawningSwarm(false);
+    }
+  };
+
   const getPhaseBadge = (phase: string) => {
     switch (phase) {
       case 'Phase0_SafetyAndPolicy':
@@ -599,49 +678,60 @@ export const AgentOrchestratorView: React.FC<Props> = ({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={handleRunWorkspaceAutoSense}
               disabled={autoSenseLoading}
-              className="inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg border border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/20 transition-colors"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/20 transition-colors whitespace-nowrap"
             >
-              <Sparkles className="w-4 h-4" />
+              <Sparkles className="w-3.5 h-3.5" />
               {autoSenseLoading ? 'Сканирую...' : 'Авто-скан репо'}
             </button>
             <button
               type="button"
               onClick={handleRunZeroStubAudit}
               disabled={auditLoading}
-              className="inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/20 transition-colors"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/20 transition-colors whitespace-nowrap"
             >
-              <ShieldCheck className="w-4 h-4" />
-              {auditLoading ? 'Проверка...' : 'Сертификация Zero-Stub'}
+              <ShieldCheck className="w-3.5 h-3.5" />
+              {auditLoading ? 'Проверка...' : 'Zero-Stub'}
             </button>
             <button
               type="button"
               onClick={() => setShowDirective((v) => !v)}
-              className="inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors whitespace-nowrap"
             >
-              <FileCode2 className="w-4 h-4" />
-              Директива кодера
+              <FileCode2 className="w-3.5 h-3.5" />
+              Директива
             </button>
             {dag && (
-              <button
-                type="button"
-                disabled={dispatchingToAgent}
-                onClick={() => void handleDispatchDagToAgentSession()}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50 transition-colors"
-              >
-                <Play className="w-3.5 h-3.5" />
-                {dispatchingToAgent ? 'Создание сессии…' : 'Запустить DAG в сессии агента'}
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={dispatchingToAgent || spawningSwarm}
+                  onClick={() => void handleDispatchDagToAgentSession()}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50 transition-colors whitespace-nowrap"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  {dispatchingToAgent ? 'Создание…' : 'В сессию агента'}
+                </button>
+                <button
+                  type="button"
+                  disabled={spawningSwarm || dispatchingToAgent}
+                  onClick={() => void handleDispatchDagAsSubagentSwarm()}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50 transition-colors whitespace-nowrap"
+                >
+                  <Network className="w-3.5 h-3.5" />
+                  {spawningSwarm ? 'Запуск роя…' : 'Рой субагентов'}
+                </button>
+              </>
             )}
             {onDispatchToFleet && dag && (
               <button
                 type="button"
                 onClick={() => onDispatchToFleet(dag.userPrompt)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300 hover:bg-blue-500/20 transition-colors"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300 hover:bg-blue-500/20 transition-colors whitespace-nowrap"
               >
                 <Zap className="w-3.5 h-3.5" />
                 В задачу Роя
@@ -651,7 +741,7 @@ export const AgentOrchestratorView: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => onOpenDiskInspector('.omni/orchestrator')}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
               >
                 <Eye className="w-3.5 h-3.5" />
                 Файлы .omni
