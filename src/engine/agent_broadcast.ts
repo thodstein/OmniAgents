@@ -312,14 +312,6 @@ export const DEFAULT_LOCAL_LLM_TARGETS: LocalLlmTarget[] = [
     format: 'openai_chat',
     defaultPort: 8000,
   },
-  {
-    id: 'local-omniroute',
-    name: 'OmniRoute Gateway',
-    baseUrl: 'http://127.0.0.1:20128',
-    probePath: '/v1/models',
-    format: 'openai_chat',
-    defaultPort: 20128,
-  },
 ];
 
 function isLoopbackUrl(rawUrl: string): boolean {

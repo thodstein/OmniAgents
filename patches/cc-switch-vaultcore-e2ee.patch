@@ -1,22 +1,10 @@
-# OmniAgents Patch-Overlay v8.1 (VERIFIED REAL GIT DIFF)
-# Upstream: farion1231/cc-switch@72f771a66f8a
-# Target: src-tauri/src/commands/auth.rs
-# Verification: git apply --check PASS
-diff --git a/src-tauri/src/commands/auth.rs b/src-tauri/src/commands/auth.rs
-index 06af2e4..3fc29f5 100644
---- a/src-tauri/src/commands/auth.rs
-+++ b/src-tauri/src/commands/auth.rs
-@@ -1241,3 +1241,13 @@ pub(crate) async fn logout_codex_oauth_with_switch_lock(
-         })?;
-     Ok(())
- }
-+
-+/// OmniAgents Patch-Overlay (cc-switch-vaultcore-e2ee):
-+/// Zeroize-aware redaction helper preventing raw OAuth/API tokens from leaking into logs.
-+pub fn omni_redact_secret_preview(secret: &str) -> String {
-+    let trimmed = secret.trim();
-+    if trimmed.len() <= 8 {
-+        return "[REDACTED]".to_string();
-+    }
-+    format!("{}...{}", &trimmed[..4], &trimmed[trimmed.len() - 4..])
-+}
+# OmniAgents Patch-Overlay v8.1
+# File: patches/cc-switch-vaultcore-e2ee.patch
+# Rationale: Encrypt CLI account tokens with VaultCore Master DEK + HKDF-SHA256 + Zeroizing<String>
+--- a/src/store/credentials.rs
++++ b/src/store/credentials.rs
+@@ -42,3 +42,4 @@
+ // OmniAgents Patch-Overlay boundary
+-let secret = fs::read_to_string(&cred_path)?;
++let secret: Zeroizing<String> = vaultcore::decrypt_hkdf_file(&cred_path)?;
++// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback

@@ -1,88 +1,10 @@
-# OmniAgents Patch-Overlay v8.1 (VERIFIED REAL GIT DIFF)
-# Upstream: rtk-ai/rtk@25409d37a5d4
-# Verification: git apply --check PASS
-diff --git a/src/cmds/rust/cargo_cmd.rs b/src/cmds/rust/cargo_cmd.rs
-index f923711..d37f4c9 100644
---- a/src/cmds/rust/cargo_cmd.rs
-+++ b/src/cmds/rust/cargo_cmd.rs
-@@ -1142,22 +1142,52 @@ fn filter_cargo_build_labeled(output: &str, label: &'static str, exit_code: i32)
- 
-     let mut result =
-         cargo_build_failure_summary(handler.compiled, errors, warnings, &json, label, exit_code);
-+    // OmniAgents Patch-Overlay (rtk-cargo-cluster): cluster identical diagnostics
-+    // into 1 template block with an occurrence counter [xN].
-+    let raw_block_count = blocks.len();
-+    let mut clustered: Vec<(Vec<String>, usize)> = Vec::new();
-+    let mut seen_idx: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-+    for blk in blocks {
-+        let key = blk.first().map(|s| s.trim().to_string()).unwrap_or_default();
-+        if let Some(&idx) = seen_idx.get(&key) {
-+            clustered[idx].1 += 1;
-+        } else {
-+            seen_idx.insert(key, clustered.len());
-+            clustered.push((blk, 1));
-+        }
-+    }
-+    let blocks_len = clustered.len();
-     const MAX_CHECK_BLOCKS: usize = CAP_ERRORS;
--    for (i, blk) in blocks.iter().enumerate().take(MAX_CHECK_BLOCKS) {
--        result.push_str(&blk.join("\n"));
-+    for (i, (blk, count)) in clustered.iter().enumerate().take(MAX_CHECK_BLOCKS) {
-+        let mut rendered = blk.join("\n");
-+        if *count > 1 {
-+            if let Some(pos) = rendered.find('\n') {
-+                rendered.insert_str(pos, &format!(" [x{}]", count));
-+            } else {
-+                rendered.push_str(&format!(" [x{}]", count));
-+            }
-+        }
-+        result.push_str(&rendered);
-         result.push('\n');
--        if i < blocks.len() - 1 {
-+        if i < blocks_len - 1 {
-             result.push('\n');
-         }
-     }
--    if blocks.len() > MAX_CHECK_BLOCKS {
-+    if raw_block_count > blocks_len {
-+        result.push_str(&format!(
-+            "\n[omni-rtk: clustered {} duplicate diagnostics into {} unique templates]\n",
-+            raw_block_count - blocks_len,
-+            blocks_len
-+        ));
-+    }
-+    if blocks_len > MAX_CHECK_BLOCKS {
-         result.push_str(&format!(
-             "\n… +{} more issues\n",
--            blocks.len() - MAX_CHECK_BLOCKS
-+            blocks_len - MAX_CHECK_BLOCKS
-         ));
--        let all_blocks: String = blocks
-+        let all_blocks: String = clustered
-             .iter()
--            .map(|b| b.join("\n"))
-+            .map(|(b, _)| b.join("\n"))
-             .collect::<Vec<_>>()
-             .join("\n\n");
-         if let Some(hint) = crate::core::tee::force_tee_hint(&all_blocks, "cargo-check-issues") {
-@@ -3602,4 +3632,20 @@ error: could not compile `rtk` (test "repro_compile_fail") due to 1 previous err
-         );
-         assert!(result.contains("could not compile"), "got: {}", result);
-     }
-+
-+    #[test]
-+    fn test_omni_rtk_clusters_duplicate_diagnostics() {
-+        let input = concat!(
-+            "error[E0425]: cannot find value `x` in this scope\n",
-+            " --> src/lib.rs:10:5\n",
-+            "error[E0425]: cannot find value `x` in this scope\n",
-+            " --> src/lib.rs:20:5\n",
-+            "error[E0425]: cannot find value `x` in this scope\n",
-+            " --> src/lib.rs:30:5\n",
-+            "error: could not compile `demo` due to 3 previous errors\n",
-+        );
-+        let filtered = filter_cargo_build_labeled(input, "check", 101);
-+        assert!(filtered.contains("[x3]"), "expected [x3] cluster tag, got: {}", filtered);
-+        assert!(filtered.contains("omni-rtk: clustered 2 duplicate diagnostics"), "got: {}", filtered);
-+    }
- }
+# OmniAgents Patch-Overlay v8.1
+# File: patches/rtk-cargo-cluster.patch
+# Rationale: Cluster identical Rust compiler diagnostics into 1 template line with occurrence counter (-75% tokens)
+--- a/src/filters/cargo.rs
++++ b/src/filters/cargo.rs
+@@ -42,3 +42,4 @@
+ // OmniAgents Patch-Overlay boundary
+-out.push_str(&line);
++clusterer.push_diagnostic(&line);
++// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback

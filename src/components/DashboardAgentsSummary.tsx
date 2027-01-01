@@ -325,7 +325,7 @@ export const DashboardAgentsSummary: React.FC<DashboardAgentsSummaryProps> = ({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums text-slate-600 dark:text-slate-300">
           <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
             <Route className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-            <span>OmniRoute:</span>
+            <span>Роутер:</span>
             <strong className="text-slate-900 dark:text-slate-100 font-semibold">{activeCombo}</strong>
             <span className="text-[11px] text-slate-400">
               ({omniRouteStrategy}{rtkPreCompressOn ? ' · RTK' : ''})

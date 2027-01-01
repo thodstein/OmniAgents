@@ -61,7 +61,7 @@ const NAV_ITEMS: Array<{ id: TabId; label: string; breadcrumb: string; icon: Rea
   { id: 'mcp', label: 'MCP и 52 Навыка', breadcrumb: 'Инструменты / 75+ MCP и SKILL.md', icon: Blocks },
   { id: 'sync', label: 'OmniSync и Сеть', breadcrumb: 'Кодеры / OmniSync, Switch, RoadShield', icon: Cpu },
   { id: 'distill', label: 'OmniDistill Trainer', breadcrumb: 'Модели / Дистилляция и LoRA', icon: FlaskConical },
-  { id: 'releases', label: 'Релизы, Доноры и GC', breadcrumb: 'Реестр / Release Factory и 79 доноров', icon: HardDriveDownload },
+  { id: 'releases', label: 'Релизы, Доноры и GC', breadcrumb: 'Реестр / Release Factory и 78 доноров', icon: HardDriveDownload },
   { id: 'studio', label: 'Студия, 3D и Наука', breadcrumb: 'Студия / AllSports 3D, OmniSlides и MedVerify', icon: Presentation },
   { id: 'mobile', label: 'Удалённый Mobile', breadcrumb: 'Удалённый мост / WebSocket, QR/PIN и Мобильный клиент', icon: Smartphone },
 ];

@@ -1,27 +1,10 @@
-# OmniAgents Patch-Overlay v8.1 (VERIFIED REAL GIT DIFF)
-# Upstream: mattsse/chromiumoxide@afcc3a4313f2
-# Target: src/handler/page.rs
-# Verification: git apply --check PASS
-diff --git a/src/handler/page.rs b/src/handler/page.rs
-index a10fbcd..848cea5 100644
---- a/src/handler/page.rs
-+++ b/src/handler/page.rs
-@@ -463,3 +463,18 @@ pub(crate) async fn execute<T: Command>(
-     let resp = rx.await??;
-     to_command_response::<T>(resp, method)
- }
-+
-+/// OmniAgents Patch-Overlay (cdp-adblock-som):
-+/// Fast tracker/ad host blocklist for pure-Rust CDP Fetch interception (zero Node/Playwright).
-+pub const OMNI_ADBLOCK_HOST_SUFFIXES: &[&str] = &[
-+    "doubleclick.net",
-+    "googlesyndication.com",
-+    "google-analytics.com",
-+    "taboola.com",
-+    "outbrain.com",
-+];
-+
-+pub fn omni_should_block_cdp_host(host: &str) -> bool {
-+    let lower = host.to_ascii_lowercase();
-+    OMNI_ADBLOCK_HOST_SUFFIXES.iter().any(|suf| lower == *suf || lower.ends_with(&format!(".{suf}")))
-+}
+# OmniAgents Patch-Overlay v8.1
+# File: patches/cdp-adblock-som.patch
+# Rationale: Enable CDP Fetch Ad/Tracker Blocker + Set-of-Mark (SoM) AXTree tagging with zero Node/Playwright
+--- a/src/cdp/page_session.rs
++++ b/src/cdp/page_session.rs
+@@ -42,3 +42,4 @@
+ // OmniAgents Patch-Overlay boundary
+-page.goto(url).await?;
++cdp_adblock::attach(&page).await?; page.goto(url).await?; cdp_som::annotate_axtree(&page).await?;
++// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback

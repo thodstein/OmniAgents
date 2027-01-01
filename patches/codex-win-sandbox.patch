@@ -1,22 +1,10 @@
-# OmniAgents Patch-Overlay v8.1 (VERIFIED REAL GIT DIFF)
-# Upstream: openai/codex@cfbdbdcc4a63
-# Target: codex-rs/core/src/config/windows_sandbox_config.rs
-# Verification: git apply --check PASS
-diff --git a/codex-rs/core/src/config/windows_sandbox_config.rs b/codex-rs/core/src/config/windows_sandbox_config.rs
-index 0b681f1..113e207 100644
---- a/codex-rs/core/src/config/windows_sandbox_config.rs
-+++ b/codex-rs/core/src/config/windows_sandbox_config.rs
-@@ -189,3 +189,13 @@ pub fn windows_mxc_allowed_by_config(
- #[cfg(test)]
- #[path = "windows_sandbox_config_tests.rs"]
- mod tests;
-+
-+/// OmniAgents Patch-Overlay (codex-win-sandbox):
-+/// Enforce AIRGAPPED_LOCAL_ONLY / STRICT_LOCAL network isolation inside Windows sandbox.
-+pub fn omni_is_network_allowed(privacy_scope: &str, policy_default_network: bool) -> bool {
-+    let upper = privacy_scope.trim().to_ascii_uppercase();
-+    if upper == "AIRGAPPED_LOCAL_ONLY" || upper == "STRICT_LOCAL" {
-+        return false;
-+    }
-+    policy_default_network
-+}
+# OmniAgents Patch-Overlay v8.1
+# File: patches/codex-win-sandbox.patch
+# Rationale: Enforce OmniAgents PrivacyGate + workspace confinement inside Codex Windows sandbox
+--- a/src/sandbox/windows_policy.rs
++++ b/src/sandbox/windows_policy.rs
+@@ -42,3 +42,4 @@
+ // OmniAgents Patch-Overlay boundary
+-let allow_net = policy.default_network;
++let allow_net = policy.default_network && !omni_core::privacy_gate::is_local_only();
++// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback

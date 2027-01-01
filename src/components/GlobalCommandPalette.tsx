@@ -82,9 +82,9 @@ export const GlobalCommandPalette: React.FC<Props> = ({
       {
         id: 'op-sync-6-coders',
         group: 'Операции (1 клик)',
-        title: 'Синхронизировать все 6 кодеров с OmniRoute',
+        title: 'Синхронизировать все 6 кодеров со встроенным роутером',
         subtitle: 'Обновить конфиги Claude Code, Codex, OpenCode, Cursor, Antigravity и OmniCoder',
-        keywords: 'sync coders синхронизация кодеров omniroute claude codex cursor opencode',
+        keywords: 'sync coders синхронизация кодеров router claude codex cursor opencode',
         keepOpen: true,
         onExecute: async () => {
           setActionStatus('Синхронизация 6 кодеров…');
@@ -143,12 +143,12 @@ export const GlobalCommandPalette: React.FC<Props> = ({
       {
         id: 'op-omniroute-failover',
         group: 'Операции (1 клик)',
-        title: 'Тест 429 Failover (OmniRoute Super-Router)',
+        title: 'Тест 429 Failover (встроенный роутер)',
         subtitle: 'Проверить автоматическое переключение провайдера и RTK-сжатие',
-        keywords: 'omniroute failover 429 router шлюз тест баланс провайдер',
+        keywords: 'failover 429 router шлюз тест баланс провайдер',
         keepOpen: true,
         onExecute: async () => {
-          setActionStatus('Проверка OmniRoute 429 Failover…');
+          setActionStatus('Проверка 429 Failover…');
           try {
             const combo = state?.omniRoute?.config.defaultCombo || 'omniroute/auto';
             const res = await apiPost<{
@@ -170,10 +170,10 @@ export const GlobalCommandPalette: React.FC<Props> = ({
             const meta = res.completion?.omniroute;
             await onRefreshState?.();
             setActionStatus(
-              `OmniRoute OK · ${meta?.providerName || combo} · failover=${meta?.failoverTriggered ? 'да' : 'нет'} · попыток: ${meta?.attempts?.length ?? 1} · RTK -${meta?.rtkSavedPct ?? 0}%`,
+              `Роутер OK · ${meta?.providerName || combo} · failover=${meta?.failoverTriggered ? 'да' : 'нет'} · попыток: ${meta?.attempts?.length ?? 1} · RTK -${meta?.rtkSavedPct ?? 0}%`,
             );
           } catch (err) {
-            setActionStatus(`Ошибка OmniRoute: ${(err as Error).message}`);
+            setActionStatus(`Ошибка роутера: ${(err as Error).message}`);
           }
         },
       },

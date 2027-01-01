@@ -379,7 +379,6 @@ const RAW_DONORS_74: RawDonorTuple[] = [
   ['cc-switch', '14.3', '14.3 Правила, Навыки, Свитчер', 'farion1231/cc-switch', 1, 'Rust Бинарь', 'Нативный атомарный свитчер CLI-профилей под VaultCore E2EE', '2.1.0', '2.1.3', ['patches/cc-switch-vaultcore-e2ee.patch'], 'cc-switch status --json'],
   ['ccs', '14.3', '14.3 Правила, Навыки, Свитчер', 'kaitranntt/ccs', 1, 'Паттерн CLI Switch', 'Мгновенная подмена конфигураций и контекстных профилей', '0.7.1', '0.7.1', [], 'ccs --version'],
   ['tensorzero', '14.3', '14.3 Правила, Навыки, Свитчер', 'tensorzero/tensorzero', 1, 'Rust Роутер', 'Детерминированный роутинг Tier 0/1/2 <1 мс и Auto-Failover 429', '2026.2', '2026.3', [], 'tz-gateway --health'],
-  ['omniroute', '14.3', '14.3 Правила, Навыки, Свитчер', 'cheaper-inference/OmniRoute', 1, 'Node/TS Gateway + Proxy', 'Universal AI Gateway (:20128), Virtual Combos (auto/coding-best/cost-saver), 429 Circuit Breaker и авто-фоллбэк', '1.8.0', '1.8.0', [], 'omniroute --health'],
   ['acp-ts-sdk', '14.3', '14.3 Правила, Навыки, Свитчер', 'kodizm/acp', 1, 'ACP JSON-RPC 2.0', 'Единый протокол Agent Client Protocol (initialize, session/new, session/prompt, session/cancel) для CLI-кодеров', '0.9.4', '0.9.4', [], 'omni-acp --version'],
   ['claude-code-router', '14.3', '14.3 Правила, Навыки, Свитчер', 'musistudio/claude-code-router', 1, 'Sub-Router + Messages Proxy', 'Anthropic /v1/messages прокси и динамический суб-роутинг thinking/background/longContext с лимитом бюджета сессии', '1.4.2', '1.4.2', [], 'ccr --version'],
 

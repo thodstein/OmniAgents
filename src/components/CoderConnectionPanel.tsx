@@ -1748,7 +1748,7 @@ export const CoderConnectionPanel: React.FC<CoderConnectionPanelProps> = ({
                   </div>
                 ) : (
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Проверяет Ollama (:11434), LM Studio (:1234), llama.cpp (:8080), vLLM (:8000) и OmniRoute (:20128) только на локальном loopback.
+                    Проверяет Ollama (:11434), LM Studio (:1234), llama.cpp (:8080) и vLLM (:8000) только на локальном loopback.
                   </p>
                 )}
               </div>

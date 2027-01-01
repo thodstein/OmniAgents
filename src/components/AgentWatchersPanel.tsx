@@ -51,7 +51,7 @@ interface Props {
 const KIND_LABELS: Record<WatcherCheckKind, string> = {
   gitleaks_scan: 'GitLeaks (секреты)',
   git_dirty_guard: 'Git Drift Guard',
-  omniroute_health: 'OmniRoute Breakers',
+  omniroute_health: 'Circuit Breakers',
   typecheck_guard: 'TypeScript (tsc)',
   agent_command: 'Команда в сессию',
 };

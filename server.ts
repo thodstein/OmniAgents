@@ -730,9 +730,10 @@ function loadState(): PersistedState {
       const parsed = JSON.parse(fs.readFileSync(STATE_FILE, 'utf-8')) as PersistedState;
       if (parsed && Array.isArray(parsed.skills) && parsed.skills.length >= 50) {
         let changed = false;
-        const existingDonorIds = new Set((parsed.donors ?? []).map((d) => d.id));
+        const prunedDonors = (parsed.donors ?? []).filter((d) => d.id !== 'omniroute');
+        const existingDonorIds = new Set(prunedDonors.map((d) => d.id));
         const mergedDonors = [
-          ...(parsed.donors ?? []),
+          ...prunedDonors,
           ...INITIAL_DONOR_TOOLS.filter((d) => !existingDonorIds.has(d.id)),
         ];
         if (mergedDonors.length !== (parsed.donors?.length ?? 0)) {

@@ -97,7 +97,7 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
   const [syncedContent, setSyncedContent] = useState<{ path: string; content: string; bytes: number; blake3: string } | null>(null);
 
   // 2. Models & Providers & Antigravity Proxy + OmniRoute Frankenstein state
-  const [modelTab, setModelTab] = useState<'omniroute' | 'antigravity' | 'providers' | 'models' | 'slots'>('omniroute');
+  const [modelTab, setModelTab] = useState<'omniroute' | 'antigravity' | 'providers' | 'models' | 'slots'>('providers');
   const [modelMsg, setModelMsg] = useState<string | null>(null);
   const [modelErr, setModelErr] = useState<string | null>(null);
   const [omniRouteData, setOmniRouteData] = useState<{ omniRoute: OmniRoutePersistedState; candidates: OmniRouteCandidateScore[] } | null>(
@@ -1071,11 +1071,11 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
         {/* Subtabs */}
         <div className="flex flex-wrap gap-1 p-1 bg-slate-100 dark:bg-[#0B0F17] rounded-md w-fit text-xs">
           {[
-            { id: 'omniroute', label: 'OmniRoute Шлюз (429 + Combo)' },
-            { id: 'antigravity', label: 'Antigravity Proxy (CLOUD_CODE_URL)' },
             { id: 'providers', label: `Провайдеры (${state.llmProviders.length})` },
             { id: 'models', label: `Модели LLM (${state.llmModels.length})` },
+            { id: 'antigravity', label: 'Antigravity Proxy (CLOUD_CODE_URL)' },
             { id: 'slots', label: 'Матрица 9 кодеров' },
+            { id: 'omniroute', label: 'Встроенный роутер (429 + Combo)' },
           ].map((t) => (
             <button
               key={t.id}
@@ -1107,8 +1107,8 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
           <div className="space-y-4">
             <ExplainDisclosure
               compact
-              title="OmniRoute × OmniAgents Франкенштейн (429 Failover + RTK + PrivacyGate + Sticky IP)"
-              what="Встроенный OpenAI-совместимый шлюз (/api/omniroute/v1) и интеграция с внешним OmniRoute (:20128): виртуальные комбо (omniroute/auto, coding-best, cost-saver, latency-fast, local-first), RTK-сжатие промпта и Circuit Breaker 429."
+              title="Встроенный роутер (429 Failover + RTK + PrivacyGate + Sticky IP)"
+              what="Внутренний OpenAI-совместимый шлюз (/api/omniroute/v1): виртуальные комбо (auto, coding-best, cost-saver, latency-fast, local-first), RTK-сжатие промпта и Circuit Breaker 429 без внешних донорских демонов."
               why="Автоматически переключает кодеры (Claude Code, Codex, OpenCode, Cursor, Antigravity) на резервного провайдера при 429/таймауте, изолируя облако в Airgap и сохраняя Sticky IP."
             />
 
@@ -1146,15 +1146,8 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
                   <option value="local_first">local_first</option>
                 </select>
               </div>
-              <div className="md:col-span-4">
-                <label className="block text-[11px] text-slate-500 mb-1">Внешний OmniRoute Daemon URL</label>
-                <input
-                  type="url"
-                  value={orExternalUrl}
-                  onChange={(e) => setOrExternalUrl(e.target.value)}
-                  placeholder="http://127.0.0.1:20128/v1"
-                  className="w-full px-2.5 py-1.5 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700"
-                />
+              <div className="md:col-span-4 flex items-center text-[11px] font-mono text-slate-500">
+                Встроенный режим · внешние демоны не требуются
               </div>
               <div className="md:col-span-3 flex items-center">
                 <label className="inline-flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200">
@@ -1175,15 +1168,6 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
                   className="px-3 py-1.5 rounded bg-blue-600 hover:bg-blue-700 text-white font-medium disabled:opacity-50 whitespace-nowrap"
                 >
                   Сохранить конфиг
-                </button>
-                <button
-                  type="button"
-                  disabled={orBusy}
-                  onClick={() => void handleOmniRouteConfigAction('probe_external')}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827] text-slate-800 dark:text-slate-200 hover:border-blue-500 whitespace-nowrap"
-                >
-                  <Activity className="w-3.5 h-3.5" />
-                  Проверить :20128
                 </button>
                 <button
                   type="button"
@@ -1217,15 +1201,8 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
 
             <div className="p-3 rounded bg-slate-950 text-emerald-300 font-mono text-xs flex flex-wrap items-center justify-between gap-2">
               <div className="truncate">
-                OPENAI_BASE_URL=http://127.0.0.1:3000/api/omniroute/v1 · Локальный прокси-мост: node scripts/omniroute-local-gateway.mjs
+                OPENAI_BASE_URL=http://127.0.0.1:3000/api/omniroute/v1 · Встроенный балансировщик (без внешнего донора)
               </div>
-              {orDaemonProbe && (
-                <span className={orDaemonProbe.ok ? 'text-emerald-400 shrink-0' : 'text-amber-400 shrink-0'}>
-                  {orDaemonProbe.ok
-                    ? `:20128 ONLINE (${orDaemonProbe.modelsCount} моделей)`
-                    : `:20128 offline (${orDaemonProbe.error || 'embedded active'})`}
-                </span>
-              )}
             </div>
 
             {orFailoverTest && (

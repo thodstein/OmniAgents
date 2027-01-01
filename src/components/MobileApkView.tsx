@@ -38,6 +38,7 @@ import { extractThinkingBlock } from '../engine/agent_client_helpers';
 import { ExplainDisclosure } from './ExplainDisclosure';
 import { PWAInstallButton } from './PWAInstallButton';
 import { AgentMarkdown } from './shared/AgentMarkdown';
+import { WindowsLocalAgentPanel } from './WindowsLocalAgentPanel';
 
 interface HostPairingInfo {
   hostname: string;
@@ -436,17 +437,20 @@ export const MobileApkView: React.FC<Props> = ({ state, onRefresh, onOpenMobileC
             )}
           </div>
 
+          {/* Card 2b: Local Model -> Windows PowerShell Bridge (.ps1) */}
+          <WindowsLocalAgentPanel />
+
           {/* Card 3: Connected Devices & Revocation */}
           <div className="p-5 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <KeyRound className="w-4 h-4 text-blue-500" />
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+              <div className="flex items-center gap-2 shrink-0">
+                <KeyRound className="w-4 h-4 text-blue-500 shrink-0" />
                 <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                   Сопряжённые устройства и сессии ({bridge.status?.devices.length ?? 0})
                 </h3>
               </div>
               {pairing && pairing.lanAddresses.length > 0 && (
-                <span className="text-[11px] font-mono text-slate-500">
+                <span className="text-[11px] font-mono text-slate-500 truncate min-w-0">
                   LAN: {pairing.lanAddresses.map((a) => a.address).join(', ')}
                 </span>
               )}

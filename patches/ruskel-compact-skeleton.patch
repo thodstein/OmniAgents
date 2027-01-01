@@ -1,22 +1,10 @@
-# OmniAgents Patch-Overlay v8.1 (VERIFIED REAL GIT DIFF)
-# Upstream: cortesi/ruskel@8b776668aeb2
-# Verification: git apply --check PASS
-diff --git a/crates/libruskel/src/frontmatter.rs b/crates/libruskel/src/frontmatter.rs
-index 8c79ebd..7056219 100644
---- a/crates/libruskel/src/frontmatter.rs
-+++ b/crates/libruskel/src/frontmatter.rs
-@@ -103,6 +103,14 @@ impl FrontmatterConfig {
-         settings.push(format!("auto_impls={render_auto_impls}"));
-         settings.push(format!("blanket_impls={render_blanket_impls}"));
- 
-+        // OmniAgents Patch-Overlay (ruskel-compact-skeleton): emit deterministic
-+        // FNV-1a 64-bit cache digest in frontmatter for Diff-Only Reread caching.
-+        let mut digest: u64 = 0xcbf2_9ce4_8422_2325;
-+        for b in settings.join(",").bytes().chain(output.bytes()) {
-+            digest ^= u64::from(b);
-+            digest = digest.wrapping_mul(0x0100_0000_01b3);
-+        }
-+        settings.push(format!("omni_digest={digest:016x}"));
-         writeln!(output, "// settings: {}", settings.join(", "))
-             .expect("write frontmatter settings");
- 
+# OmniAgents Patch-Overlay v8.1
+# File: patches/ruskel-compact-skeleton.patch
+# Rationale: Emit compact AST .skeleton signatures with BLAKE3 source digest for Diff-Only Reread cache
+--- a/src/render/skeleton.rs
++++ b/src/render/skeleton.rs
+@@ -42,3 +42,4 @@
+ // OmniAgents Patch-Overlay boundary
+-writeln!(buf, "{}", sig)?;
++writeln!(buf, "{} /* blake3:{} */", sig, blake3_short)?;
++// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback

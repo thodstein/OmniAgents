@@ -158,6 +158,15 @@ import {
   type SubagentRole,
 } from '../src/engine/agent_subagents';
 import type { DistillTraceRecord } from '../src/engine/distill_slides_science';
+import {
+  WINDOWS_LLM_BACKENDS,
+  classifyWindowsCommand,
+  generateWindowsLocalAgentScript,
+  getWindowsBackendPreset,
+  parseLocalWindowsModelAction,
+  sanitizeModelName,
+  sanitizeWindowsLoopbackUrl,
+} from '../src/engine/windows_local_agent';
 
 export interface RemoteBridgeServerContext {
   workspaceRoot: string;
@@ -3270,6 +3279,77 @@ export function attachRemoteBridgeServer(
     res.setHeader('Content-Disposition', 'attachment; filename="omni-remote-agent-daemon.mjs"');
     res.type('application/javascript; charset=utf-8');
     res.send(script);
+  });
+
+  // --- Windows + Local Model Control Bridge (Safe Classifier + Downloadable .ps1 Generator) ---
+  app.post('/api/windows-agent/classify', (req, res) => {
+    try {
+      const command = typeof req.body?.command === 'string' ? req.body.command : '';
+      const rawModelJson = typeof req.body?.rawModelOutput === 'string' ? req.body.rawModelOutput : '';
+      if (rawModelJson.trim()) {
+        const proposal = parseLocalWindowsModelAction(rawModelJson);
+        res.json({ ok: true, mode: 'model_json', proposal, ...proposal.classification });
+        return;
+      }
+      const classification = classifyWindowsCommand(command);
+      res.json({ ok: true, mode: 'command', ...classification });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.get('/api/windows-agent/script', (req, res) => {
+    try {
+      const baseUrl = resolveRequestBaseUrl(req);
+      const backend = getWindowsBackendPreset(typeof req.query.backend === 'string' ? req.query.backend : 'ollama');
+      const llmUrlRaw = typeof req.query.llmUrl === 'string' && req.query.llmUrl.trim()
+        ? req.query.llmUrl.trim()
+        : backend.baseUrl;
+      const llmBaseUrl = sanitizeWindowsLoopbackUrl(llmUrlRaw);
+      const llmFormat = req.query.llmFormat === 'openai' || (req.query.llmFormat !== 'ollama' && backend.format === 'openai')
+        ? 'openai'
+        : 'ollama';
+      const model = sanitizeModelName(
+        typeof req.query.model === 'string' && req.query.model.trim() ? req.query.model : backend.defaultModel,
+      );
+      const deviceName = String(req.query.deviceName || 'Windows-Local-Agent').trim().slice(0, 64) || 'Windows-Local-Agent';
+      const bundle = buildMobilePairingBundle(baseUrl, bridgeState.activeTicket, 'opencode_mobile');
+      const script = generateWindowsLocalAgentScript({
+        httpBaseUrl: baseUrl,
+        wsUrl: bundle.wsUrl,
+        model,
+        llmBaseUrl,
+        llmFormat,
+        deviceName,
+      });
+      const qs = new URLSearchParams({
+        backend: backend.id,
+        model,
+        llmUrl: llmBaseUrl,
+        deviceName,
+      }).toString();
+      const oneLiner = `Invoke-WebRequest -Uri "${baseUrl}/api/windows-agent/script?${qs}" -OutFile "omni-windows-local-agent.ps1"; powershell -File .\\omni-windows-local-agent.ps1 -CheckOnly`;
+      if (req.query.format === 'json') {
+        res.json({
+          ok: true,
+          filename: 'omni-windows-local-agent.ps1',
+          backend: backend.id,
+          backends: WINDOWS_LLM_BACKENDS,
+          llmBaseUrl,
+          llmFormat,
+          model,
+          wsUrl: bundle.wsUrl,
+          oneLiner,
+          script,
+        });
+        return;
+      }
+      res.setHeader('Content-Disposition', 'attachment; filename="omni-windows-local-agent.ps1"');
+      res.type('text/plain; charset=utf-8');
+      res.send(script);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
   });
 
   // --- Real Full-Stack IDE Workbench Routes (/api/ide/*) ---

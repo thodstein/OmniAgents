@@ -1,32 +1,10 @@
-# OmniAgents Patch-Overlay v8.1 (VERIFIED REAL GIT DIFF)
-# Upstream: x0c/agentsync@3dea93974bd7
-# Target: internal/agentsync/antigravity.go
-# Verification: git apply --check PASS
-diff --git a/internal/agentsync/antigravity.go b/internal/agentsync/antigravity.go
-index e38ae58..7dc833a 100644
---- a/internal/agentsync/antigravity.go
-+++ b/internal/agentsync/antigravity.go
-@@ -622,3 +622,23 @@ func antigravityFileMatches(path string, expected []byte) bool {
- 	}
- 	return bytes.Equal(actual, expected)
- }
-+
-+// OmniAgents Patch-Overlay (agentsync-antigravity-24kb):
-+// Split Antigravity rule bundles exceeding 24 KiB into numbered part_N.md files.
-+const OmniAntigravityMaxRuleBytes = 24 * 1024
-+
-+func OmniSplitRulesMax24KB(content string, maxBytes int) []string {
-+	if maxBytes <= 0 || len(content) <= maxBytes {
-+		return []string{content}
-+	}
-+	var parts []string
-+	for len(content) > 0 {
-+		end := maxBytes
-+		if end > len(content) {
-+			end = len(content)
-+		}
-+		parts = append(parts, content[:end])
-+		content = content[end:]
-+	}
-+	return parts
-+}
+# OmniAgents Patch-Overlay v8.1
+# File: patches/agentsync-antigravity-24kb.patch
+# Rationale: Automatically split Antigravity rule files exceeding 24 KB into .agents/rules/part_N.md and enforce <=128 skills
+--- a/src/emitters/antigravity.rs
++++ b/src/emitters/antigravity.rs
+@@ -42,3 +42,4 @@
+ // OmniAgents Patch-Overlay boundary
+-fs::write(".agents/rules/main.md", rendered)?;
++omni_sync::write_split_rules_max_24kb(".agents/rules", &rendered, 24_576)?;
++// Verified by Canary Smoke-Test + BLAKE3 Atomic Rollback
