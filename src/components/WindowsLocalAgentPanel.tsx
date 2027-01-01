@@ -19,11 +19,13 @@ import {
 } from 'lucide-react';
 import { apiDelete, apiGet, apiPost } from '../api/client';
 import {
+  sanitizeWindowsLoopbackUrl,
   WINDOWS_LLM_BACKENDS,
   type WindowsActionVerdict,
   type WindowsAgentNode,
   type WindowsAgentTask,
   type WindowsLlmBackendId,
+  type WindowsLlmFormat,
   type WindowsTaskStatus,
 } from '../engine/windows_local_agent';
 
@@ -60,6 +62,7 @@ interface LocalRuntimeProbe {
   id: string;
   name: string;
   baseUrl: string;
+  format?: 'ollama_chat' | 'openai_chat';
   reachable: boolean;
   latencyMs?: number;
   models: string[];
@@ -171,6 +174,8 @@ function formatUptime(sec: number): string {
 export const WindowsLocalAgentPanel: React.FC = () => {
   const [activeTab, setActiveTab] = useState<PanelTab>('console');
   const [backendId, setBackendId] = useState<WindowsLlmBackendId>('ollama');
+  const [llmBaseUrl, setLlmBaseUrl] = useState(WINDOWS_LLM_BACKENDS[0].baseUrl);
+  const [llmFormat, setLlmFormat] = useState<WindowsLlmFormat>(WINDOWS_LLM_BACKENDS[0].format);
   const [model, setModel] = useState('qwen2.5-coder:7b');
   const [deviceName, setDeviceName] = useState('Windows-Local-Agent');
   const [meta, setMeta] = useState<ScriptMetaResponse | null>(null);
@@ -197,15 +202,24 @@ export const WindowsLocalAgentPanel: React.FC = () => {
     [backendId],
   );
 
+  const validatedLoopback = useMemo(() => {
+    try {
+      return { url: sanitizeWindowsLoopbackUrl(llmBaseUrl), error: null as string | null };
+    } catch (err) {
+      return { url: activeBackend.baseUrl, error: (err as Error).message };
+    }
+  }, [llmBaseUrl, activeBackend.baseUrl]);
+
   const downloadHref = useMemo(() => {
     const qs = new URLSearchParams({
       backend: activeBackend.id,
       model: model.trim() || activeBackend.defaultModel,
-      llmUrl: activeBackend.baseUrl,
+      llmUrl: validatedLoopback.url,
+      llmFormat,
       deviceName: deviceName.trim() || 'Windows-Local-Agent',
     }).toString();
     return `/api/windows-agent/script?${qs}`;
-  }, [activeBackend, model, deviceName]);
+  }, [activeBackend, model, validatedLoopback.url, llmFormat, deviceName]);
 
   const loadWinState = useCallback(async () => {
     try {
@@ -239,12 +253,29 @@ export const WindowsLocalAgentPanel: React.FC = () => {
   const runProbeLlms = async () => {
     setProbingLlms(true);
     try {
-      const res = await apiGet<{ ok: boolean; runtimes: LocalRuntimeProbe[] }>('/api/coders/local-llms');
+      const qs = new URLSearchParams({
+        customUrl: validatedLoopback.url,
+        customFormat: llmFormat,
+      }).toString();
+      const res = await apiGet<{ ok: boolean; runtimes: LocalRuntimeProbe[] }>(`/api/coders/local-llms?${qs}`);
       setRuntimes(res.runtimes || []);
     } catch {
       setRuntimes([]);
     } finally {
       setProbingLlms(false);
+    }
+  };
+
+  const applyDiscoveredRuntime = (rt: LocalRuntimeProbe, selectedModel?: string) => {
+    const fmt: WindowsLlmFormat = rt.format === 'ollama_chat' ? 'ollama' : 'openai';
+    const matched = WINDOWS_LLM_BACKENDS.find((b) => b.baseUrl === rt.baseUrl.replace(/\/+$/, ''));
+    if (matched) setBackendId(matched.id);
+    setLlmBaseUrl(rt.baseUrl);
+    setLlmFormat(fmt);
+    if (selectedModel) {
+      setModel(selectedModel);
+    } else if (rt.models[0]) {
+      setModel(rt.models[0]);
     }
   };
 
@@ -258,7 +289,8 @@ export const WindowsLocalAgentPanel: React.FC = () => {
         prompt: trimmed,
         backend: activeBackend.id,
         model: model.trim() || activeBackend.defaultModel,
-        llmBaseUrl: activeBackend.baseUrl,
+        llmBaseUrl: validatedLoopback.url,
+        llmFormat,
       });
       setPromptInput('');
       await loadWinState();
@@ -428,25 +460,57 @@ export const WindowsLocalAgentPanel: React.FC = () => {
 
       {/* Local LLM Probe Results (only shown after probe) */}
       {runtimes && (
-        <div data-testid="windows-llm-probe" className="flex flex-wrap gap-1.5">
-          {runtimes.map((rt) => (
-            <div
-              key={rt.id}
-              className={`inline-flex items-center gap-1.5 px-2 py-1 rounded border text-[11px] font-mono ${
-                rt.reachable
-                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-300'
-                  : 'bg-slate-50 border-slate-200 text-slate-500 dark:bg-slate-950 dark:border-slate-800 dark:text-slate-400'
-              }`}
-            >
-              <span className={`w-1.5 h-1.5 rounded-full ${rt.reachable ? 'bg-emerald-500' : 'bg-slate-400'}`} />
-              <span>{rt.name.replace(/ Server| Local/g, '')}</span>
-              {rt.reachable ? (
-                <span>{rt.latencyMs}мс · {rt.models.length} мод.</span>
-              ) : (
-                <span>офлайн</span>
-              )}
+        <div data-testid="windows-llm-probe" className="space-y-1.5">
+          <div className="flex flex-wrap gap-1.5">
+            {runtimes.map((rt) => (
+              <button
+                key={rt.id}
+                type="button"
+                onClick={() => applyDiscoveredRuntime(rt)}
+                title={`Выбрать ${rt.baseUrl}`}
+                className={`inline-flex items-center gap-1.5 px-2 py-1 rounded border text-[11px] font-mono transition-colors ${
+                  llmBaseUrl.replace(/\/+$/, '') === rt.baseUrl.replace(/\/+$/, '')
+                    ? 'ring-1 ring-sky-500 '
+                    : ''
+                }${
+                  rt.reachable
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-800 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-300 hover:border-sky-500'
+                    : 'bg-slate-50 border-slate-200 text-slate-500 dark:bg-slate-950 dark:border-slate-800 dark:text-slate-400 hover:border-slate-400'
+                }`}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full ${rt.reachable ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                <span>{rt.name.replace(/ Server| Local/g, '')}</span>
+                {rt.reachable ? (
+                  <span>{rt.latencyMs}мс · {rt.models.length} мод.</span>
+                ) : (
+                  <span>офлайн</span>
+                )}
+              </button>
+            ))}
+          </div>
+          {runtimes.some((rt) => rt.reachable && rt.models.length > 0) && (
+            <div className="flex flex-wrap items-center gap-1 text-[10px] font-mono">
+              <span className="text-slate-500">Обнаруженные модели (клик = выбрать):</span>
+              {runtimes
+                .filter((rt) => rt.reachable)
+                .flatMap((rt) =>
+                  rt.models.slice(0, 6).map((mName) => (
+                    <button
+                      key={`${rt.id}-${mName}`}
+                      type="button"
+                      onClick={() => applyDiscoveredRuntime(rt, mName)}
+                      className={`px-2 py-0.5 rounded border transition-colors ${
+                        model === mName
+                          ? 'bg-sky-600 text-white border-sky-600'
+                          : 'border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 hover:border-sky-500'
+                      }`}
+                    >
+                      {mName}
+                    </button>
+                  )),
+                )}
             </div>
-          ))}
+          )}
         </div>
       )}
 
@@ -673,6 +737,8 @@ export const WindowsLocalAgentPanel: React.FC = () => {
                 type="button"
                 onClick={() => {
                   setBackendId(b.id);
+                  setLlmBaseUrl(b.baseUrl);
+                  setLlmFormat(b.format);
                   setModel(b.defaultModel);
                 }}
                 className={`px-2.5 py-1 rounded text-xs font-mono border transition-colors ${
@@ -686,7 +752,30 @@ export const WindowsLocalAgentPanel: React.FC = () => {
             ))}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+            <label className="block space-y-1">
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">Loopback URL модели</span>
+              <input
+                type="text"
+                value={llmBaseUrl}
+                onChange={(e) => setLlmBaseUrl(e.target.value)}
+                placeholder="http://127.0.0.1:11434"
+                aria-label="Loopback URL локальной модели"
+                className="w-full px-2.5 py-1.5 rounded-md bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 font-mono text-xs text-slate-900 dark:text-slate-100"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">Формат API</span>
+              <select
+                value={llmFormat}
+                onChange={(e) => setLlmFormat(e.target.value === 'openai' ? 'openai' : 'ollama')}
+                aria-label="Формат API локальной модели"
+                className="w-full px-2.5 py-1.5 rounded-md bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 font-mono text-xs text-slate-900 dark:text-slate-100"
+              >
+                <option value="ollama">Ollama (/api/chat)</option>
+                <option value="openai">OpenAI (/v1/chat/completions)</option>
+              </select>
+            </label>
             <label className="block space-y-1">
               <span className="text-[11px] text-slate-500 dark:text-slate-400">Локальная модель</span>
               <input
@@ -708,6 +797,11 @@ export const WindowsLocalAgentPanel: React.FC = () => {
               />
             </label>
           </div>
+          {validatedLoopback.error && (
+            <div className="text-[11px] text-red-600 dark:text-red-400">
+              {validatedLoopback.error}
+            </div>
+          )}
 
           {meta && (
             <div className="space-y-2">

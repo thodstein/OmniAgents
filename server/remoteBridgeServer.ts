@@ -145,10 +145,12 @@ import {
 } from '../src/engine/agent_watchers';
 import {
   buildWorkerSessionSeed,
+  DEFAULT_LOCAL_LLM_TARGETS,
   exportSessionSnapshot,
   parseSessionSnapshot,
   probeLocalLlmRuntimes,
   type FleetWorkerLike,
+  type LocalLlmTarget,
 } from '../src/engine/agent_broadcast';
 import {
   buildSubagentMergeSummary,
@@ -3338,6 +3340,7 @@ export function attachRemoteBridgeServer(
         backend: backend.id,
         model,
         llmUrl: llmBaseUrl,
+        llmFormat,
         deviceName,
       }).toString();
       const oneLiner = `Invoke-WebRequest -Uri "${baseUrl}/api/windows-agent/script?${qs}" -OutFile "omni-windows-local-agent.ps1"; powershell -File .\\omni-windows-local-agent.ps1 -Connect`;
@@ -3396,7 +3399,12 @@ export function attachRemoteBridgeServer(
       const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt : '';
       const backendId = (typeof req.body?.backend === 'string' ? req.body.backend : 'ollama') as WindowsLlmBackendId;
       const model = typeof req.body?.model === 'string' ? req.body.model : undefined;
-      const llmBaseUrl = typeof req.body?.llmBaseUrl === 'string' ? req.body.llmBaseUrl : undefined;
+      const llmBaseUrl = typeof req.body?.llmBaseUrl === 'string' && req.body.llmBaseUrl.trim()
+        ? sanitizeWindowsLoopbackUrl(req.body.llmBaseUrl)
+        : undefined;
+      const llmFormat = req.body?.llmFormat === 'openai' || req.body?.llmFormat === 'ollama'
+        ? req.body.llmFormat
+        : undefined;
       const nodeId = typeof req.body?.nodeId === 'string' ? req.body.nodeId : undefined;
       const task = await dispatchWindowsAgentTask({
         workspaceRoot: ctx.workspaceRoot,
@@ -3405,6 +3413,7 @@ export function attachRemoteBridgeServer(
         backendId,
         model,
         llmBaseUrl,
+        llmFormat,
         nodeId,
       });
       broadcastWindowsState();
@@ -5171,12 +5180,30 @@ export function attachRemoteBridgeServer(
   });
 
   // --- Loopback-Only Local LLM Runtime Auto-Probe & 1-Click Register ---
-  app.get('/api/coders/local-llms', async (_req, res) => {
+  app.get('/api/coders/local-llms', async (req, res) => {
     try {
-      const report = await probeLocalLlmRuntimes();
+      const customUrlRaw = typeof req.query.customUrl === 'string' ? req.query.customUrl.trim() : '';
+      let targets: LocalLlmTarget[] = [...DEFAULT_LOCAL_LLM_TARGETS];
+      if (customUrlRaw) {
+        const safeCustom = sanitizeWindowsLoopbackUrl(customUrlRaw);
+        const alreadyListed = targets.some((t) => t.baseUrl.replace(/\/+$/, '') === safeCustom);
+        if (!alreadyListed) {
+          const isOllama = req.query.customFormat === 'ollama';
+          const parsedPort = Number(new URL(safeCustom).port) || (isOllama ? 11434 : 8080);
+          targets.push({
+            id: 'local-custom',
+            name: `Custom (${safeCustom.replace(/^https?:\/\//, '')})`,
+            baseUrl: safeCustom,
+            probePath: isOllama ? '/api/tags' : '/v1/models',
+            format: isOllama ? 'ollama_chat' : 'openai_chat',
+            defaultPort: parsedPort,
+          });
+        }
+      }
+      const report = await probeLocalLlmRuntimes(targets);
       res.json({ ok: true, ...report });
     } catch (err) {
-      res.status(500).json({ error: (err as Error).message });
+      res.status(400).json({ error: (err as Error).message });
     }
   });
 

@@ -88,6 +88,8 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh, initialRe
 
   const [ssimSlider, setSsimSlider] = useState(50);
   const [ssimScenario, setSsimScenario] = useState<'minor_contrast' | 'spacing_drift' | 'layout_break'>('minor_contrast');
+  const [customBeforeUrl, setCustomBeforeUrl] = useState<string | null>(null);
+  const [customAfterUrl, setCustomAfterUrl] = useState<string | null>(null);
   const [showDiffHeatmap, setShowDiffHeatmap] = useState(false);
   const [ssimMetrics, setSsimMetrics] = useState<{ dssim: number; psnrDb: number; changedPct: number; totalPixels: number }>({
     dssim: 0.0042,
@@ -242,6 +244,17 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh, initialRe
     }
   };
 
+  const handleUploadSsimImage = (slot: 'before' | 'after', file: File | undefined) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') return;
+      if (slot === 'before') setCustomBeforeUrl(reader.result);
+      else setCustomAfterUrl(reader.result);
+    };
+    reader.readAsDataURL(file);
+  };
+
   // Real HTML5 Canvas Pixel MSE / PSNR / Windowed SSIM Calculator
   useEffect(() => {
     if (activeTab !== 'omniqa') return;
@@ -288,91 +301,118 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh, initialRe
       ctx.fillRect(18, 96, variant === 'layout_break' ? 120 : 284, 14);
     };
 
-    const bCtx = beforeCanvas.getContext('2d', { willReadFrequently: true });
-    const aCtx = afterCanvas.getContext('2d', { willReadFrequently: true });
-    const dCtx = diffCanvas.getContext('2d', { willReadFrequently: true });
-    if (!bCtx || !aCtx || !dCtx) return;
+    const loadImageOntoCanvas = (ctx: CanvasRenderingContext2D, dataUrl: string): Promise<void> =>
+      new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          ctx.fillStyle = '#0B0F17';
+          ctx.fillRect(0, 0, W, H);
+          ctx.drawImage(img, 0, 0, W, H);
+          resolve();
+        };
+        img.onerror = () => resolve();
+        img.src = dataUrl;
+      });
 
-    drawUiScene(bCtx, 'before');
-    drawUiScene(aCtx, ssimScenario);
+    let cancelled = false;
 
-    const bData = bCtx.getImageData(0, 0, W, H).data;
-    const aData = aCtx.getImageData(0, 0, W, H).data;
-    const dImg = dCtx.createImageData(W, H);
+    const computeCanvasDiff = async () => {
+      const bCtx = beforeCanvas.getContext('2d', { willReadFrequently: true });
+      const aCtx = afterCanvas.getContext('2d', { willReadFrequently: true });
+      const dCtx = diffCanvas.getContext('2d', { willReadFrequently: true });
+      if (!bCtx || !aCtx || !dCtx) return;
 
-    let mseSum = 0;
-    let changedPixels = 0;
-    const totalPixels = W * H;
+      if (customBeforeUrl) await loadImageOntoCanvas(bCtx, customBeforeUrl);
+      else drawUiScene(bCtx, 'before');
 
-    for (let i = 0; i < bData.length; i += 4) {
-      const dr = Math.abs(bData[i] - aData[i]);
-      const dg = Math.abs(bData[i + 1] - aData[i + 1]);
-      const db = Math.abs(bData[i + 2] - aData[i + 2]);
-      const delta = (dr + dg + db) / 3;
-      mseSum += (dr * dr + dg * dg + db * db) / 3;
-      if (delta > 6) {
-        changedPixels += 1;
-        dImg.data[i] = 244;
-        dImg.data[i + 1] = 63;
-        dImg.data[i + 2] = 94;
-        dImg.data[i + 3] = 230;
-      } else {
-        dImg.data[i] = Math.round(bData[i] * 0.35);
-        dImg.data[i + 1] = Math.round(bData[i + 1] * 0.35);
-        dImg.data[i + 2] = Math.round(bData[i + 2] * 0.35);
-        dImg.data[i + 3] = 255;
-      }
-    }
-    dCtx.putImageData(dImg, 0, 0);
+      if (customAfterUrl) await loadImageOntoCanvas(aCtx, customAfterUrl);
+      else drawUiScene(aCtx, ssimScenario);
 
-    const lum = (data: Uint8ClampedArray, idx: number) =>
-      0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
-    const C1 = (0.01 * 255) ** 2;
-    const C2 = (0.03 * 255) ** 2;
-    let ssimAcc = 0;
-    let blocks = 0;
-    for (let by = 0; by < H; by += 16) {
-      for (let bx = 0; bx < W; bx += 16) {
-        let muX = 0;
-        let muY = 0;
-        const n = 256;
-        for (let y = 0; y < 16; y++) {
-          for (let x = 0; x < 16; x++) {
-            const p = ((by + y) * W + (bx + x)) * 4;
-            muX += lum(bData, p);
-            muY += lum(aData, p);
-          }
+      if (cancelled) return;
+
+      const bData = bCtx.getImageData(0, 0, W, H).data;
+      const aData = aCtx.getImageData(0, 0, W, H).data;
+      const dImg = dCtx.createImageData(W, H);
+
+      let mseSum = 0;
+      let changedPixels = 0;
+      const totalPixels = W * H;
+
+      for (let i = 0; i < bData.length; i += 4) {
+        const dr = Math.abs(bData[i] - aData[i]);
+        const dg = Math.abs(bData[i + 1] - aData[i + 1]);
+        const db = Math.abs(bData[i + 2] - aData[i + 2]);
+        const delta = (dr + dg + db) / 3;
+        mseSum += (dr * dr + dg * dg + db * db) / 3;
+        if (delta > 6) {
+          changedPixels += 1;
+          dImg.data[i] = 244;
+          dImg.data[i + 1] = 63;
+          dImg.data[i + 2] = 94;
+          dImg.data[i + 3] = 230;
+        } else {
+          dImg.data[i] = Math.round(bData[i] * 0.35);
+          dImg.data[i + 1] = Math.round(bData[i + 1] * 0.35);
+          dImg.data[i + 2] = Math.round(bData[i + 2] * 0.35);
+          dImg.data[i + 3] = 255;
         }
-        muX /= n;
-        muY /= n;
-        let varX = 0;
-        let varY = 0;
-        let covXY = 0;
-        for (let y = 0; y < 16; y++) {
-          for (let x = 0; x < 16; x++) {
-            const p = ((by + y) * W + (bx + x)) * 4;
-            const dx = lum(bData, p) - muX;
-            const dy = lum(aData, p) - muY;
-            varX += dx * dx;
-            varY += dy * dy;
-            covXY += dx * dy;
-          }
-        }
-        varX /= n;
-        varY /= n;
-        covXY /= n;
-        const ssim = ((2 * muX * muY + C1) * (2 * covXY + C2)) / ((muX * muX + muY * muY + C1) * (varX + varY + C2));
-        ssimAcc += ssim;
-        blocks += 1;
       }
-    }
-    const meanSsim = blocks > 0 ? ssimAcc / blocks : 1;
-    const dssim = Math.max(0, Number(((1 - meanSsim) / 2).toFixed(4)));
-    const mse = mseSum / totalPixels;
-    const psnrDb = mse > 0 ? Number((10 * Math.log10((255 * 255) / mse)).toFixed(1)) : 99.9;
-    const changedPct = Number(((changedPixels / totalPixels) * 100).toFixed(1));
-    setSsimMetrics({ dssim, psnrDb, changedPct, totalPixels });
-  }, [ssimScenario, activeTab]);
+      dCtx.putImageData(dImg, 0, 0);
+
+      const lum = (data: Uint8ClampedArray, idx: number) =>
+        0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+      const C1 = (0.01 * 255) ** 2;
+      const C2 = (0.03 * 255) ** 2;
+      let ssimAcc = 0;
+      let blocks = 0;
+      for (let by = 0; by < H; by += 16) {
+        for (let bx = 0; bx < W; bx += 16) {
+          let muX = 0;
+          let muY = 0;
+          const n = 256;
+          for (let y = 0; y < 16; y++) {
+            for (let x = 0; x < 16; x++) {
+              const p = ((by + y) * W + (bx + x)) * 4;
+              muX += lum(bData, p);
+              muY += lum(aData, p);
+            }
+          }
+          muX /= n;
+          muY /= n;
+          let varX = 0;
+          let varY = 0;
+          let covXY = 0;
+          for (let y = 0; y < 16; y++) {
+            for (let x = 0; x < 16; x++) {
+              const p = ((by + y) * W + (bx + x)) * 4;
+              const dx = lum(bData, p) - muX;
+              const dy = lum(aData, p) - muY;
+              varX += dx * dx;
+              varY += dy * dy;
+              covXY += dx * dy;
+            }
+          }
+          varX /= n;
+          varY /= n;
+          covXY /= n;
+          const ssim = ((2 * muX * muY + C1) * (2 * covXY + C2)) / ((muX * muX + muY * muY + C1) * (varX + varY + C2));
+          ssimAcc += ssim;
+          blocks += 1;
+        }
+      }
+      const meanSsim = blocks > 0 ? ssimAcc / blocks : 1;
+      const dssim = Math.max(0, Number(((1 - meanSsim) / 2).toFixed(4)));
+      const mse = mseSum / totalPixels;
+      const psnrDb = mse > 0 ? Number((10 * Math.log10((255 * 255) / mse)).toFixed(1)) : 99.9;
+      const changedPct = Number(((changedPixels / totalPixels) * 100).toFixed(1));
+      setSsimMetrics({ dssim, psnrDb, changedPct, totalPixels });
+    };
+
+    void computeCanvasDiff();
+    return () => {
+      cancelled = true;
+    };
+  }, [ssimScenario, activeTab, customBeforeUrl, customAfterUrl]);
 
   const tabs: Array<{ id: ResearchQaTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: string }> = [
     { id: 'research', label: 'OpenResearch & Память', icon: Sparkles },
@@ -1021,9 +1061,13 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh, initialRe
                     <button
                       key={opt.id}
                       type="button"
-                      onClick={() => setSsimScenario(opt.id as typeof ssimScenario)}
+                      onClick={() => {
+                        setCustomBeforeUrl(null);
+                        setCustomAfterUrl(null);
+                        setSsimScenario(opt.id as typeof ssimScenario);
+                      }}
                       className={`px-2 py-0.5 rounded border font-mono ${
-                        ssimScenario === opt.id
+                        !customBeforeUrl && !customAfterUrl && ssimScenario === opt.id
                           ? 'bg-blue-600 text-white border-blue-600'
                           : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'
                       }`}
@@ -1043,6 +1087,39 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh, initialRe
                 >
                   {showDiffHeatmap ? 'Скрыть Heatmap' : 'Pixel Heatmap'}
                 </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+                <label className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-blue-500 cursor-pointer">
+                  <span>{customBeforeUrl ? 'Before PNG ✓' : 'Загрузить Before PNG'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => handleUploadSsimImage('before', e.target.files?.[0])}
+                  />
+                </label>
+                <label className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-blue-500 cursor-pointer">
+                  <span>{customAfterUrl ? 'After PNG ✓' : 'Загрузить After PNG'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => handleUploadSsimImage('after', e.target.files?.[0])}
+                  />
+                </label>
+                {(customBeforeUrl || customAfterUrl) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomBeforeUrl(null);
+                      setCustomAfterUrl(null);
+                    }}
+                    className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 text-slate-500 hover:text-red-500"
+                  >
+                    Сброс
+                  </button>
+                )}
               </div>
 
               <div className="relative h-32 w-[320px] max-w-full rounded-lg overflow-hidden border border-slate-200 dark:border-slate-800 bg-[#0B0F17]">

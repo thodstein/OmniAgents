@@ -3700,6 +3700,97 @@ test('Test 52: All 78/78 Donors Real Code Integration, 20/20 Valid Unified-Diff 
   assert.equal(lock.missingFields.length, 0);
 });
 
+test('Test 53: Windows Local LLM custom llmFormat routing & loopback-only custom runtime probe', async () => {
+  const http = await import('node:http');
+  const os = await import('node:os');
+  const ab = await import('./agent_broadcast');
+  const wl = await import('./windows_local_agent');
+  const rt = await import('../../server/windowsAgentRuntime');
+
+  // Verify non-loopback rejection
+  assert.throws(() => wl.sanitizeWindowsLoopbackUrl('https://evil.example.com:11434'));
+  assert.equal(wl.sanitizeWindowsLoopbackUrl('http://127.0.0.1:11435/'), 'http://127.0.0.1:11435');
+
+  // Spin up ephemeral local loopback server impersonating OpenAI-compatible runtime on custom port
+  let hitChatPath = '';
+  const server = http.createServer((req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (req.url === '/v1/models') {
+      res.end(JSON.stringify({ data: [{ id: 'qwen2.5-coder-custom' }] }));
+      return;
+    }
+    if (req.url === '/v1/chat/completions') {
+      hitChatPath = req.url;
+      res.end(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: '{"action":"inspect","command":"Get-Date","reason":"custom openai planner","risk":"low"}',
+              },
+            },
+          ],
+        }),
+      );
+      return;
+    }
+    res.statusCode = 404;
+    res.end('{}');
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address();
+  const port = typeof addr === 'object' && addr ? addr.port : 0;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-custom-llm-'));
+
+  try {
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const probe = await ab.probeLocalLlmRuntimes([
+      {
+        id: 'local-custom',
+        name: 'Custom',
+        baseUrl,
+        probePath: '/v1/models',
+        format: 'openai_chat',
+        defaultPort: port,
+      },
+      {
+        id: 'blocked-remote',
+        name: 'Remote',
+        baseUrl: 'https://remote.example.com',
+        probePath: '/v1/models',
+        format: 'openai_chat',
+        defaultPort: 443,
+      },
+    ]);
+
+    assert.equal(probe.reachableCount, 1);
+    assert.deepEqual(probe.runtimes[0].models, ['qwen2.5-coder-custom']);
+    assert.equal(probe.runtimes[1].reachable, false);
+
+    const state = rt.loadWindowsAgentState(tmpDir);
+    // Use backendId='ollama' (whose preset format is ollama) + explicit llmFormat='openai' to ensure override wins
+    const task = await rt.dispatchWindowsAgentTask({
+      workspaceRoot: tmpDir,
+      state,
+      prompt: 'Check time',
+      backendId: 'ollama',
+      llmFormat: 'openai',
+      llmBaseUrl: baseUrl,
+      model: 'qwen2.5-coder-custom',
+      timeoutMs: 2500,
+    });
+    assert.equal(hitChatPath, '/v1/chat/completions');
+    assert.equal(task.plannerSource, 'local_llm');
+    assert.equal(task.command, 'Get-Date');
+    assert.equal(task.status, 'completed');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+
 
 
 

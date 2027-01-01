@@ -155,6 +155,7 @@ export async function planWithLocalLlmIfReachable(params: {
   backendId?: WindowsLlmBackendId;
   model?: string;
   llmBaseUrl?: string;
+  llmFormat?: 'ollama' | 'openai';
   timeoutMs?: number;
 }): Promise<{
   action: string;
@@ -166,6 +167,7 @@ export async function planWithLocalLlmIfReachable(params: {
 }> {
   const preset = getWindowsBackendPreset(params.backendId);
   const llmBase = sanitizeWindowsLoopbackUrl(params.llmBaseUrl || preset.baseUrl);
+  const effectiveFormat = params.llmFormat === 'openai' || params.llmFormat === 'ollama' ? params.llmFormat : preset.format;
   const model = sanitizeModelName(params.model || preset.defaultModel);
   const timeoutMs = Math.min(8000, Math.max(800, params.timeoutMs || 2500));
 
@@ -176,7 +178,7 @@ export async function planWithLocalLlmIfReachable(params: {
     let rawText = '';
 
     try {
-      if (preset.format === 'ollama') {
+      if (effectiveFormat === 'ollama') {
         const resp = await fetch(`${llmBase}/api/chat`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -394,6 +396,7 @@ export async function dispatchWindowsAgentTask(params: {
   backendId?: WindowsLlmBackendId;
   model?: string;
   llmBaseUrl?: string;
+  llmFormat?: 'ollama' | 'openai';
   nodeId?: string;
   timeoutMs?: number;
 }): Promise<WindowsAgentTask> {
@@ -406,6 +409,7 @@ export async function dispatchWindowsAgentTask(params: {
     backendId: params.backendId,
     model: params.model,
     llmBaseUrl: params.llmBaseUrl,
+    llmFormat: params.llmFormat,
     timeoutMs: params.timeoutMs,
   });
 

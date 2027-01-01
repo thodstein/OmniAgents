@@ -90,7 +90,13 @@ export const SystemCommandHub: React.FC<SystemCommandHubProps> = ({
   const [metrics, setMetrics] = useState<LiveProbeMetrics>(DEFAULT_METRICS);
   const [auditing, setAuditing] = useState(false);
   const [busyCard, setBusyCard] = useState<string | null>(null);
-  const [actionBanner, setActionBanner] = useState<{ tone: 'ok' | 'warn'; text: string; output?: string } | null>(null);
+  const [actionBanner, setActionBanner] = useState<{
+    tone: 'ok' | 'warn';
+    text: string;
+    output?: string;
+    tab?: string;
+    tabLabel?: string;
+  } | null>(null);
 
   const runFullAudit = useCallback(async (showBanner = false) => {
     setAuditing(true);
@@ -205,7 +211,7 @@ export const SystemCommandHub: React.FC<SystemCommandHubProps> = ({
 
   const runQuickAction = async (
     cardId: string,
-    fn: () => Promise<{ tone: 'ok' | 'warn'; text: string; output?: string }>,
+    fn: () => Promise<{ tone: 'ok' | 'warn'; text: string; output?: string; tab?: string; tabLabel?: string }>,
   ) => {
     if (busyCard) return;
     setBusyCard(cardId);
@@ -242,8 +248,36 @@ export const SystemCommandHub: React.FC<SystemCommandHubProps> = ({
       accent: 'text-blue-400',
       Icon: Terminal,
       latencyKey: 'remote',
-      actionLabel: 'Пульт →',
-      onAction: () => onNavigateTab('agents'),
+      actionLabel: 'Пинг MCP/Рой',
+      onAction: () =>
+        void runQuickAction('agents', async () => {
+          const [mcp, rem] = await Promise.all([
+            apiPost<{
+              ok: boolean;
+              latencyMs?: number;
+              toolsCount?: number;
+              serverName?: string;
+            }>('/api/coders/handshake', { target: 'mcp' }),
+            apiGet<{ sessions?: Array<{ id: string }> }>('/api/remote/status'),
+          ]);
+          const sessionCount = rem.sessions?.length ?? 0;
+          let bcastSummary = 'активных сессий пока нет';
+          if (sessionCount > 0) {
+            const bcast = await apiPost<{
+              ok: boolean;
+              sentCount?: number;
+              results?: Array<{ coder: string; ok: boolean; durationMs: number }>;
+            }>('/api/agents/broadcast', { prompt: '/status' });
+            const okSess = (bcast.results ?? []).filter((r) => r.ok).length;
+            bcastSummary = `рассылка /status: ${okSess}/${bcast.sentCount ?? 0} сессий`;
+          }
+          return {
+            tone: mcp.ok ? 'ok' : 'warn',
+            text: `Пульт агентов: MCP RPC (${mcp.serverName || 'omniagents-os-mcp'}, ${mcp.toolsCount ?? 0} инстр., ${mcp.latencyMs ?? 0} мс) · ${bcastSummary}.`,
+            tab: 'agents',
+            tabLabel: 'Перейти в Управление агентами',
+          };
+        }),
     },
     {
       id: 'ide',
@@ -292,8 +326,33 @@ export const SystemCommandHub: React.FC<SystemCommandHubProps> = ({
       sub: `VRAM ${Math.round((state.vramUsedMb / 5200) * 100)}% · RTK сжатие`,
       accent: 'text-indigo-400',
       Icon: Cpu,
-      actionLabel: 'Открыть',
-      onAction: () => onNavigateTab('coder'),
+      actionLabel: 'Тест RTK/Skel',
+      onAction: () =>
+        void runQuickAction('coder', async () => {
+          const [disc, skel] = await Promise.all([
+            apiPost<{ tools: Array<{ id: string; toolName?: string }> }>('/api/economy/discover', {
+              query: 'security ast git',
+              limit: 6,
+            }),
+            apiPost<{
+              savedPct?: number;
+              rawTokens?: number;
+              skeletonTokens?: number;
+              skeletonText?: string;
+            }>('/api/economy/skeleton', {
+              source:
+                'export async function routeContextEconomy(files: string[], budgetTokens: number): Promise<number> {\n  const kept = files.filter(Boolean);\n  return Math.min(budgetTokens, kept.length * 42);\n}\nexport class OmniTokenGuard {\n  verify(limit: number) { return limit > 0; }\n}',
+            }),
+          ]);
+          const topTools = (disc.tools ?? []).slice(0, 3).map((t) => t.id || t.toolName).filter(Boolean).join(', ');
+          return {
+            tone: 'ok',
+            text: `OmniCoder Context Economy: отобрано ${disc.tools?.length ?? 0} MCP (${topTools || 'ok'}) · AST-скелет сжал контекст на ${skel.savedPct ?? 0}% (${skel.rawTokens ?? 0} → ${skel.skeletonTokens ?? 0} ток.).`,
+            output: skel.skeletonText,
+            tab: 'coder',
+            tabLabel: 'Перейти в OmniCoder',
+          };
+        }),
     },
     {
       id: 'research_qa',
@@ -303,8 +362,23 @@ export const SystemCommandHub: React.FC<SystemCommandHubProps> = ({
       sub: 'OpenResearch · Context7 · CDP',
       accent: 'text-teal-400',
       Icon: Search,
-      actionLabel: 'Открыть QA',
-      onAction: () => onNavigateTab('research_qa'),
+      actionLabel: 'Аудит QA',
+      onAction: () =>
+        void runQuickAction('research_qa', async () => {
+          const qa = await apiPost<{
+            windowsUia: { passed: boolean; controlsVerified: number; summary: string };
+            fuzzAndBolero: { passed: boolean; iterations: number; crashes: number };
+            gitleaksAudit?: { filesScanned: number; realRiskCount: number; durationMs: number };
+          }>('/api/qa/lab', { ssimDelta: 0.0042 });
+          const leaks = qa.gitleaksAudit?.realRiskCount ?? 0;
+          return {
+            tone: qa.windowsUia.passed && qa.fuzzAndBolero.passed && leaks === 0 ? 'ok' : 'warn',
+            text: `OmniQA Lab: ${qa.windowsUia.controlsVerified} крейтов · Fuzzing ${qa.fuzzAndBolero.iterations} итер. (${qa.fuzzAndBolero.crashes} падений) · gitleaks: ${qa.gitleaksAudit?.filesScanned ?? 0} файлов, утечек ${leaks}.`,
+            output: qa.windowsUia.summary,
+            tab: 'research_qa',
+            tabLabel: 'Открыть Поиск и OmniQA',
+          };
+        }),
     },
     {
       id: 'mcp',
@@ -404,8 +478,27 @@ export const SystemCommandHub: React.FC<SystemCommandHubProps> = ({
       sub: 'OmniSlides · MedVerify',
       accent: 'text-rose-400',
       Icon: Presentation,
-      actionLabel: 'Открыть 3D',
-      onAction: () => onNavigateTab('studio'),
+      actionLabel: 'Аудит 3D/Слайды',
+      onAction: () =>
+        void runQuickAction('studio', async () => {
+          const [audit, deck] = await Promise.all([
+            apiPost<{
+              motionId: string;
+              score: number;
+              isSafe: boolean;
+              riskFlags: unknown[];
+              summary: string;
+            }>('/api/allsports/audit', { motionId: 'powerlifting_back_squat' }),
+            apiGet<{ slides?: unknown[]; topic?: string; themeColor?: string }>('/api/slides/active'),
+          ]);
+          return {
+            tone: audit.isSafe ? 'ok' : 'warn',
+            text: `AllSports 3D (${audit.motionId}): оценка ${audit.score}/100, рисков ${audit.riskFlags?.length ?? 0} · OmniSlides: ${deck.slides?.length ?? 0} слайдов готово.`,
+            output: audit.summary,
+            tab: 'studio',
+            tabLabel: 'Открыть Студию 3D',
+          };
+        }),
     },
     {
       id: 'windows',
@@ -503,7 +596,28 @@ export const SystemCommandHub: React.FC<SystemCommandHubProps> = ({
               : 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200'
           }`}
         >
-          <div className="font-medium">{actionBanner.text}</div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-medium">{actionBanner.text}</span>
+            <div className="flex items-center gap-2 shrink-0">
+              {actionBanner.tab && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab(actionBanner.tab!)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-medium"
+                >
+                  <span>{actionBanner.tabLabel || 'Открыть модуль'}</span>
+                  <ArrowUpRight className="w-3 h-3" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setActionBanner(null)}
+                className="text-[11px] font-mono opacity-70 hover:opacity-100"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
           {actionBanner.output && (
             <pre className="p-2 rounded bg-[#070B12] border border-slate-800 font-mono text-[10px] text-emerald-300 overflow-x-auto whitespace-pre">
               {actionBanner.output}
