@@ -473,6 +473,7 @@ export default function App() {
                   onRefresh={fetchState}
                   onNavigateTab={handleNavigate}
                   onDispatchToFleet={handleDispatchToFleet}
+                  onOpenAgentsTab={handleOpenAgentsTab}
                   onOpenDiskInspector={handleOpenDiskInspector}
                   initialPrompt={orchestratorPrompt}
                 />

@@ -1,9 +1,37 @@
 import React, { useEffect, useState } from 'react';
-import { GitBranch, RotateCcw, Save, ShieldCheck, Zap } from 'lucide-react';
+import { FileCode2, FolderOpen, GitBranch, RotateCcw, Save, ShieldCheck, Zap } from 'lucide-react';
 import { apiGet, apiPost, type OmniAppState } from '../api/client';
 import { ExplainDisclosure } from './ExplainDisclosure';
 import type { CoderTier, LifecyclePhase } from '../engine/catalog';
 import type { CommandEvaluation, SkillRoutingOutput, SpillArtifact } from '../engine/core_engine';
+
+interface IdeTreeNodeLite {
+  name: string;
+  path: string;
+  type: 'dir' | 'file';
+  children?: IdeTreeNodeLite[];
+}
+
+function flattenWorkspaceCodeFiles(nodes: IdeTreeNodeLite[], out: string[] = []): string[] {
+  for (const node of nodes) {
+    if (out.length >= 300) break;
+    if (node.type === 'file') {
+      if (/\.(ts|tsx|rs|js|mjs|json|md|toml)$/i.test(node.path)) {
+        out.push(node.path);
+      }
+    } else if (Array.isArray(node.children)) {
+      flattenWorkspaceCodeFiles(node.children, out);
+    }
+  }
+  const rank = (p: string): number => {
+    if (p.startsWith('src/engine/')) return 0;
+    if (p.startsWith('crates/')) return 1;
+    if (p.startsWith('server/')) return 2;
+    if (p.startsWith('src/components/')) return 3;
+    return 4;
+  };
+  return out.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+}
 
 interface Props {
   state: OmniAppState;
@@ -40,6 +68,12 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
 
   // Context Economy Lab state
   const [sourceCode, setSourceCode] = useState(SAMPLE_RUST_CODE);
+  const [activeSourcePath, setActiveSourcePath] = useState('crates/omni-sandbox/src/vault.rs');
+  const [workspaceFiles, setWorkspaceFiles] = useState<string[]>([]);
+  const [selectedWorkspaceFile, setSelectedWorkspaceFile] = useState('');
+  const [gitChangedFiles, setGitChangedFiles] = useState<string[]>([]);
+  const [loadingWorkspaceFile, setLoadingWorkspaceFile] = useState(false);
+  const [workspaceFileMeta, setWorkspaceFileMeta] = useState<string | null>(null);
   const [skeletonOut, setSkeletonOut] = useState<{ skeleton: string; savingsPct: number; symbols: string[] } | null>(null);
   const [rereadOut, setRereadOut] = useState<{ mode: string; output: string; blake3: string; savedBytes: number } | null>(null);
   const [spillOut, setSpillOut] = useState<SpillArtifact | null>(null);
@@ -78,13 +112,66 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
 
   useEffect(() => {
     void loadSandboxState();
+    let cancelled = false;
+    const loadWorkspaceContext = async () => {
+      const [treeRes, gitRes] = await Promise.allSettled([
+        apiGet<{ ok: boolean; tree?: IdeTreeNodeLite[] }>('/api/ide/tree'),
+        apiGet<{ ok: boolean; changedFiles?: Array<{ path: string }> }>('/api/ide/git/status'),
+      ]);
+      if (cancelled) return;
+      if (treeRes.status === 'fulfilled' && Array.isArray(treeRes.value.tree)) {
+        const files = flattenWorkspaceCodeFiles(treeRes.value.tree);
+        const preferred =
+          files.find((f) => f === 'src/engine/agent_swarm_race.ts') ??
+          files.find((f) => f === 'src/engine/core_engine.ts') ??
+          files.find((f) => f.startsWith('src/engine/')) ??
+          files[0] ??
+          '';
+        setWorkspaceFiles(files);
+        setSelectedWorkspaceFile(preferred);
+      }
+      if (gitRes.status === 'fulfilled' && Array.isArray(gitRes.value.changedFiles)) {
+        setGitChangedFiles(gitRes.value.changedFiles.map((f) => f.path).slice(0, 12));
+      }
+    };
+    void loadWorkspaceContext();
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
+  const handleLoadWorkspaceFile = async (overridePath?: string) => {
+    const targetPath = (overridePath ?? selectedWorkspaceFile).trim();
+    if (!targetPath || loadingWorkspaceFile) return;
+    setLoadingWorkspaceFile(true);
+    setWorkspaceFileMeta(null);
+    try {
+      const res = await apiGet<{ relPath?: string; path?: string; content: string; bytes: number; blake3: string }>(
+        `/api/workspace/read?path=${encodeURIComponent(targetPath)}`,
+      );
+      const resolvedPath = res.relPath ?? res.path ?? targetPath;
+      setSourceCode(res.content);
+      setActiveSourcePath(resolvedPath);
+      setSkeletonOut(null);
+      setRereadOut(null);
+      setWorkspaceFileMeta(`${resolvedPath} · ${res.bytes} Б · BLAKE3 ${res.blake3.slice(0, 10)}`);
+    } catch (err) {
+      setWorkspaceFileMeta(`Ошибка чтения: ${(err as Error).message}`);
+    } finally {
+      setLoadingWorkspaceFile(false);
+    }
+  };
 
   const handleRunRouter = async (e: React.FormEvent) => {
     e.preventDefault();
+    const repoFiles =
+      workspaceFiles.length > 0
+        ? workspaceFiles.slice(0, 25)
+        : ['Cargo.toml', 'crates/omni-sandbox/src/lib.rs', 'canonical/AGENTS.core.md'];
+    const diffFiles = Array.from(new Set([activeSourcePath, ...gitChangedFiles])).filter(Boolean).slice(0, 10);
     const res = await apiPost<SkillRoutingOutput>('/api/router/route', {
-      repoFiles: ['Cargo.toml', 'crates/omni-sandbox/src/lib.rs', 'canonical/AGENTS.core.md'],
-      diffFiles: ['crates/omni-sandbox/src/lib.rs'],
+      repoFiles,
+      diffFiles: diffFiles.length > 0 ? diffFiles : ['crates/omni-sandbox/src/lib.rs'],
       intent,
       phase,
       errorOutput,
@@ -100,7 +187,7 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
 
   const handleReread = async () => {
     const res = await apiPost<{ mode: string; output: string; blake3: string; savedBytes: number }>('/api/economy/reread', {
-      path: 'crates/omni-sandbox/src/vault.rs',
+      path: activeSourcePath || 'crates/omni-sandbox/src/vault.rs',
       content: sourceCode,
     });
     setRereadOut(res);
@@ -349,6 +436,60 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
                 what=".skeleton убирает тела функций (оставляя только сигнатуры), Diff-Only заменяет неизменённый файл коротким хешем BLAKE3, а Spill выносит логи >4 КБ на диск."
                 why="Экономит 75–92% токенов на чтении исходников и выводе cargo/тестов, сохраняя доступ к нужным строкам через read_slice."
               />
+            </div>
+          </div>
+
+          {/* Live Workspace File Loader */}
+          <div className="p-2.5 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-300 shrink-0">
+                <FolderOpen className="w-3.5 h-3.5 text-blue-500" />
+                <span>Файл проекта:</span>
+              </div>
+              <select
+                aria-label="Реальный файл проекта для анализа контекста"
+                value={selectedWorkspaceFile}
+                onChange={(e) => setSelectedWorkspaceFile(e.target.value)}
+                className="flex-1 min-w-[180px] px-2 py-1 text-xs font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+              >
+                {workspaceFiles.length === 0 ? (
+                  <option value="">Загрузка дерева проекта...</option>
+                ) : (
+                  workspaceFiles.map((f) => (
+                    <option key={f} value={f}>
+                      {f}
+                    </option>
+                  ))
+                )}
+              </select>
+              <button
+                type="button"
+                onClick={() => void handleLoadWorkspaceFile()}
+                disabled={loadingWorkspaceFile || !selectedWorkspaceFile}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <FileCode2 className="w-3.5 h-3.5" />
+                {loadingWorkspaceFile ? 'Загрузка...' : 'Загрузить файл'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSourceCode(SAMPLE_RUST_CODE);
+                  setActiveSourcePath('crates/omni-sandbox/src/vault.rs');
+                  setWorkspaceFileMeta(null);
+                  setSkeletonOut(null);
+                  setRereadOut(null);
+                }}
+                className="px-2 py-1 text-[11px] font-medium rounded border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+              >
+                Пример Rust
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-500 dark:text-slate-400">
+              <span className="truncate">Активный источник: {activeSourcePath}</span>
+              {workspaceFileMeta && (
+                <span className="text-emerald-700 dark:text-emerald-400 truncate">{workspaceFileMeta}</span>
+              )}
             </div>
           </div>
 

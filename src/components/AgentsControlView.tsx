@@ -257,6 +257,42 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
     }>
   >([]);
 
+  // Competitive Best-of-N Swarm Race (Mesh tab)
+  const [raceSessionIds, setRaceSessionIds] = useState<string[]>([]);
+  const [racePrompt, setRacePrompt] = useState('Проанализируй архитектуру проекта и предложи 3 приоритетных улучшения производительности и безопасности.');
+  const [raceIsolateWt, setRaceIsolateWt] = useState(false);
+  const [raceBusy, setRaceBusy] = useState(false);
+  const [racePromoting, setRacePromoting] = useState(false);
+  const [raceResult, setRaceResult] = useState<{
+    raceId: string;
+    totalContenders: number;
+    succeededCount: number;
+    winnerSessionId: string | null;
+    winnerCoder: string | null;
+    winnerTitle: string | null;
+    winnerScore: number;
+    marginVsRunnerUp: number;
+    blake3: string;
+    contenders: Array<{
+      rank: number;
+      sessionId: string;
+      sessionTitle: string;
+      coder: string;
+      model: string;
+      ok: boolean;
+      score: number;
+      isWinner: boolean;
+      scoreBreakdown: string;
+      reply: string;
+      replyPreview: string;
+      latencyMs: number;
+      toolCallsCount: number;
+      backendUsed: string;
+      worktreeBranch?: string;
+      error?: string;
+    }>;
+  } | null>(null);
+
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [slashFocusIdx, setSlashFocusIdx] = useState(0);
   const [slashDismissed, setSlashDismissed] = useState(false);
@@ -1152,6 +1188,67 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
       notify(`Ошибка P2P Handoff: ${(err as Error).message}`);
     } finally {
       setP2pBusy(false);
+    }
+  };
+
+  const toggleRaceSessionId = (id: string) => {
+    setRaceSessionIds((prev) => {
+      const base = prev.length > 0 ? prev : bridge.sessions.slice(0, 2).map((s) => s.id);
+      if (base.includes(id)) {
+        return base.filter((x) => x !== id);
+      }
+      return [...base, id].slice(0, 4);
+    });
+  };
+
+  const handleRunSwarmRace = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!racePrompt.trim() || raceBusy) return;
+    const chosen = raceSessionIds.length >= 2 ? raceSessionIds : bridge.sessions.slice(0, 2).map((s) => s.id);
+    if (chosen.length < 2) {
+      notify('Для Swarm Race нужно минимум 2 сессии агентов.');
+      return;
+    }
+    setRaceBusy(true);
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        race: NonNullable<typeof raceResult>;
+      }>('/api/agents/swarm-race', {
+        prompt: racePrompt.trim(),
+        sessionIds: chosen,
+        isolateWorktrees: raceIsolateWt,
+      });
+      setRaceResult(res.race);
+      await bridge.refreshStatus();
+      notify(`Swarm Race завершён: победитель ${res.race.winnerCoder || '—'} (score ${res.race.winnerScore}/100).`);
+    } catch (err) {
+      notify(`Ошибка Swarm Race: ${(err as Error).message}`);
+    } finally {
+      setRaceBusy(false);
+    }
+  };
+
+  const handlePromoteSwarmWinner = async () => {
+    if (!activeSession || !raceResult || !raceResult.winnerSessionId || racePromoting) return;
+    const winner = raceResult.contenders.find((c) => c.sessionId === raceResult.winnerSessionId);
+    if (!winner) return;
+    setRacePromoting(true);
+    try {
+      await apiPost('/api/agents/swarm-race/promote', {
+        targetSessionId: activeSession.id,
+        raceId: raceResult.raceId,
+        winnerCoder: winner.coder,
+        winnerTitle: winner.sessionTitle,
+        winnerScore: winner.score,
+        reply: winner.reply,
+      });
+      await bridge.refreshStatus();
+      notify(`Ответ победителя (${winner.coder}, ${winner.score}/100) перенесён в активную сессию.`);
+    } catch (err) {
+      notify(`Ошибка переноса победителя: ${(err as Error).message}`);
+    } finally {
+      setRacePromoting(false);
     }
   };
 
@@ -3314,6 +3411,124 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                         ))
                     )}
                   </div>
+                </div>
+
+                {/* Competitive Best-of-N Multi-Agent Swarm Race */}
+                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Zap className="w-3.5 h-3.5 text-amber-500" />
+                      Swarm Race (Best-of-N)
+                    </span>
+                    <span className="font-mono text-[10px] text-slate-500">параллельно 2–4 агента</span>
+                  </div>
+
+                  {bridge.sessions.length < 2 ? (
+                    <div className="p-2.5 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-[11px] text-slate-500">
+                      Для параллельной гонки агентов нужно минимум 2 сессии.
+                    </div>
+                  ) : (
+                    <form onSubmit={(e) => void handleRunSwarmRace(e)} className="space-y-2">
+                      <div className="flex flex-wrap gap-1">
+                        {bridge.sessions.slice(0, 6).map((s, idx) => {
+                          const effectiveSelected =
+                            raceSessionIds.length > 0
+                              ? raceSessionIds.includes(s.id)
+                              : bridge.sessions.slice(0, 2).some((x) => x.id === s.id);
+                          const shortTag = s.title.split('·')[0].trim().slice(0, 12);
+                          return (
+                            <button
+                              key={s.id}
+                              type="button"
+                              title={s.title}
+                              onClick={() => toggleRaceSessionId(s.id)}
+                              className={`px-2 py-1 rounded border text-[10px] font-mono transition-colors ${
+                                effectiveSelected
+                                  ? 'bg-amber-600 border-amber-500 text-white'
+                                  : 'bg-slate-50 dark:bg-slate-950 border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              {effectiveSelected ? '✓ ' : ''}{s.coder} #{idx + 1} · {shortTag}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <textarea
+                        rows={2}
+                        value={racePrompt}
+                        onChange={(e) => setRacePrompt(e.target.value)}
+                        aria-label="Задача для конкурентной гонки агентов Swarm Race"
+                        placeholder="Введите задачу для параллельного сравнения агентов..."
+                        className="w-full p-2 text-xs rounded-md bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                      />
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={raceIsolateWt}
+                            onChange={(e) => setRaceIsolateWt(e.target.checked)}
+                            className="rounded border-slate-300 text-emerald-600"
+                          />
+                          Изолировать в Worktrees
+                        </label>
+                        <button
+                          type="submit"
+                          disabled={raceBusy || !racePrompt.trim()}
+                          className="px-3 py-1.5 rounded-md bg-amber-600 hover:bg-amber-700 text-white text-xs font-medium whitespace-nowrap disabled:opacity-40"
+                        >
+                          {raceBusy ? 'Гонка агентов…' : 'Запустить Swarm Race'}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {raceResult && (
+                    <div className="space-y-2">
+                      <div className="p-2 rounded bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-500/40 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <span className="font-mono font-semibold text-emerald-800 dark:text-emerald-300">
+                          Победитель: {raceResult.winnerCoder || '—'} · {raceResult.winnerScore}/100 (+{raceResult.marginVsRunnerUp})
+                        </span>
+                        {raceResult.winnerSessionId && (
+                          <button
+                            type="button"
+                            disabled={racePromoting}
+                            onClick={() => void handlePromoteSwarmWinner()}
+                            className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-medium disabled:opacity-50"
+                          >
+                            {racePromoting ? 'Перенос…' : 'Перенести победителя в сессию'}
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                        {raceResult.contenders.map((c) => (
+                          <div
+                            key={c.sessionId}
+                            className={`p-2 rounded border text-[11px] space-y-1 ${
+                              c.isWinner
+                                ? 'border-emerald-500/50 bg-emerald-50/30 dark:bg-emerald-950/20'
+                                : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
+                              <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                #{c.rank} {c.coder} ({c.backendUsed})
+                              </span>
+                              <span className="shrink-0 tabular-nums text-emerald-600 dark:text-emerald-400 font-semibold">
+                                {c.score}/100 · {c.latencyMs} мс
+                              </span>
+                            </div>
+                            <div className="text-[10px] font-mono text-slate-500">{c.scoreBreakdown}</div>
+                            <div className="text-slate-700 dark:text-slate-300 line-clamp-3 whitespace-pre-wrap">
+                              {c.replyPreview || c.error || '—'}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             )}

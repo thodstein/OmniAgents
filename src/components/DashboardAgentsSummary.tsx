@@ -3,8 +3,11 @@ import {
   ArrowRight,
   Bot,
   Check,
+  GitBranch,
   Minimize2,
   PauseCircle,
+  RefreshCw,
+  Route,
   Send,
   ShieldAlert,
   Smartphone,
@@ -13,7 +16,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import { apiPost, type OmniAppState } from '../api/client';
+import { apiGet, apiPost, type OmniAppState } from '../api/client';
 import { useRemoteBridge, type ExecutionMode, type MobilePersona } from '../hooks/useRemoteBridge';
 
 interface DashboardAgentsSummaryProps {
@@ -40,6 +43,10 @@ export const DashboardAgentsSummary: React.FC<DashboardAgentsSummaryProps> = ({
   const [quickPrompt, setQuickPrompt] = useState('');
   const [sending, setSending] = useState(false);
   const [quickNote, setQuickNote] = useState<string | null>(null);
+  const [configuredCodersCount, setConfiguredCodersCount] = useState<number | null>(null);
+  const [totalCodersCount, setTotalCodersCount] = useState<number>(6);
+  const [worktreesCount, setWorktreesCount] = useState<number>(0);
+  const [syncingAllCoders, setSyncingAllCoders] = useState(false);
 
   const bridge = useRemoteBridge({
     persona: 'antigravity_mobile',
@@ -54,6 +61,32 @@ export const DashboardAgentsSummary: React.FC<DashboardAgentsSummaryProps> = ({
       setSelectedSessionId(bridge.sessions[0].id);
     }
   }, [bridge.sessions, selectedSessionId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadConnectivity = async () => {
+      const [codersRes, wtRes] = await Promise.allSettled([
+        apiGet<{
+          ok: boolean;
+          configs?: Array<{ coder: string; existsInWorkspace?: boolean; alreadyConfigured?: boolean }>;
+        }>('/api/coders/status'),
+        apiGet<{ ok: boolean; worktrees?: Array<{ slug: string }> }>('/api/worktrees'),
+      ]);
+      if (cancelled) return;
+      if (codersRes.status === 'fulfilled' && Array.isArray(codersRes.value.configs)) {
+        setTotalCodersCount(codersRes.value.configs.length || 6);
+        const synced = codersRes.value.configs.filter((c) => c.alreadyConfigured || c.existsInWorkspace).length;
+        setConfiguredCodersCount(synced);
+      }
+      if (wtRes.status === 'fulfilled' && Array.isArray(wtRes.value.worktrees)) {
+        setWorktreesCount(wtRes.value.worktrees.length);
+      }
+    };
+    void loadConnectivity();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const activeSession = useMemo(
     () => bridge.sessions.find((s) => s.id === selectedSessionId) ?? bridge.sessions[0] ?? null,
@@ -123,6 +156,29 @@ export const DashboardAgentsSummary: React.FC<DashboardAgentsSummaryProps> = ({
       await onRefresh();
     } catch (err) {
       setQuickNote(`Ошибка VRAM: ${(err as Error).message}`);
+    }
+  };
+
+  const activeCombo = state.omniRoute?.config.defaultCombo || 'omniroute/auto-code';
+  const omniRouteStrategy = state.omniRoute?.config.strategy || 'auto';
+  const rtkPreCompressOn = Boolean(state.omniRoute?.config.rtkPreCompress);
+
+  const handleSyncAllCoders = async () => {
+    if (syncingAllCoders) return;
+    setSyncingAllCoders(true);
+    setQuickNote(null);
+    try {
+      const res = await apiPost<{ ok: boolean; syncedCount: number; total: number }>('/api/coders/sync-all', {
+        useOmniRoute: true,
+        omniRouteCombo: activeCombo,
+      });
+      setConfiguredCodersCount(res.syncedCount);
+      setTotalCodersCount(res.total || 6);
+      setQuickNote(`Синхронизировано кодеров: ${res.syncedCount}/${res.total || 6} (шлюз ${activeCombo}).`);
+    } catch (err) {
+      setQuickNote(`Ошибка синхронизации кодеров: ${(err as Error).message}`);
+    } finally {
+      setSyncingAllCoders(false);
     }
   };
 
@@ -206,6 +262,45 @@ export const DashboardAgentsSummary: React.FC<DashboardAgentsSummaryProps> = ({
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
+      </div>
+
+      {/* Live Connectivity & Gateway Strip */}
+      <div className="px-5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B0F17]/60 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums text-slate-600 dark:text-slate-300">
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <Route className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+            <span>OmniRoute:</span>
+            <strong className="text-slate-900 dark:text-slate-100 font-semibold">{activeCombo}</strong>
+            <span className="text-[11px] text-slate-400">
+              ({omniRouteStrategy}{rtkPreCompressOn ? ' · RTK' : ''})
+            </span>
+          </span>
+          <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">|</span>
+          <span className="whitespace-nowrap">
+            Кодеры:{' '}
+            <strong className="text-emerald-700 dark:text-emerald-400 font-semibold">
+              {configuredCodersCount !== null ? `${configuredCodersCount}/${totalCodersCount}` : `…/${totalCodersCount}`}
+            </strong>
+          </span>
+          <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">|</span>
+          <span className="inline-flex items-center gap-1 whitespace-nowrap">
+            <GitBranch className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            Worktrees: <strong className="text-slate-900 dark:text-slate-100 font-semibold">{worktreesCount}</strong>
+          </span>
+          <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">|</span>
+          <span className="whitespace-nowrap">
+            MCP: <strong className="text-slate-900 dark:text-slate-100 font-semibold">{state.mcpServers.length}</strong>
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => void handleSyncAllCoders()}
+          disabled={syncingAllCoders}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 hover:border-blue-500 disabled:opacity-50 whitespace-nowrap shrink-0"
+        >
+          <RefreshCw className={`w-3 h-3 text-blue-500 ${syncingAllCoders ? 'animate-spin' : ''}`} />
+          {syncingAllCoders ? 'Синхронизация...' : `Синхр. ${totalCodersCount} кодеров`}
+        </button>
       </div>
 
       {/* Main 2-Column Body */}

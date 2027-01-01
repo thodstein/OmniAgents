@@ -57,6 +57,11 @@ import {
   saveOrchestratorRun,
 } from '../src/engine/agent_orchestrator';
 import {
+  buildDagAgentSeedPayload,
+  rankSwarmRaceResults,
+  type SwarmRaceContenderInput,
+} from '../src/engine/agent_swarm_race';
+import {
   buildWorkspaceIdeTree,
   checkoutIdeGitBranch,
   commitIdeGitChanges,
@@ -3912,6 +3917,238 @@ export function attachRemoteBridgeServer(
       res.status(result.ok ? 200 : 422).json(result);
     } catch (err) {
       res.status(400).json({ ok: false, error: (err as Error).message });
+    }
+  });
+
+  // --- Multi-Agent Competitive Best-of-N Swarm Race (/api/agents/swarm-race) ---
+  app.post('/api/agents/swarm-race', async (req, res) => {
+    try {
+      const prompt = String(req.body?.prompt || '').trim();
+      if (!prompt) {
+        res.status(400).json({ error: 'Укажите задачу (prompt) для запуска Swarm Race.' });
+        return;
+      }
+
+      const rawIds = Array.isArray(req.body?.sessionIds)
+        ? (req.body.sessionIds as unknown[]).map((x) => String(x || '').trim()).filter(Boolean)
+        : [];
+      const uniqueIds = Array.from(new Set(rawIds)).slice(0, 4);
+      const targetSessions =
+        uniqueIds.length >= 2
+          ? uniqueIds
+              .map((id) => bridgeState.sessions.find((s) => s.id === id))
+              .filter((s): s is NonNullable<typeof s> => Boolean(s))
+          : bridgeState.sessions.slice(0, Math.min(3, bridgeState.sessions.length));
+
+      if (targetSessions.length < 2) {
+        res.status(400).json({ error: 'Для конкурентной гонки Swarm Race нужно минимум 2 активные сессии агентов.' });
+        return;
+      }
+
+      const isolateWorktrees = Boolean(req.body?.isolateWorktrees);
+      const raceId = `race-${crypto.randomBytes(4).toString('hex')}`;
+
+      const contenders: SwarmRaceContenderInput[] = await Promise.all(
+        targetSessions.map(async (sess) => {
+          const t0 = Date.now();
+          let wtBranch = sess.worktreeBranch;
+          if (isolateWorktrees && !wtBranch) {
+            try {
+              const created = await createAgentWorktree({
+                workspaceRoot: ctx.workspaceRoot,
+                slug: `${sess.coder}-${raceId.slice(-4)}`,
+                autoInitGitIfMissing: true,
+              });
+              if (created.ok) {
+                wtBranch = created.branch;
+                sess.worktreeSlug = created.slug;
+                sess.worktreeBranch = created.branch;
+                sess.workspaceDir = created.worktreePath;
+              }
+            } catch {
+              // continue race without blocking if git init unavailable
+            }
+          }
+
+          try {
+            const out = await executeRemoteSessionPrompt({
+              sessionId: sess.id,
+              prompt,
+              deviceName: `Swarm Race · ${raceId}`,
+            });
+            const latencyMs = Math.max(1, Date.now() - t0);
+            const reply = out.message?.content ?? '';
+            return {
+              sessionId: sess.id,
+              sessionTitle: sess.title,
+              coder: sess.coder,
+              model: sess.model,
+              ok: Boolean(reply.trim()),
+              reply,
+              latencyMs,
+              toolCallsCount: out.message?.toolCalls?.length ?? 0,
+              backendUsed: sess.lastBackendUsed || sess.executionBackend || 'auto',
+              worktreeBranch: wtBranch,
+            };
+          } catch (err) {
+            return {
+              sessionId: sess.id,
+              sessionTitle: sess.title,
+              coder: sess.coder,
+              model: sess.model,
+              ok: false,
+              reply: '',
+              error: (err as Error).message,
+              latencyMs: Math.max(1, Date.now() - t0),
+              toolCallsCount: 0,
+              backendUsed: 'error',
+              worktreeBranch: wtBranch,
+            };
+          }
+        }),
+      );
+
+      const summary = rankSwarmRaceResults({
+        raceId,
+        prompt,
+        contenders,
+      });
+
+      broadcastSessions();
+      ctx.broadcastFleetEvent({
+        level: summary.winnerSessionId ? 'ok' : 'warn',
+        step: 'swarm-race',
+        message: `Swarm Race ${raceId} (${summary.totalContenders} агентов): победитель ${summary.winnerCoder || '—'} · score ${summary.winnerScore}/100`,
+      });
+      res.json({ ok: true, race: summary, sessions: bridgeState.sessions });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/agents/swarm-race/promote', (req, res) => {
+    try {
+      const targetSessionId = String(req.body?.targetSessionId || '').trim();
+      const winnerCoder = String(req.body?.winnerCoder || 'agent').trim();
+      const winnerTitle = String(req.body?.winnerTitle || winnerCoder).trim();
+      const winnerScore = Number(req.body?.winnerScore ?? 0);
+      const reply = String(req.body?.reply || '').trim();
+      const raceId = String(req.body?.raceId || 'race').trim();
+
+      const targetSess = bridgeState.sessions.find((s) => s.id === targetSessionId);
+      if (!targetSess) {
+        res.status(404).json({ error: 'Целевая сессия не найдена.' });
+        return;
+      }
+      if (!reply) {
+        res.status(400).json({ error: 'Пустой ответ победителя для переноса.' });
+        return;
+      }
+
+      appendRemoteSessionMessage(bridgeState, targetSess.id, {
+        role: 'agent',
+        coder: targetSess.coder,
+        content: `🏆 **[Swarm Race ${raceId} · Победитель: ${winnerTitle} (${winnerCoder}) · Score ${winnerScore}/100]**\n\n${reply.slice(0, 4000)}`,
+        deviceName: 'Swarm Race Winner',
+      });
+      addSessionTodo(
+        bridgeState,
+        targetSess.id,
+        `Проверить и применить решение победителя ${winnerCoder} (${raceId})`,
+        `Score ${winnerScore}/100`,
+      );
+      broadcastSessions();
+      res.json({ ok: true, session: targetSess, sessions: bridgeState.sessions });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // --- Bridge DAG Orchestrator -> Real Live Agent Session ---
+  app.post('/api/orchestrator/dispatch-to-agent', async (req, res) => {
+    try {
+      const prompt = String(req.body?.prompt || '').trim();
+      if (!prompt) {
+        res.status(400).json({ error: 'Укажите задачу (prompt) для запуска DAG в сессии агента.' });
+        return;
+      }
+
+      const seed = buildDagAgentSeedPayload({
+        prompt,
+        coder: typeof req.body?.coder === 'string' ? req.body.coder : undefined,
+        detectedDomain: typeof req.body?.detectedDomain === 'string' ? req.body.detectedDomain : undefined,
+        policyProfile: typeof req.body?.policyProfile === 'string' ? req.body.policyProfile : undefined,
+        selectedSkills: Array.isArray(req.body?.selectedSkills)
+          ? (req.body.selectedSkills as unknown[]).map((x) => String(x || '')).filter(Boolean)
+          : [],
+        selectedMcps: Array.isArray(req.body?.selectedMcps)
+          ? (req.body.selectedMcps as unknown[]).map((x) => String(x || '')).filter(Boolean)
+          : [],
+        steps: Array.isArray(req.body?.steps)
+          ? (req.body.steps as Array<{ title: string; phase?: string; targetId?: string }>)
+          : [],
+      });
+
+      const session = createRemoteSession(bridgeState, {
+        coder: seed.coder,
+        persona: 'antigravity_mobile',
+        title: seed.title,
+        executionMode: 'agent',
+        reasoningEffort: 'high',
+        permissionPolicy: 'ask_hitl',
+      });
+
+      if (seed.pinnedSkills.length > 0 || seed.pinnedMcps.length > 0) {
+        updateRemoteSession(bridgeState, session.id, {
+          pinnedSkills: seed.pinnedSkills,
+          pinnedMcps: seed.pinnedMcps,
+        });
+      }
+
+      if (seed.todoTitles.length > 0) {
+        setSessionTodos(
+          bridgeState,
+          session.id,
+          seed.todoTitles.map((t, idx) => ({
+            id: `todo-dag-${crypto.randomBytes(3).toString('hex')}-${idx}`,
+            title: `${idx + 1}. ${t}`,
+            status: 'pending' as const,
+          })),
+        );
+      }
+
+      appendRemoteSessionMessage(bridgeState, session.id, {
+        role: 'system',
+        coder: session.coder,
+        content: seed.kickoffPrompt,
+        deviceName: 'DAG Orchestrator',
+      });
+      broadcastSessions();
+
+      if (req.body?.autoExecute === true) {
+        await executeRemoteSessionPrompt({
+          sessionId: session.id,
+          prompt,
+          deviceName: 'DAG Orchestrator',
+        });
+      }
+
+      ctx.broadcastFleetEvent({
+        level: 'ok',
+        step: 'dag-to-agent',
+        message: `DAG перенесён в живую сессию «${session.title}» (${session.coder}, ${seed.todoTitles.length} шагов, ${seed.pinnedSkills.length} SKILL.md)`,
+      });
+
+      res.json({
+        ok: true,
+        session,
+        sessions: bridgeState.sessions,
+        pinnedSkillsCount: seed.pinnedSkills.length,
+        pinnedMcpsCount: seed.pinnedMcps.length,
+        todosCount: seed.todoTitles.length,
+      });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
     }
   });
 

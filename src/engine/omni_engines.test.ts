@@ -3035,4 +3035,105 @@ test('Test 45: SSRF-safe GitHub SKILL.md Importer + Secret Redaction + OmniRoute
   }
 });
 
+test('Test 46: Multi-Agent Swarm Race Scoring/Ranking & DAG-to-Live-Agent Seed Bridge', async () => {
+  const sr = await import('./agent_swarm_race');
+
+  // 1) Error or empty reply scores 0
+  const errScore = sr.scoreSwarmRaceContender({
+    sessionId: 's-err',
+    sessionTitle: 'Broken Session',
+    coder: 'codex',
+    model: 'gpt-5.3-codex',
+    ok: false,
+    reply: '',
+    error: 'Upstream 502',
+    latencyMs: 900,
+    toolCallsCount: 0,
+    backendUsed: 'error',
+  });
+  assert.equal(errScore.score, 0);
+  assert.ok(errScore.scoreBreakdown.includes('ошибка'));
+
+  // 2) Rich grounded reply with file refs, backticks, bullets, tools, and worktree scores high
+  const richReply = [
+    '## Анализ архитектуры',
+    '- Проверены `src/engine/core_engine.ts` и `server/remoteBridgeServer.ts`.',
+    '- Добавлена изоляция в Git Worktree и проверка BLAKE3 CAS.',
+    '1. Прогнали 46 юнит-тестов без регрессий.',
+    '2. Сборка и типизация чистые.',
+  ].join('\n');
+
+  const ranked = sr.rankSwarmRaceResults({
+    raceId: 'race-unit-46',
+    prompt: 'Сравнить устойчивость маршрутов и изоляцию worktree',
+    contenders: [
+      {
+        sessionId: 's-weak',
+        sessionTitle: 'Quick Draft',
+        coder: 'omnicoder',
+        model: 'qwen2.5-coder:7b',
+        ok: true,
+        reply: 'Краткий ответ без ссылок на файлы и без вызовов инструментов.',
+        latencyMs: 4200,
+        toolCallsCount: 0,
+        backendUsed: 'local',
+      },
+      {
+        sessionId: 's-strong',
+        sessionTitle: 'Claude Worktree',
+        coder: 'claude_code',
+        model: 'claude-sonnet-4-6',
+        ok: true,
+        reply: richReply,
+        latencyMs: 950,
+        toolCallsCount: 3,
+        backendUsed: 'omniroute',
+        worktreeBranch: 'wt/race-claude',
+      },
+    ],
+  });
+
+  assert.equal(ranked.totalContenders, 2);
+  assert.equal(ranked.succeededCount, 2);
+  assert.equal(ranked.winnerSessionId, 's-strong');
+  assert.equal(ranked.winnerCoder, 'claude_code');
+  assert.equal(ranked.contenders[0].rank, 1);
+  assert.equal(ranked.contenders[0].isWinner, true);
+  assert.equal(ranked.contenders[1].rank, 2);
+  assert.equal(ranked.contenders[1].isWinner, false);
+  assert.ok(ranked.winnerScore >= 85, `Expected winner score >= 85, got ${ranked.winnerScore}`);
+  assert.ok(ranked.marginVsRunnerUp > 20, `Expected clear margin, got ${ranked.marginVsRunnerUp}`);
+  assert.equal(ranked.blake3.length, 64);
+
+  // 3) Orchestrator coder mapping
+  assert.equal(sr.mapOrchestratorCoderToRemoteCoder('google_antigravity'), 'antigravity');
+  assert.equal(sr.mapOrchestratorCoderToRemoteCoder('codex_cli'), 'codex');
+  assert.equal(sr.mapOrchestratorCoderToRemoteCoder('claude_code'), 'claude_code');
+  assert.equal(sr.mapOrchestratorCoderToRemoteCoder('opencode'), 'opencode');
+  assert.equal(sr.mapOrchestratorCoderToRemoteCoder('cursor'), 'cursor');
+  assert.equal(sr.mapOrchestratorCoderToRemoteCoder('omnicoder'), 'omnicoder');
+
+  // 4) DAG-to-Agent seed payload builder dedupes and caps skills/MCPs & constructs kickoff prompt
+  const seed = sr.buildDagAgentSeedPayload({
+    prompt: 'Провести аудит маршрутов и изоляции worktree',
+    coder: 'google_antigravity',
+    detectedDomain: 'Security & Core',
+    policyProfile: 'max_security_airgap',
+    selectedSkills: ['security-redteam-audit', 'rust-systems-strict', 'security-redteam-audit'],
+    selectedMcps: ['omni-gitleaks-native', 'omni-rg-native', 'omni-gitleaks-native'],
+    steps: [
+      { title: 'Проверить секреты', targetId: 'omni-gitleaks-native' },
+      { title: 'Запустить unit-тесты', targetId: 'omni-test-impact' },
+    ],
+  });
+  assert.equal(seed.coder, 'antigravity');
+  assert.ok(seed.title.startsWith('DAG · Security & Core'));
+  assert.deepEqual(seed.pinnedSkills, ['security-redteam-audit', 'rust-systems-strict']);
+  assert.deepEqual(seed.pinnedMcps, ['omni-gitleaks-native', 'omni-rg-native']);
+  assert.equal(seed.todoTitles.length, 2);
+  assert.ok(seed.kickoffPrompt.includes('max_security_airgap'));
+  assert.ok(seed.kickoffPrompt.includes('Проверить секреты'));
+});
+
+
 

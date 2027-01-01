@@ -41,6 +41,7 @@ interface Props {
   onRefresh: () => Promise<void>;
   onNavigateTab?: (tab: string) => void;
   onDispatchToFleet?: (prompt: string) => void;
+  onOpenAgentsTab?: (sessionId?: string) => void;
   onOpenDiskInspector?: (dir?: string) => void;
   initialPrompt?: string;
 }
@@ -72,6 +73,7 @@ export const AgentOrchestratorView: React.FC<Props> = ({
   onRefresh,
   onNavigateTab,
   onDispatchToFleet,
+  onOpenAgentsTab,
   onOpenDiskInspector,
   initialPrompt,
 }) => {
@@ -114,6 +116,7 @@ export const AgentOrchestratorView: React.FC<Props> = ({
   const [copiedDirective, setCopiedDirective] = useState(false);
   const [zeroStubAudit, setZeroStubAudit] = useState<ZeroStubReport | null>(null);
   const [auditLoading, setAuditLoading] = useState(false);
+  const [dispatchingToAgent, setDispatchingToAgent] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -522,6 +525,44 @@ export const AgentOrchestratorView: React.FC<Props> = ({
     }
   };
 
+  const handleDispatchDagToAgentSession = async () => {
+    if (!dag || dispatchingToAgent) return;
+    setDispatchingToAgent(true);
+    setError(null);
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        session: { id: string; title: string; coder: string };
+        todosCount: number;
+        pinnedSkillsCount: number;
+      }>('/api/orchestrator/dispatch-to-agent', {
+        prompt: dag.userPrompt,
+        coder: selectedCoder,
+        detectedDomain: dag.detectedDomain,
+        policyProfile: dag.policyProfile,
+        selectedSkills: dag.routedSkillIds,
+        selectedMcps: dag.activatedMcpIds,
+        steps: dag.nodes
+          .filter((n) => n.enabled !== false)
+          .map((n) => ({
+            title: n.tool.name,
+            phase: n.phase,
+            targetId: n.tool.id,
+          })),
+      });
+      setNotice(
+        `Создана живая сессия агента «${res.session.title}» (${res.todosCount} шагов плана, ${res.pinnedSkillsCount} SKILL.md).`,
+      );
+      if (onOpenAgentsTab) {
+        onOpenAgentsTab(res.session.id);
+      }
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setDispatchingToAgent(false);
+    }
+  };
+
   const getPhaseBadge = (phase: string) => {
     switch (phase) {
       case 'Phase0_SafetyAndPolicy':
@@ -585,6 +626,17 @@ export const AgentOrchestratorView: React.FC<Props> = ({
               <FileCode2 className="w-4 h-4" />
               Директива кодера
             </button>
+            {dag && (
+              <button
+                type="button"
+                disabled={dispatchingToAgent}
+                onClick={() => void handleDispatchDagToAgentSession()}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50 transition-colors"
+              >
+                <Play className="w-3.5 h-3.5" />
+                {dispatchingToAgent ? 'Создание сессии…' : 'Запустить DAG в сессии агента'}
+              </button>
+            )}
             {onDispatchToFleet && dag && (
               <button
                 type="button"
