@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Download, Layers, PauseCircle, Play, Plus, RefreshCw, ShieldAlert } from 'lucide-react';
+import { Download, Layers, PauseCircle, Play, Plus, RefreshCw, ShieldAlert, Sparkles } from 'lucide-react';
 import { apiPost, type OmniAppState } from '../api/client';
 import { ExplainDisclosure } from './ExplainDisclosure';
 import type { PortableDistillPackage, ShadowExamResult, TargetModelFamily } from '../engine/distill_slides_science';
@@ -168,6 +168,27 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
     try {
       await apiPost('/api/distill/activate-lora', { loraId });
       setNotice('Адаптер горячо переключён в llama.cpp (--lora) без перезапуска службы.');
+      await onRefresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleHarvestLiveSessions = async () => {
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        harvestedCount: number;
+        redactedSecrets: number;
+      }>('/api/distill/harvest-session', {});
+      setNotice(
+        `Импортировано ${res.harvestedCount} золотых трасс из живых сессий агентов (gitleaks-санитайзер скрыл секретов: ${res.redactedSecrets}).`,
+      );
       await onRefresh();
     } catch (err) {
       setError((err as Error).message);
@@ -356,18 +377,29 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
       {/* 2. Golden Trace & ORPO Correction Collector + PrivacyGate Leak Test */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-6 p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
-          <div className="flex items-center justify-between gap-2 mb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
               Сборщик золотых трасс SFT / ORPO (Tier 2 → Local)
             </h2>
-            <button
-              type="button"
-              onClick={() => handleRecompile(true)}
-              className="inline-flex items-center gap-1 text-xs text-amber-700 dark:text-amber-400 hover:underline whitespace-nowrap shrink-0"
-            >
-              <ShieldAlert className="w-3.5 h-3.5" />
-              Тест утечки AIRGAPPED
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleHarvestLiveSessions()}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border border-emerald-500/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 disabled:opacity-50 whitespace-nowrap"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Импорт из сессий агентов
+              </button>
+              <button
+                type="button"
+                onClick={() => handleRecompile(true)}
+                className="inline-flex items-center gap-1 text-xs text-amber-700 dark:text-amber-400 hover:underline whitespace-nowrap"
+              >
+                <ShieldAlert className="w-3.5 h-3.5" />
+                Тест утечки AIRGAPPED
+              </button>
+            </div>
           </div>
           <div className="mb-3">
             <ExplainDisclosure

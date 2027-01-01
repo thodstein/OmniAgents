@@ -133,6 +133,19 @@ export interface RemoteAgentSession {
   totalRunsCount: number;
   metrics: SessionRunMetrics;
   promptQueue: string[];
+  pinned?: boolean;
+  archived?: boolean;
+  autoAccept?: boolean;
+  parentSessionId?: string;
+  subagentRole?: 'explore' | 'plan' | 'review' | 'test' | 'security';
+  permissionRules?: Array<{
+    id: string;
+    pattern: string;
+    action: 'allow' | 'ask' | 'deny';
+    description?: string;
+  }>;
+  undoStack?: RemoteAgentMessage[][];
+  redoStack?: RemoteAgentMessage[][];
   createdAt: string;
   updatedAt: string;
   messages: RemoteAgentMessage[];
@@ -559,6 +572,15 @@ export function useRemoteBridge(options?: {
         customRules?: string;
         pinnedSkills?: string[];
         pinnedMcps?: string[];
+        pinned?: boolean;
+        archived?: boolean;
+        autoAccept?: boolean;
+        permissionRules?: Array<{
+          id: string;
+          pattern: string;
+          action: 'allow' | 'ask' | 'deny';
+          description?: string;
+        }>;
       },
     ) => {
       const data = await apiPatch<{
@@ -923,6 +945,100 @@ export function useRemoteBridge(options?: {
     });
   }, []);
 
+  const undoTurn = useCallback(async (sessionId: string) => {
+    const res = await apiPost<{ ok: boolean; session?: RemoteAgentSession; sessions: RemoteAgentSession[] }>(
+      `/api/remote/sessions/${encodeURIComponent(sessionId)}/undo`,
+      {},
+    );
+    setSessions(res.sessions);
+    return res;
+  }, []);
+
+  const redoTurn = useCallback(async (sessionId: string) => {
+    const res = await apiPost<{ ok: boolean; session?: RemoteAgentSession; sessions: RemoteAgentSession[] }>(
+      `/api/remote/sessions/${encodeURIComponent(sessionId)}/redo`,
+      {},
+    );
+    setSessions(res.sessions);
+    return res;
+  }, []);
+
+  const revertToMessage = useCallback(
+    async (sessionId: string, messageId: string, includeMessage = false) => {
+      const res = await apiPost<{ ok: boolean; removedCount?: number; sessions: RemoteAgentSession[] }>(
+        `/api/remote/sessions/${encodeURIComponent(sessionId)}/revert-to`,
+        { messageId, includeMessage },
+      );
+      setSessions(res.sessions);
+      return res;
+    },
+    [],
+  );
+
+  const forkAtMessage = useCallback(async (sessionId: string, messageId: string) => {
+    const res = await apiPost<{ ok: boolean; session: RemoteAgentSession; sessions: RemoteAgentSession[] }>(
+      `/api/remote/sessions/${encodeURIComponent(sessionId)}/fork-at`,
+      { messageId },
+    );
+    setSessions(res.sessions);
+    return res.session;
+  }, []);
+
+  const savePermissionRules = useCallback(
+    async (
+      sessionId: string,
+      rules: Array<{ id: string; pattern: string; action: 'allow' | 'ask' | 'deny'; description?: string }>,
+    ) => {
+      const resp = await fetch(`/api/remote/sessions/${encodeURIComponent(sessionId)}/permissions`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rules }),
+      });
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        error?: string;
+        session?: RemoteAgentSession;
+        sessions?: RemoteAgentSession[];
+      };
+      if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+      if (data.sessions) setSessions(data.sessions);
+      return data.session ?? null;
+    },
+    [],
+  );
+
+  const spawnSubagent = useCallback(
+    async (
+      parentSessionId: string,
+      opts: {
+        role: 'explore' | 'plan' | 'review' | 'test' | 'security';
+        task: string;
+        coder?: RemoteCoderKind;
+        autoRun?: boolean;
+      },
+    ) => {
+      const res = await apiPost<{
+        ok: boolean;
+        subagent: RemoteAgentSession;
+        sessions: RemoteAgentSession[];
+      }>(`/api/remote/sessions/${encodeURIComponent(parentSessionId)}/subagent`, opts);
+      setSessions(res.sessions);
+      return res.subagent;
+    },
+    [],
+  );
+
+  const mergeSubagent = useCallback(async (parentSessionId: string, childSessionId: string) => {
+    const res = await apiPost<{
+      ok: boolean;
+      blake3?: string;
+      redactedSecrets: number;
+      sessions: RemoteAgentSession[];
+    }>(`/api/remote/sessions/${encodeURIComponent(parentSessionId)}/merge-subagent`, { childSessionId });
+    setSessions(res.sessions);
+    return res;
+  }, []);
+
   return {
     status,
     sessions,
@@ -972,5 +1088,12 @@ export function useRemoteBridge(options?: {
     fetchP2PChannels,
     sendP2PHandoff,
     runAcpRpc,
+    undoTurn,
+    redoTurn,
+    revertToMessage,
+    forkAtMessage,
+    savePermissionRules,
+    spawnSubagent,
+    mergeSubagent,
   };
 }

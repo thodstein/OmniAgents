@@ -1,7 +1,29 @@
 import React, { useState } from 'react';
-import { Globe, Loader2, Play, Plus, RefreshCw, Trash2, Zap } from 'lucide-react';
-import { apiDelete, apiPost } from '../api/client';
+import { CheckCircle2, FolderSearch, Globe, Loader2, Play, Plus, RefreshCw, ShieldAlert, Trash2, Zap } from 'lucide-react';
+import { apiDelete, apiGet, apiPost } from '../api/client';
 import type { McpServerDefinition } from '../engine/catalog';
+
+interface DiscoveredMcpCandidateUI {
+  id: string;
+  name: string;
+  sourceFile: string;
+  sourceCoder: string;
+  transport: 'streamable-http' | 'stdio';
+  endpointUrl?: string;
+  command?: string;
+  args?: string[];
+  alreadyRegistered: boolean;
+  blockedReason?: string;
+  fingerprint: string;
+}
+
+interface McpDiscoveryReportUI {
+  scannedFiles: string[];
+  foundFiles: string[];
+  candidates: DiscoveredMcpCandidateUI[];
+  skippedUnsafeCount: number;
+  blake3: string;
+}
 
 interface ExternalMcpHubCardProps {
   servers: McpServerDefinition[];
@@ -53,6 +75,75 @@ export const ExternalMcpHubCard: React.FC<ExternalMcpHubCardProps> = ({ servers,
   const [callArgsJson, setCallArgsJson] = useState<string>('{}');
   const [callBusy, setCallBusy] = useState(false);
   const [callOutput, setCallOutput] = useState<{ ok: boolean; latencyMs: number; text: string } | null>(null);
+
+  // Workspace MCP Auto-Discovery state
+  const [discoverBusy, setDiscoverBusy] = useState(false);
+  const [discoverReport, setDiscoverReport] = useState<McpDiscoveryReportUI | null>(null);
+  const [importingFingerprint, setImportingFingerprint] = useState<string | null>(null);
+
+  const handleDiscoverWorkspaceMcps = async () => {
+    if (discoverBusy) return;
+    setDiscoverBusy(true);
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    try {
+      const res = await apiGet<{ ok: boolean; report: McpDiscoveryReportUI }>('/api/mcp/external/discover');
+      setDiscoverReport(res.report);
+      setNoticeMsg(
+        `Просканировано ${res.report.scannedFiles.length} конфигов проекта (найдено файлов: ${res.report.foundFiles.length}, MCP-серверов: ${res.report.candidates.length}).`,
+      );
+    } catch (err) {
+      setErrorMsg(`Ошибка сканирования MCP-конфигов: ${(err as Error).message}`);
+    } finally {
+      setDiscoverBusy(false);
+    }
+  };
+
+  const handleImportCandidate = async (cand: DiscoveredMcpCandidateUI) => {
+    if (cand.blockedReason || importingFingerprint) return;
+    setImportingFingerprint(cand.fingerprint);
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    try {
+      const payload =
+        cand.transport === 'stdio'
+          ? {
+              transport: 'stdio',
+              name: cand.name,
+              command: cand.command || 'node',
+              args: cand.args ?? [],
+            }
+          : {
+              transport: 'streamable-http',
+              name: cand.name,
+              endpointUrl: cand.endpointUrl || '',
+            };
+      const res = await apiPost<ExternalProbeResponse & { server: McpServerDefinition }>(
+        '/api/mcp/external/register',
+        payload,
+      );
+      await onRefresh();
+      setDiscoverReport((prev) =>
+        prev
+          ? {
+              ...prev,
+              candidates: prev.candidates.map((c) =>
+                c.fingerprint === cand.fingerprint ? { ...c, alreadyRegistered: true } : c,
+              ),
+            }
+          : prev,
+      );
+      setNoticeMsg(
+        res.probe.ok
+          ? `Импортирован «${res.server.id}» из ${cand.sourceFile} (${res.probe.tools.length} инструментов, ${res.probe.latencyMs} мс).`
+          : `Импортирован «${res.server.id}» из ${cand.sourceFile}, handshake: ${res.probe.error}`,
+      );
+    } catch (err) {
+      setErrorMsg(`Ошибка импорта ${cand.name}: ${(err as Error).message}`);
+    } finally {
+      setImportingFingerprint(null);
+    }
+  };
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -239,8 +330,21 @@ export const ExternalMcpHubCard: React.FC<ExternalMcpHubCardProps> = ({ servers,
           </div>
           <button
             type="button"
+            disabled={discoverBusy}
+            onClick={() => void handleDiscoverWorkspaceMcps()}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-emerald-500 disabled:opacity-50 whitespace-nowrap"
+          >
+            {discoverBusy ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-500" />
+            ) : (
+              <FolderSearch className="w-3.5 h-3.5 text-blue-500" />
+            )}
+            Найти MCP в проекте
+          </button>
+          <button
+            type="button"
             onClick={fillSelfTest}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-500"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-500 whitespace-nowrap"
           >
             <Zap className="w-3.5 h-3.5 text-emerald-500" />
             {transport === 'stdio' ? 'Подставить stdio-мост' : 'Подставить /api/mcp/rpc'}
@@ -308,6 +412,74 @@ export const ExternalMcpHubCard: React.FC<ExternalMcpHubCardProps> = ({ servers,
 
       {errorMsg && <div className="text-xs font-mono text-red-600 dark:text-red-400">{errorMsg}</div>}
       {noticeMsg && <div className="text-xs font-mono text-emerald-700 dark:text-emerald-300">{noticeMsg}</div>}
+
+      {/* Auto-Discovered Workspace MCP Configs */}
+      {discoverReport && (
+        <div className="p-3 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-slate-800 dark:text-slate-200">
+              Обнаруженные MCP в конфигах проекта ({discoverReport.candidates.length})
+            </span>
+            <span className="font-mono text-[11px] text-slate-500">
+              Файлы: {discoverReport.foundFiles.length > 0 ? discoverReport.foundFiles.join(', ') : 'нет'} · BLAKE3 {discoverReport.blake3.slice(0, 10)}
+            </span>
+          </div>
+          {discoverReport.candidates.length === 0 ? (
+            <div className="text-xs text-slate-500">
+              В текущих конфигах кодеров (.mcp.json, .cursor/mcp.json, opencode.json, .codex/config.toml) MCP-серверы не найдены.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+              {discoverReport.candidates.map((cand) => (
+                <div
+                  key={`${cand.sourceFile}-${cand.fingerprint}`}
+                  className="p-2.5 rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      <span className="truncate">{cand.name}</span>
+                      <span className="font-mono text-[10px] text-blue-600 dark:text-blue-400 shrink-0">
+                        {cand.transport === 'stdio' ? 'stdio' : 'HTTP'}
+                      </span>
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500 truncate">
+                      {cand.sourceCoder} · {cand.sourceFile}
+                    </div>
+                    <div className="text-[10px] font-mono text-slate-400 truncate">
+                      {cand.transport === 'stdio'
+                        ? `${cand.command} ${(cand.args ?? []).join(' ')}`
+                        : cand.endpointUrl}
+                    </div>
+                    {cand.blockedReason && (
+                      <div className="text-[10px] font-mono text-red-500 inline-flex items-center gap-1 mt-0.5">
+                        <ShieldAlert className="w-3 h-3 shrink-0" />
+                        {cand.blockedReason}
+                      </div>
+                    )}
+                  </div>
+                  <div className="shrink-0">
+                    {cand.alreadyRegistered ? (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-mono text-emerald-600 dark:text-emerald-400">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        Подключён
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={Boolean(cand.blockedReason) || importingFingerprint === cand.fingerprint}
+                        onClick={() => void handleImportCandidate(cand)}
+                        className="px-2.5 py-1 text-[11px] font-medium rounded bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-40 whitespace-nowrap"
+                      >
+                        {importingFingerprint === cand.fingerprint ? 'Импорт…' : 'Импортировать'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {externalServers.length > 0 && (
         <div className="space-y-2.5 pt-1">

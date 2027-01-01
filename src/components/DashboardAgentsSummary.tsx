@@ -2,22 +2,33 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Bot,
+  Brain,
   Check,
   GitBranch,
   Minimize2,
+  Network,
   PauseCircle,
+  Pin,
+  Redo2,
   RefreshCw,
   Route,
   Send,
   ShieldAlert,
+  ShieldCheck,
   Smartphone,
   Terminal,
+  Undo2,
   Wifi,
   WifiOff,
   X,
 } from 'lucide-react';
 import { apiGet, apiPost, type OmniAppState } from '../api/client';
 import { useRemoteBridge, type ExecutionMode, type MobilePersona } from '../hooks/useRemoteBridge';
+import {
+  createDefaultPermissionRules,
+  extractThinkingBlock,
+  type SessionPermissionRule,
+} from '../engine/agent_client_helpers';
 
 interface DashboardAgentsSummaryProps {
   state: OmniAppState;
@@ -93,6 +104,21 @@ export const DashboardAgentsSummary: React.FC<DashboardAgentsSummaryProps> = ({
     [bridge.sessions, selectedSessionId],
   );
 
+  const visibleSessions = useMemo(() => {
+    const filtered = bridge.sessions.filter((s) => !s.archived || s.id === activeSession?.id);
+    return [...filtered].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
+  }, [bridge.sessions, activeSession?.id]);
+
+  const subagentsCount = useMemo(
+    () => bridge.sessions.filter((s) => Boolean(s.parentSessionId)).length,
+    [bridge.sessions],
+  );
+
+  const activeAccount = useMemo(
+    () => state.accounts.find((a) => a.status === 'active') ?? state.accounts[0] ?? null,
+    [state.accounts],
+  );
+
   const latestAgentReply = useMemo(() => {
     if (!activeSession) return null;
     for (let i = activeSession.messages.length - 1; i >= 0; i--) {
@@ -101,6 +127,11 @@ export const DashboardAgentsSummary: React.FC<DashboardAgentsSummaryProps> = ({
     }
     return null;
   }, [activeSession]);
+
+  const parsedLatestReply = useMemo(
+    () => (latestAgentReply ? extractThinkingBlock(latestAgentReply.content) : null),
+    [latestAgentReply],
+  );
 
   const pendingApprovals = useMemo(
     () => state.approvals.filter((a) => a.status === 'pending'),
@@ -116,6 +147,7 @@ export const DashboardAgentsSummary: React.FC<DashboardAgentsSummaryProps> = ({
     (acc, s) => acc + (s.promptQueue?.length ?? 0),
     0,
   );
+  const isShellPrompt = quickPrompt.trimStart().startsWith('!');
 
   const handleQuickSend = async (overrideText?: string) => {
     const text = (overrideText ?? quickPrompt).trim();
@@ -146,6 +178,30 @@ export const DashboardAgentsSummary: React.FC<DashboardAgentsSummaryProps> = ({
         ? `Сжат контекст: ${res.compactedCount} сообщ. (${res.tokensBefore} -> ${res.tokensAfter} ток.)`
         : 'История уже компактна.',
     );
+  };
+
+  const handleApproveHitlWithAllowRule = async (approvalId: string, commandOrAction: string) => {
+    await bridge.decideHitl(approvalId, 'approved');
+    if (activeSession) {
+      const existing: SessionPermissionRule[] =
+        Array.isArray(activeSession.permissionRules) && activeSession.permissionRules.length > 0
+          ? activeSession.permissionRules
+          : createDefaultPermissionRules();
+      const firstTokens = commandOrAction.trim().split(/\s+/).slice(0, 2).join(' ');
+      const pattern = firstTokens ? `shell:${firstTokens}*` : `shell:${commandOrAction.trim()}*`;
+      if (!existing.some((r) => r.pattern === pattern && r.action === 'allow')) {
+        await bridge.savePermissionRules(activeSession.id, [
+          ...existing,
+          {
+            id: `perm-dash-${Date.now().toString(36)}`,
+            pattern,
+            action: 'allow',
+            description: 'Разрешено из сводки дашборда',
+          },
+        ]);
+      }
+      setQuickNote(`HITL одобрено + правило Allow (${pattern}).`);
+    }
   };
 
   const handleQuickVramPreempt = async () => {
@@ -284,9 +340,25 @@ export const DashboardAgentsSummary: React.FC<DashboardAgentsSummaryProps> = ({
           </span>
           <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">|</span>
           <span className="inline-flex items-center gap-1 whitespace-nowrap">
+            <Network className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
+            Субагенты: <strong className="text-slate-900 dark:text-slate-100 font-semibold">{subagentsCount}</strong>
+          </span>
+          <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">|</span>
+          <span className="inline-flex items-center gap-1 whitespace-nowrap">
             <GitBranch className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             Worktrees: <strong className="text-slate-900 dark:text-slate-100 font-semibold">{worktreesCount}</strong>
           </span>
+          {activeAccount && (
+            <>
+              <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">|</span>
+              <span className="whitespace-nowrap">
+                Квота 5ч:{' '}
+                <strong className="text-blue-600 dark:text-blue-400 font-semibold">
+                  {activeAccount.quota5hPct}%
+                </strong>
+              </span>
+            </>
+          )}
           <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">|</span>
           <span className="whitespace-nowrap">
             MCP: <strong className="text-slate-900 dark:text-slate-100 font-semibold">{state.mcpServers.length}</strong>
@@ -307,14 +379,14 @@ export const DashboardAgentsSummary: React.FC<DashboardAgentsSummaryProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800">
         {/* Left: Compact Agent Sessions Overview */}
         <div className="lg:col-span-5 divide-y divide-slate-200 dark:divide-slate-800">
-          {bridge.sessions.slice(0, 4).map((sess) => {
+          {visibleSessions.slice(0, 5).map((sess) => {
             const isSelected = sess.id === activeSession?.id;
             const doneT = sess.todos.filter((t) => t.status === 'done').length;
             const ctxPct = Math.min(100, Math.round((sess.contextUsedTokens / (sess.contextLimitTokens || 200000)) * 100));
             return (
               <div
                 key={sess.id}
-                className={`px-4 py-3 flex items-center justify-between gap-3 transition-colors ${
+                className={`px-4 py-3 flex items-center justify-between gap-2 transition-colors ${
                   isSelected ? 'bg-blue-50/60 dark:bg-blue-950/30' : 'hover:bg-slate-50 dark:hover:bg-slate-800/30'
                 }`}
               >
@@ -323,23 +395,47 @@ export const DashboardAgentsSummary: React.FC<DashboardAgentsSummaryProps> = ({
                   onClick={() => setSelectedSessionId(sess.id)}
                   className="flex-1 min-w-0 text-left"
                 >
-                  <div className="flex items-center gap-2">
-                    <Bot className={`w-3.5 h-3.5 shrink-0 ${isSelected ? 'text-blue-600 dark:text-blue-400' : 'text-slate-400'}`} />
+                  <div className="flex items-center gap-1.5">
+                    {sess.pinned ? (
+                      <Pin className="w-3.5 h-3.5 shrink-0 text-amber-500" />
+                    ) : (
+                      <Bot className={`w-3.5 h-3.5 shrink-0 ${isSelected ? 'text-blue-600 dark:text-blue-400' : 'text-slate-400'}`} />
+                    )}
+                    {sess.parentSessionId && (
+                      <span className="px-1 py-0.2 rounded bg-cyan-50 dark:bg-cyan-950/60 border border-cyan-200 dark:border-cyan-800/70 font-mono text-[10px] text-cyan-700 dark:text-cyan-300 shrink-0">
+                        sub:{sess.subagentRole || 'task'}
+                      </span>
+                    )}
                     <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                       {sess.title}
                     </span>
                   </div>
                   <div className="mt-0.5 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate">
                     {sess.executionMode.toUpperCase()} · {sess.coder} · план {doneT}/{sess.todos.length} · ctx {ctxPct}%
+                    {sess.autoAccept ? ' · Auto-Accept' : ''}
                   </div>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenAgentsTab(sess.id)}
-                  className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0"
-                >
-                  Пульт →
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    aria-label={sess.pinned ? `Открепить ${sess.title}` : `Закрепить ${sess.title}`}
+                    onClick={() => void bridge.updateSession(sess.id, { pinned: !sess.pinned })}
+                    className={`p-1 rounded transition-colors ${
+                      sess.pinned
+                        ? 'text-amber-500 hover:text-amber-600'
+                        : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <Pin className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenAgentsTab(sess.id)}
+                    className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
+                  >
+                    Пульт →
+                  </button>
+                </div>
               </div>
             );
           })}
@@ -365,10 +461,47 @@ export const DashboardAgentsSummary: React.FC<DashboardAgentsSummaryProps> = ({
                   </button>
                 ))}
               </div>
-              <div className="flex items-center gap-2 text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                <span>@файлов: {activeSession.contextFiles.length}</span>
-                <span aria-hidden="true">·</span>
-                <span>чекпоинтов: {activeSession.checkpoints.length}</span>
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const next = !activeSession.autoAccept;
+                    await bridge.updateSession(activeSession.id, { autoAccept: next });
+                    setQuickNote(next ? 'Auto-Accept ВКЛ (deny приоритетнее).' : 'Auto-Accept ВЫКЛ.');
+                  }}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border transition-colors ${
+                    activeSession.autoAccept
+                      ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-500 text-emerald-700 dark:text-emerald-300'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-emerald-500'
+                  }`}
+                >
+                  <ShieldCheck className="w-3 h-3" />
+                  Auto-Accept: {activeSession.autoAccept ? 'ВКЛ' : 'ВЫКЛ'}
+                </button>
+                <button
+                  type="button"
+                  disabled={(activeSession.undoStack?.length ?? 0) === 0}
+                  onClick={async () => {
+                    const res = await bridge.undoTurn(activeSession.id);
+                    setQuickNote(res.ok ? 'Последний шаг отменён (Undo).' : 'Нет шагов для отмены.');
+                  }}
+                  aria-label="Отменить шаг (Undo)"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-amber-500 disabled:opacity-40"
+                >
+                  <Undo2 className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  disabled={(activeSession.redoStack?.length ?? 0) === 0}
+                  onClick={async () => {
+                    const res = await bridge.redoTurn(activeSession.id);
+                    setQuickNote(res.ok ? 'Шаг возвращён (Redo).' : 'Нет шагов для повтора.');
+                  }}
+                  aria-label="Вернуть шаг (Redo)"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-emerald-500 disabled:opacity-40"
+                >
+                  <Redo2 className="w-3 h-3" />
+                </button>
                 <button
                   type="button"
                   onClick={() => void handleQuickCompact()}
@@ -394,9 +527,9 @@ export const DashboardAgentsSummary: React.FC<DashboardAgentsSummaryProps> = ({
               onChange={(e) => setSelectedSessionId(e.target.value)}
               className="sm:w-44 px-2.5 py-2 text-xs font-medium rounded-md bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
             >
-              {bridge.sessions.map((s) => (
+              {visibleSessions.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.title.split('·')[0].trim()}
+                  {s.pinned ? '★ ' : ''}{s.title.split('·')[0].trim()}
                 </option>
               ))}
             </select>
@@ -404,7 +537,7 @@ export const DashboardAgentsSummary: React.FC<DashboardAgentsSummaryProps> = ({
               type="text"
               value={quickPrompt}
               onChange={(e) => setQuickPrompt(e.target.value)}
-              placeholder="Быстрая команда агенту (/status, /dag, /diff, /rg или задача)..."
+              placeholder="Команда агенту (/status, /dag, !git status, /subagent или задача)..."
               className="flex-1 min-w-0 px-3 py-2 text-xs rounded-md bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-blue-500"
             />
             <button
@@ -417,12 +550,20 @@ export const DashboardAgentsSummary: React.FC<DashboardAgentsSummaryProps> = ({
             </button>
           </form>
 
+          {isShellPrompt && (
+            <div className="px-2.5 py-1 rounded bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-[11px] font-mono text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2">
+              <span className="truncate">!shell режим · DCG-песочница + матрица разрешений сессии</span>
+              <span className="text-[10px] shrink-0">Bash</span>
+            </div>
+          )}
+
           {/* 1-Tap Quick Macros */}
           <div className="flex flex-wrap items-center gap-1.5">
             {[
               { label: '/status', cmd: '/status' },
+              { label: '!git status', cmd: '!git status --short' },
               { label: '/dag Аудит', cmd: '/dag Провести аудит безопасности src' },
-              { label: '/diff package.json', cmd: '/diff package.json' },
+              { label: '/subagent explore', cmd: '/subagent explore /rg blake3' },
               { label: '/gitleaks src', cmd: '/gitleaks src' },
             ].map((m) => (
               <button
@@ -445,16 +586,24 @@ export const DashboardAgentsSummary: React.FC<DashboardAgentsSummaryProps> = ({
           {latestAgentReply ? (
             <div className="p-3 rounded-md bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 space-y-1">
               <div className="flex items-center justify-between text-[11px] font-mono text-slate-500">
-                <span>
-                  Последний ответ · {latestAgentReply.coder} ({latestAgentReply.toolName ?? 'agent'})
+                <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                  <span>
+                    Последний ответ · {latestAgentReply.coder} ({latestAgentReply.toolName ?? 'agent'})
+                  </span>
+                  {parsedLatestReply?.thinking && (
+                    <span className="inline-flex items-center gap-0.5 text-indigo-500 dark:text-indigo-400 shrink-0">
+                      <Brain className="w-3 h-3" />
+                      Thinking
+                    </span>
+                  )}
                 </span>
-                <span className="tabular-nums">
+                <span className="tabular-nums shrink-0">
                   {latestAgentReply.durationMs ? `${latestAgentReply.durationMs} мс` : ''}
                   {latestAgentReply.toolCalls?.length ? ` · ${latestAgentReply.toolCalls.length} вызов.` : ''}
                 </span>
               </div>
               <pre className="text-xs text-slate-800 dark:text-slate-200 whitespace-pre-wrap break-words line-clamp-3 font-sans">
-                {latestAgentReply.content}
+                {parsedLatestReply?.answer || latestAgentReply.content}
               </pre>
             </div>
           ) : (
@@ -479,7 +628,20 @@ export const DashboardAgentsSummary: React.FC<DashboardAgentsSummaryProps> = ({
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium"
                 >
                   <Check className="w-3 h-3" />
-                  Разрешить
+                  1 раз
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleApproveHitlWithAllowRule(
+                      pendingApprovals[0].id,
+                      pendingApprovals[0].commandOrAction,
+                    )
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium whitespace-nowrap"
+                >
+                  <ShieldCheck className="w-3 h-3" />
+                  Правило Allow
                 </button>
                 <button
                   type="button"
@@ -487,7 +649,7 @@ export const DashboardAgentsSummary: React.FC<DashboardAgentsSummaryProps> = ({
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-xs font-medium"
                 >
                   <X className="w-3 h-3" />
-                  Отклонить
+                  Нет
                 </button>
               </div>
             </div>

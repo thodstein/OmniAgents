@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Archive,
   ArrowLeft,
   AtSign,
   Bot,
+  Brain,
   Check,
   Copy,
   Cpu,
@@ -13,9 +15,12 @@ import {
   ListPlus,
   Mic,
   MicOff,
+  Pencil,
+  Pin,
   Plus,
   QrCode,
   Radio,
+  Redo2,
   RotateCcw,
   Search,
   Send,
@@ -26,6 +31,7 @@ import {
   Square,
   Terminal,
   Trash2,
+  Undo2,
   Volume2,
   Wifi,
   WifiOff,
@@ -48,6 +54,12 @@ import {
   SLASH_COMMAND_CATALOG,
   type TerminalKeyDef,
 } from '../engine/mobile_control_helpers';
+import {
+  createDefaultPermissionRules,
+  extractThinkingBlock,
+  type SessionPermissionRule,
+  type SubagentRole,
+} from '../engine/agent_client_helpers';
 import {
   fireMobileNotification,
   playAlertChime,
@@ -158,6 +170,9 @@ export function MobileFrankensteinApp({
   const [newSessionCoder, setNewSessionCoder] = useState<RemoteCoderKind>('antigravity');
   const [expandedToolIds, setExpandedToolIds] = useState<Record<string, boolean>>({});
   const [mobileNotice, setMobileNotice] = useState<string | null>(null);
+  const [showArchivedSessions, setShowArchivedSessions] = useState(false);
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [editingMessageText, setEditingMessageText] = useState('');
 
   // Mobile @file context picker
   const [mobileFilePickerOpen, setMobileFilePickerOpen] = useState(false);
@@ -228,6 +243,27 @@ export function MobileFrankensteinApp({
     [bridge.sessions, activeSessionId],
   );
 
+  const archivedSessionsCount = useMemo(
+    () => bridge.sessions.filter((s) => Boolean(s.archived)).length,
+    [bridge.sessions],
+  );
+
+  const visibleSessions = useMemo(() => {
+    const filtered = bridge.sessions.filter(
+      (s) => showArchivedSessions || !s.archived || s.id === activeSession?.id,
+    );
+    return [...filtered].sort((a, b) => {
+      const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+      if (pinDiff !== 0) return pinDiff;
+      return 0;
+    });
+  }, [bridge.sessions, showArchivedSessions, activeSession?.id]);
+
+  const activeAccount = useMemo(() => {
+    const list = appState?.accounts ?? [];
+    return list.find((a) => a.status === 'active') ?? list[0] ?? null;
+  }, [appState?.accounts]);
+
   const pendingApprovals = useMemo(
     () => (appState?.approvals ?? []).filter((a) => a.status === 'pending'),
     [appState?.approvals],
@@ -252,6 +288,8 @@ export function MobileFrankensteinApp({
     () => buildCompactDiffStats(activeSession?.diffProposals ?? []),
     [activeSession?.diffProposals],
   );
+
+  const isShellMode = promptInput.trimStart().startsWith('!');
 
   // Trigger notifications, haptics, sound chime when agent finishes or new HITL arrives
   useEffect(() => {
@@ -386,6 +424,45 @@ export function MobileFrankensteinApp({
       await bridge.sendSessionPrompt(activeSession.id, text);
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleSaveEditAndResend = async (messageId: string) => {
+    if (!activeSession || sending) return;
+    const edited = editingMessageText.trim();
+    if (!edited) return;
+    setEditingMessageId(null);
+    setEditingMessageText('');
+    setSending(true);
+    try {
+      await bridge.revertToMessage(activeSession.id, messageId, false);
+      await bridge.sendSessionPrompt(activeSession.id, edited);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleApproveHitlWithAllowRule = async (approvalId: string, commandOrAction: string) => {
+    await bridge.decideHitl(approvalId, 'approved');
+    if (activeSession) {
+      const existing: SessionPermissionRule[] =
+        Array.isArray(activeSession.permissionRules) && activeSession.permissionRules.length > 0
+          ? activeSession.permissionRules
+          : createDefaultPermissionRules();
+      const firstToken = commandOrAction.trim().split(/\s+/).slice(0, 2).join(' ');
+      const pattern = firstToken ? `shell:${firstToken}*` : `shell:${commandOrAction.trim()}*`;
+      if (!existing.some((r) => r.pattern === pattern && r.action === 'allow')) {
+        await bridge.savePermissionRules(activeSession.id, [
+          ...existing,
+          {
+            id: `perm-hitl-${Date.now().toString(36)}`,
+            pattern,
+            action: 'allow',
+            description: 'Разрешено из Mobile HITL',
+          },
+        ]);
+      }
+      setMobileNotice(`Одобрено + правило Allow (${pattern})`);
     }
   };
 
@@ -636,7 +713,7 @@ export function MobileFrankensteinApp({
             <div className="flex-1 min-h-0 flex flex-col">
               {/* Session Selector Strip */}
               <div className="shrink-0 px-3 py-2 border-b border-slate-800/80 bg-[#0C111B] flex items-center gap-1.5 overflow-x-auto">
-                {bridge.sessions.map((sess) => {
+                {visibleSessions.map((sess) => {
                   const selected = sess.id === activeSession?.id;
                   return (
                     <button
@@ -646,11 +723,22 @@ export function MobileFrankensteinApp({
                       className={`shrink-0 px-2.5 py-1.5 rounded-md text-xs font-medium border transition-colors flex items-center gap-1.5 ${
                         selected
                           ? `${accentBg} border-transparent text-white`
-                          : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
+                          : sess.archived
+                            ? 'bg-slate-950 border-slate-800/80 text-slate-400 hover:border-slate-700'
+                            : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
                       }`}
                     >
-                      <Bot className="w-3.5 h-3.5 shrink-0" />
-                      <span className="max-w-[130px] truncate">{sess.title.split('·')[0].trim()}</span>
+                      {sess.pinned ? (
+                        <Pin className="w-3 h-3 text-amber-300 shrink-0" />
+                      ) : (
+                        <Bot className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      {sess.parentSessionId && (
+                        <span className="px-1 py-0.2 rounded bg-slate-950/70 text-[9px] font-mono text-cyan-300 shrink-0">
+                          sub:{sess.subagentRole || 'task'}
+                        </span>
+                      )}
+                      <span className="max-w-[125px] truncate">{sess.title.split('·')[0].trim()}</span>
                       {sess.status === 'running' && (
                         <span className="w-1.5 h-1.5 rounded-full bg-amber-300 animate-pulse shrink-0" />
                       )}
@@ -660,6 +748,21 @@ export function MobileFrankensteinApp({
                     </button>
                   );
                 })}
+                {archivedSessionsCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowArchivedSessions((v) => !v)}
+                    aria-label={showArchivedSessions ? 'Скрыть архивные сессии' : 'Показать архивные сессии'}
+                    className={`shrink-0 px-2 py-1.5 rounded-md border text-[10px] font-mono inline-flex items-center gap-1 ${
+                      showArchivedSessions
+                        ? 'bg-indigo-950/60 border-indigo-600 text-indigo-200'
+                        : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Archive className="w-3 h-3 shrink-0" />
+                    <span>{archivedSessionsCount}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setShowNewSession(true)}
@@ -703,6 +806,32 @@ export function MobileFrankensteinApp({
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
+                        disabled={(activeSession.undoStack?.length ?? 0) === 0}
+                        onClick={async () => {
+                          const res = await bridge.undoTurn(activeSession.id);
+                          setMobileNotice(res.ok ? 'Последний шаг отменён (Undo).' : 'Нет шагов для отмены.');
+                        }}
+                        aria-label="Отменить последний шаг (Undo)"
+                        title="Отменить шаг (Undo)"
+                        className="p-1 rounded border border-slate-800 bg-slate-900 text-slate-300 hover:border-amber-500 hover:text-white disabled:opacity-35"
+                      >
+                        <Undo2 className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={(activeSession.redoStack?.length ?? 0) === 0}
+                        onClick={async () => {
+                          const res = await bridge.redoTurn(activeSession.id);
+                          setMobileNotice(res.ok ? 'Шаг возвращён (Redo).' : 'Нет шагов для повтора.');
+                        }}
+                        aria-label="Вернуть отменённый шаг (Redo)"
+                        title="Вернуть шаг (Redo)"
+                        className="p-1 rounded border border-slate-800 bg-slate-900 text-slate-300 hover:border-emerald-500 hover:text-white disabled:opacity-35"
+                      >
+                        <Redo2 className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => {
                           setChatSearchOpen((v) => {
                             if (v) setChatSearchQuery('');
@@ -718,6 +847,55 @@ export function MobileFrankensteinApp({
                       >
                         <Search className="w-3 h-3" />
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowSettingsDrawer(true)}
+                        aria-label="Настройки сессии, субагенты и разрешения"
+                        className="inline-flex items-center gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900 text-[10px] font-mono text-cyan-300 hover:border-cyan-500"
+                      >
+                        <SlidersHorizontal className="w-2.5 h-2.5" />
+                        <span>
+                          {activeSession.reasoningEffort[0].toUpperCase()}
+                          {activeSession.promptQueue.length > 0 ? `·Q${activeSession.promptQueue.length}` : ''}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                  {/* Secondary Mobile Runway & Quick Tools Row */}
+                  <div className="flex items-center justify-between gap-1.5 overflow-x-auto">
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const next = !activeSession.autoAccept;
+                          await bridge.updateSession(activeSession.id, { autoAccept: next });
+                          setMobileNotice(
+                            next
+                              ? 'Auto-Accept ВКЛ (правила deny всё равно блокируют).'
+                              : 'Auto-Accept ВЫКЛ (HITL-подтверждение активно).',
+                          );
+                        }}
+                        className={`px-2 py-0.5 rounded border text-[10px] font-mono inline-flex items-center gap-1 transition-colors ${
+                          activeSession.autoAccept
+                            ? 'bg-emerald-950/70 border-emerald-500/80 text-emerald-200'
+                            : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        <ShieldCheck className="w-2.5 h-2.5 shrink-0" />
+                        <span>Auto-Accept: {activeSession.autoAccept ? 'ВКЛ' : 'ВЫКЛ'}</span>
+                      </button>
+                      {activeAccount && (
+                        <button
+                          type="button"
+                          onClick={() => setTab('approvals')}
+                          title={`Аккаунт ${activeAccount.label} — открыть OmniSwitch`}
+                          className="px-2 py-0.5 rounded border border-slate-800 bg-slate-900 text-[10px] font-mono text-cyan-300 hover:border-cyan-500 tabular-nums"
+                        >
+                          5ч: {activeAccount.quota5hPct}%
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
                         onClick={async () => {
@@ -741,18 +919,6 @@ export function MobileFrankensteinApp({
                         className="px-1.5 py-0.5 rounded border border-slate-800 bg-slate-900 text-[10px] font-mono text-slate-300 hover:border-indigo-500"
                       >
                         +Снимок
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setShowSettingsDrawer(true)}
-                        aria-label="Настройки сессии, очередь и уведомления"
-                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-700 bg-slate-900 text-[10px] font-mono text-cyan-300 hover:border-cyan-500"
-                      >
-                        <SlidersHorizontal className="w-2.5 h-2.5" />
-                        <span>
-                          {activeSession.reasoningEffort[0].toUpperCase()}
-                          {activeSession.promptQueue.length > 0 ? `·Q${activeSession.promptQueue.length}` : ''}
-                        </span>
                       </button>
                     </div>
                   </div>
@@ -803,6 +969,18 @@ export function MobileFrankensteinApp({
                           className="px-2 py-1 rounded bg-emerald-600 text-white text-[10px] font-semibold"
                         >
                           OK
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleApproveHitlWithAllowRule(
+                              pendingApprovals[0].id,
+                              pendingApprovals[0].commandOrAction,
+                            )
+                          }
+                          className="px-2 py-1 rounded bg-blue-600 text-white text-[10px] font-semibold whitespace-nowrap"
+                        >
+                          Правило Allow
                         </button>
                         <button
                           type="button"
@@ -943,16 +1121,113 @@ export function MobileFrankensteinApp({
                         </div>
                       )}
                       {isUser ? (
-                        <pre className="whitespace-pre-wrap break-words font-sans text-xs">{m.content}</pre>
+                        editingMessageId === m.id ? (
+                          <div className="space-y-2">
+                            <textarea
+                              rows={2}
+                              value={editingMessageText}
+                              onChange={(e) => setEditingMessageText(e.target.value)}
+                              aria-label="Редактирование промпта"
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950/90 border border-white/30 text-xs text-white focus:outline-none"
+                            />
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingMessageId(null);
+                                  setEditingMessageText('');
+                                }}
+                                className="px-2 py-1 rounded bg-black/30 text-[10px] text-white/80 hover:text-white"
+                              >
+                                Отмена
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleSaveEditAndResend(m.id)}
+                                className="px-2.5 py-1 rounded bg-white text-slate-900 text-[10px] font-semibold"
+                              >
+                                Отправить заново
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <pre className="whitespace-pre-wrap break-words font-sans text-xs">{m.content}</pre>
+                            {activeSession && (
+                              <div className="mt-1.5 pt-1 border-t border-white/15 flex flex-wrap items-center gap-1.5 text-[10px] text-white/85">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleSendPrompt(m.content)}
+                                  className="px-1.5 py-0.5 rounded bg-black/20 hover:bg-black/35 inline-flex items-center gap-1"
+                                >
+                                  <RotateCcw className="w-2.5 h-2.5" />
+                                  Повторить
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingMessageId(m.id);
+                                    setEditingMessageText(m.content);
+                                  }}
+                                  className="px-1.5 py-0.5 rounded bg-black/20 hover:bg-black/35 inline-flex items-center gap-1"
+                                >
+                                  <Pencil className="w-2.5 h-2.5" />
+                                  Изменить
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const forked = await bridge.forkAtMessage(activeSession.id, m.id);
+                                    setActiveSessionId(forked.id);
+                                    setMobileNotice(`Создана ветка «${forked.title}».`);
+                                  }}
+                                  className="px-1.5 py-0.5 rounded bg-black/20 hover:bg-black/35 inline-flex items-center gap-1"
+                                >
+                                  <GitFork className="w-2.5 h-2.5" />
+                                  Ветка
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await bridge.revertToMessage(activeSession.id, m.id, false);
+                                    setMobileNotice('Откат к выбранному шагу выполнен.');
+                                  }}
+                                  className="px-1.5 py-0.5 rounded bg-black/20 hover:bg-black/35 inline-flex items-center gap-1"
+                                >
+                                  <Undo2 className="w-2.5 h-2.5" />
+                                  Откат
+                                </button>
+                              </div>
+                            )}
+                          </>
+                        )
                       ) : (
-                        <AgentMarkdown
-                          content={m.content}
-                          mono={isTool}
-                          onOpenFileRef={(filePath, line) => {
-                            setFileJumpTarget({ path: filePath, line });
-                            setTab('files');
-                          }}
-                        />
+                        (() => {
+                          const parsed = extractThinkingBlock(m.content);
+                          return (
+                            <>
+                              {parsed.thinking && (
+                                <details className="mb-2 rounded-lg border border-indigo-800/60 bg-indigo-950/30 text-[11px]">
+                                  <summary className="px-2.5 py-1.5 cursor-pointer select-none inline-flex items-center gap-1.5 text-indigo-300 font-medium">
+                                    <Brain className="w-3 h-3 shrink-0" />
+                                    <span>Ход рассуждений (Thinking)</span>
+                                  </summary>
+                                  <pre className="px-2.5 pb-2 pt-1 border-t border-indigo-900/60 whitespace-pre-wrap break-words font-mono text-[10px] text-slate-300 max-h-40 overflow-y-auto">
+                                    {parsed.thinking}
+                                  </pre>
+                                </details>
+                              )}
+                              <AgentMarkdown
+                                content={parsed.answer || m.content}
+                                mono={isTool}
+                                onOpenFileRef={(filePath, line) => {
+                                  setFileJumpTarget({ path: filePath, line });
+                                  setTab('files');
+                                }}
+                              />
+                            </>
+                          );
+                        })()
                       )}
                       {m.proofBlake3 && (
                         <div className="mt-1.5 pt-1 border-t border-slate-800/80 text-[10px] font-mono text-slate-400">
@@ -1223,6 +1498,14 @@ export function MobileFrankensteinApp({
                       <span className="text-[11px] text-slate-400 truncate">{spec.description}</span>
                     </button>
                   ))}
+                </div>
+              )}
+
+              {/* Direct !shell Mode Indicator (OpenCode Parity) */}
+              {isShellMode && (
+                <div className="shrink-0 px-3 py-1.5 border-t border-emerald-800/80 bg-emerald-950/50 text-[11px] font-mono text-emerald-200 flex items-center justify-between gap-2">
+                  <span className="truncate">!shell режим · DCG-песочница + матрица разрешений</span>
+                  <span className="text-[10px] text-emerald-400 shrink-0">Bash</span>
                 </div>
               )}
 
@@ -1682,22 +1965,30 @@ export function MobileFrankensteinApp({
                       <div className="font-mono text-xs text-white break-all bg-slate-950 px-2.5 py-2 rounded border border-slate-800">
                         {item.commandOrAction}
                       </div>
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className="grid grid-cols-3 gap-1.5">
                         <button
                           type="button"
                           onClick={() => void bridge.decideHitl(item.id, 'approved')}
-                          className="py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-xs font-medium text-white flex items-center justify-center gap-1.5"
+                          className="py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-[11px] font-medium text-white flex items-center justify-center gap-1"
                         >
-                          <Check className="w-3.5 h-3.5" />
-                          Разрешить
+                          <Check className="w-3.5 h-3.5 shrink-0" />
+                          1 раз
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleApproveHitlWithAllowRule(item.id, item.commandOrAction)}
+                          className="py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-[11px] font-medium text-white flex items-center justify-center gap-1"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                          Правило
                         </button>
                         <button
                           type="button"
                           onClick={() => void bridge.decideHitl(item.id, 'rejected')}
-                          className="py-2 rounded-lg bg-red-600 hover:bg-red-700 text-xs font-medium text-white flex items-center justify-center gap-1.5"
+                          className="py-2 rounded-lg bg-red-600 hover:bg-red-700 text-[11px] font-medium text-white flex items-center justify-center gap-1"
                         >
-                          <X className="w-3.5 h-3.5" />
-                          Отклонить
+                          <X className="w-3.5 h-3.5 shrink-0" />
+                          Нет
                         </button>
                       </div>
                     </div>
@@ -1819,10 +2110,11 @@ export function MobileFrankensteinApp({
         </nav>
       </div>
 
-      {/* Session Settings, Prompt Queue, Alerts & Wake Lock Drawer */}
+      {/* Session Settings, Subagents, Permissions, Prompt Queue, Alerts & Wake Lock Drawer */}
       <MobileSessionSettingsDrawer
         open={showSettingsDrawer}
         session={activeSession}
+        allSessions={bridge.sessions}
         accentBg={accentBg}
         alertsEnabled={prefs.alerts}
         notificationPermission={notifPerm}
@@ -1839,6 +2131,21 @@ export function MobileFrankensteinApp({
         mcpServers={appState?.mcpServers ?? []}
         onChangeVoiceLang={voice.setVoiceLang}
         onClose={() => setShowSettingsDrawer(false)}
+        onSelectSession={(sid) => setActiveSessionId(sid)}
+        onSpawnSubagent={async (role: SubagentRole, task: string) => {
+          if (!activeSession) return;
+          await bridge.spawnSubagent(activeSession.id, { role, task, autoRun: true });
+          setMobileNotice(`Запущен субагент (${role}).`);
+        }}
+        onMergeSubagent={async (childId: string) => {
+          if (!activeSession) return;
+          await bridge.mergeSubagent(activeSession.id, childId);
+          setMobileNotice('Результат субагента слит в родительский тред.');
+        }}
+        onSavePermissionRules={async (rules: SessionPermissionRule[]) => {
+          if (!activeSession) return;
+          await bridge.savePermissionRules(activeSession.id, rules);
+        }}
         onUpdateSession={async (patch) => {
           if (!activeSession) return;
           await bridge.updateSession(activeSession.id, patch);

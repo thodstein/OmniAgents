@@ -10,16 +10,20 @@ import {
   KeyRound,
   Mic,
   PauseCircle,
+  Pin,
   Play,
   QrCode,
   Radio,
+  Redo2,
   RefreshCw,
   Send,
   ShieldAlert,
+  ShieldCheck,
   Smartphone,
   Sparkles,
   Terminal,
   Trash2,
+  Undo2,
   Wifi,
   WifiOff,
   X,
@@ -30,6 +34,7 @@ import {
   type MobilePersona,
   type RemoteCoderKind,
 } from '../hooks/useRemoteBridge';
+import { extractThinkingBlock } from '../engine/agent_client_helpers';
 import { ExplainDisclosure } from './ExplainDisclosure';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -512,43 +517,99 @@ export const MobileApkView: React.FC<Props> = ({ state, onRefresh, onOpenMobileC
 
             <div className="p-3.5 min-h-[470px] max-h-[540px] flex-1 overflow-y-auto space-y-3">
               {tab === 'agents' && (
-                <div className="space-y-3">
+                <div className="space-y-2.5">
                   <div className="flex gap-1.5 overflow-x-auto pb-1">
-                    {bridge.sessions.map((s) => (
-                      <button
-                        key={s.id}
-                        type="button"
-                        onClick={() => setSelectedSessionId(s.id)}
-                        className={`shrink-0 px-2.5 py-1 rounded text-[11px] font-medium border ${
-                          s.id === activeSession?.id
-                            ? 'bg-blue-600 border-blue-600 text-white'
-                            : 'bg-slate-900 border-slate-800 text-slate-300'
-                        }`}
-                      >
-                        {s.title.split('·')[0].trim()}
-                      </button>
-                    ))}
+                    {[...bridge.sessions]
+                      .filter((s) => !s.archived || s.id === activeSession?.id)
+                      .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)))
+                      .map((s) => (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => setSelectedSessionId(s.id)}
+                          className={`shrink-0 px-2.5 py-1 rounded text-[11px] font-medium border inline-flex items-center gap-1 ${
+                            s.id === activeSession?.id
+                              ? 'bg-blue-600 border-blue-600 text-white'
+                              : 'bg-slate-900 border-slate-800 text-slate-300'
+                          }`}
+                        >
+                          {s.pinned && <Pin className="w-2.5 h-2.5 text-amber-300 shrink-0" />}
+                          {s.parentSessionId && (
+                            <span className="text-[9px] font-mono text-cyan-300">sub:{s.subagentRole || 'task'}</span>
+                          )}
+                          <span>{s.title.split('·')[0].trim()}</span>
+                        </button>
+                      ))}
                   </div>
 
-                  <div className="space-y-2 max-h-[280px] overflow-y-auto pr-1">
-                    {activeSession?.messages.slice(-8).map((m) => (
-                      <div
-                        key={m.id}
-                        className={`p-2.5 rounded-lg text-[11px] ${
-                          m.role === 'user'
-                            ? 'ml-5 bg-blue-600 text-white'
-                            : m.role === 'tool'
-                              ? 'bg-slate-900 border border-slate-800 font-mono text-cyan-300'
-                              : 'bg-slate-900/80 border border-slate-800 text-slate-200'
+                  {activeSession && (
+                    <div className="flex items-center justify-between gap-1.5 text-[10px] font-mono">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void bridge.updateSession(activeSession.id, { autoAccept: !activeSession.autoAccept })
+                        }
+                        className={`px-2 py-0.5 rounded border inline-flex items-center gap-1 ${
+                          activeSession.autoAccept
+                            ? 'bg-emerald-950/60 border-emerald-500 text-emerald-200'
+                            : 'bg-slate-900 border-slate-800 text-slate-400'
                         }`}
                       >
-                        <pre className="whitespace-pre-wrap break-words font-sans">{m.content}</pre>
+                        <ShieldCheck className="w-2.5 h-2.5" />
+                        Auto-Accept: {activeSession.autoAccept ? 'ВКЛ' : 'ВЫКЛ'}
+                      </button>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={(activeSession.undoStack?.length ?? 0) === 0}
+                          onClick={() => void bridge.undoTurn(activeSession.id)}
+                          aria-label="Отменить шаг в предпросмотре"
+                          className="p-1 rounded bg-slate-900 border border-slate-800 text-slate-300 disabled:opacity-35"
+                        >
+                          <Undo2 className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={(activeSession.redoStack?.length ?? 0) === 0}
+                          onClick={() => void bridge.redoTurn(activeSession.id)}
+                          aria-label="Вернуть шаг в предпросмотре"
+                          className="p-1 rounded bg-slate-900 border border-slate-800 text-slate-300 disabled:opacity-35"
+                        >
+                          <Redo2 className="w-3 h-3" />
+                        </button>
                       </div>
-                    ))}
+                    </div>
+                  )}
+
+                  <div className="space-y-2 max-h-[250px] overflow-y-auto pr-1">
+                    {activeSession?.messages.slice(-8).map((m) => {
+                      const parsed = m.role === 'user' ? null : extractThinkingBlock(m.content);
+                      return (
+                        <div
+                          key={m.id}
+                          className={`p-2.5 rounded-lg text-[11px] ${
+                            m.role === 'user'
+                              ? 'ml-5 bg-blue-600 text-white'
+                              : m.role === 'tool'
+                                ? 'bg-slate-900 border border-slate-800 font-mono text-cyan-300'
+                                : 'bg-slate-900/80 border border-slate-800 text-slate-200'
+                          }`}
+                        >
+                          {parsed?.thinking && (
+                            <div className="mb-1 text-[10px] font-mono text-indigo-300">
+                              [Thinking · {parsed.thinking.length} симв.]
+                            </div>
+                          )}
+                          <pre className="whitespace-pre-wrap break-words font-sans">
+                            {parsed ? parsed.answer || m.content : m.content}
+                          </pre>
+                        </div>
+                      );
+                    })}
                   </div>
 
                   <div className="flex flex-wrap gap-1">
-                    {['/status', '/rg ws/remote', '/gitleaks src'].map((q) => (
+                    {['/status', '!git status --short', '/rg ws/remote', '/gitleaks src'].map((q) => (
                       <button
                         key={q}
                         type="button"
@@ -560,12 +621,18 @@ export const MobileApkView: React.FC<Props> = ({ state, onRefresh, onOpenMobileC
                     ))}
                   </div>
 
+                  {agentPrompt.trimStart().startsWith('!') && (
+                    <div className="px-2 py-1 rounded bg-emerald-950/50 border border-emerald-800/80 font-mono text-[10px] text-emerald-200">
+                      !shell режим · DCG-песочница + матрица разрешений
+                    </div>
+                  )}
+
                   <form onSubmit={(e) => void handleSendEmbeddedAgent(e)} className="flex gap-1.5">
                     <input
                       type="text"
                       value={agentPrompt}
                       onChange={(e) => setAgentPrompt(e.target.value)}
-                      placeholder="Команда агенту по WebSocket..."
+                      placeholder="Команда агенту (/status, !cmd) по WS..."
                       className="flex-1 min-w-0 px-2.5 py-2 rounded bg-slate-950 border border-slate-700 text-xs text-white"
                     />
                     <button

@@ -85,10 +85,59 @@ export const FleetView: React.FC<Props> = ({
   const [waveBusy, setWaveBusy] = useState(false);
   const [featureFilter, setFeatureFilter] = useState('Все');
   const [busy, setBusy] = useState(false);
+  const [openingSessionId, setOpeningSessionId] = useState<string | null>(null);
   const [worktreeBusyId, setWorktreeBusyId] = useState<string | null>(null);
   const [workerWorktreeDiff, setWorkerWorktreeDiff] = useState<Record<string, { slug: string; branch: string; diff: string; statusShort: string }>>({});
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const handleOpenWorkerInSession = async (workerId: string) => {
+    if (openingSessionId) return;
+    setOpeningSessionId(workerId);
+    setError(null);
+    try {
+      const res = await apiPost<{ ok: boolean; session: { id: string; title: string } }>(
+        '/api/agents/from-worker',
+        { workerId, autoRun: false },
+      );
+      setNotice(`Воркер открыт в живой сессии «${res.session.title}».`);
+      onOpenAgentsTab?.(res.session.id);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setOpeningSessionId(null);
+    }
+  };
+
+  const handleOpenComposerInSession = async () => {
+    if (openingSessionId) return;
+    const promptText =
+      taskTitle.trim() ||
+      'Провести аудит безопасности репозитория, проверить AST зависимости и подготовить CAS snapshot';
+    setOpeningSessionId('composer');
+    setError(null);
+    try {
+      const res = await apiPost<{ ok: boolean; session: { id: string; title: string } }>(
+        '/api/agents/from-worker',
+        {
+          taskTitle: promptText,
+          coder,
+          modelId,
+          phase,
+          topology,
+          projectName: selectedProject?.name,
+          projectRoot: selectedProject?.rootRel || '.',
+          autoRun: false,
+        },
+      );
+      setNotice(`Задача открыта в живой сессии «${res.session.title}».`);
+      onOpenAgentsTab?.(res.session.id);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setOpeningSessionId(null);
+    }
+  };
 
   useEffect(() => {
     if (initialTaskPrompt && initialTaskPrompt.trim()) {
@@ -1040,6 +1089,17 @@ export const FleetView: React.FC<Props> = ({
                     Планировать DAG
                   </button>
                 )}
+                {onOpenAgentsTab && (
+                  <button
+                    type="button"
+                    disabled={openingSessionId === 'composer'}
+                    onClick={() => void handleOpenComposerInSession()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                  >
+                    <TerminalSquare className="w-3.5 h-3.5" />
+                    {openingSessionId === 'composer' ? 'Создание…' : 'В живую сессию'}
+                  </button>
+                )}
                 <button
                   type="submit"
                   disabled={busy}
@@ -1258,6 +1318,18 @@ export const FleetView: React.FC<Props> = ({
                       </td>
                       <td className="py-3 px-5 text-xs text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
+                          {onOpenAgentsTab && (
+                            <button
+                              type="button"
+                              disabled={openingSessionId === w.id}
+                              aria-label={`Открыть воркер ${w.id} в сессии агента`}
+                              onClick={() => void handleOpenWorkerInSession(w.id)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-emerald-400/50 bg-emerald-50/60 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 disabled:opacity-50"
+                            >
+                              <Sparkles className="w-3 h-3" />
+                              {openingSessionId === w.id ? '…' : 'В сессию'}
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => setExpandedWorkerId(isExpanded ? null : w.id)}

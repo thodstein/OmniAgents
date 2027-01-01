@@ -254,6 +254,25 @@ export const CoderConnectionPanel: React.FC<CoderConnectionPanelProps> = ({
   const [acpBusy, setAcpBusy] = useState(false);
   const [acpOutput, setAcpOutput] = useState<string | null>(null);
 
+  // Local LLM Runtimes Auto-Probe (127.0.0.1 loopback only)
+  const [localLlmBusy, setLocalLlmBusy] = useState(false);
+  const [localLlmRegistering, setLocalLlmRegistering] = useState<string | null>(null);
+  const [localLlmScan, setLocalLlmScan] = useState<{
+    scannedAt: string;
+    reachableCount: number;
+    totalModels: number;
+    runtimes: Array<{
+      id: string;
+      name: string;
+      baseUrl: string;
+      format: 'ollama_chat' | 'openai_chat';
+      reachable: boolean;
+      latencyMs: number;
+      models: string[];
+      error?: string;
+    }>;
+  } | null>(null);
+
   const [rpcTools, setRpcTools] = useState<RpcMcpToolSpec[]>([]);
   const [selectedToolName, setSelectedToolName] = useState('omni_discover_tools');
   const [toolArgsDraft, setToolArgsDraft] = useState(DEFAULT_TOOL_ARGS.omni_discover_tools);
@@ -1639,6 +1658,99 @@ export const CoderConnectionPanel: React.FC<CoderConnectionPanelProps> = ({
                     ? `онлайн (${status.env.ollama.latencyMs} мс · моделей: ${status.env.ollama.models.length})`
                     : `недоступна (${status?.env.ollama.error || 'offline'})`}
                 </span>
+              </div>
+
+              {/* Loopback Local LLM Runtimes Auto-Probe */}
+              <div className="p-2.5 rounded border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    Автопоиск локальных LLM (127.0.0.1)
+                  </span>
+                  <button
+                    type="button"
+                    disabled={localLlmBusy}
+                    onClick={async () => {
+                      setLocalLlmBusy(true);
+                      setErrorMsg(null);
+                      try {
+                        const res = await apiGet<NonNullable<typeof localLlmScan>>('/api/coders/local-llms');
+                        setLocalLlmScan(res);
+                        onNotify?.(
+                          `Просканировано 5 локальных LLM-портов: онлайн ${res.reachableCount}, моделей ${res.totalModels}.`,
+                        );
+                      } catch (err) {
+                        setErrorMsg((err as Error).message);
+                      } finally {
+                        setLocalLlmBusy(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-emerald-500/40 bg-emerald-50/60 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 disabled:opacity-40 whitespace-nowrap"
+                  >
+                    {localLlmBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+                    Найти локальные LLM
+                  </button>
+                </div>
+                {localLlmScan ? (
+                  <div className="space-y-1">
+                    {localLlmScan.runtimes.map((rt) => (
+                      <div
+                        key={rt.id}
+                        className="px-2 py-1.5 rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex items-center justify-between gap-2 text-[11px]"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-medium text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                rt.reachable ? 'bg-emerald-500' : 'bg-slate-400'
+                              }`}
+                            />
+                            <span>{rt.name}</span>
+                            <span className="text-[10px] font-mono text-slate-500 truncate">{rt.baseUrl}</span>
+                          </div>
+                          <div className="text-[10px] font-mono text-slate-500">
+                            {rt.reachable
+                              ? `online · ${rt.latencyMs} мс · моделей: ${rt.models.length}`
+                              : `${rt.error || 'offline'} · ${rt.latencyMs} мс`}
+                          </div>
+                        </div>
+                        {rt.reachable && (
+                          <button
+                            type="button"
+                            disabled={localLlmRegistering === rt.id}
+                            onClick={async () => {
+                              setLocalLlmRegistering(rt.id);
+                              try {
+                                const r = await apiPost<{ ok: boolean; providerId: string; addedModels: number }>(
+                                  '/api/coders/local-llms/register',
+                                  {
+                                    id: rt.id,
+                                    name: rt.name,
+                                    baseUrl: rt.format === 'openai_chat' ? `${rt.baseUrl}/v1` : rt.baseUrl,
+                                    format: rt.format,
+                                    models: rt.models,
+                                  },
+                                );
+                                await loadStatus();
+                                onNotify?.(`Зарегистрирован ${rt.name} (добавлено моделей: ${r.addedModels}).`);
+                              } catch (err) {
+                                setErrorMsg((err as Error).message);
+                              } finally {
+                                setLocalLlmRegistering(null);
+                              }
+                            }}
+                            className="shrink-0 px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-medium disabled:opacity-40"
+                          >
+                            {localLlmRegistering === rt.id ? '…' : 'Подключить'}
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Проверяет Ollama (:11434), LM Studio (:1234), llama.cpp (:8080), vLLM (:8000) и OmniRoute (:20128) только на локальном loopback.
+                  </p>
+                )}
               </div>
 
               {/* Add Custom Endpoint / Local LLM Server Form (NO API KEY INPUTS) */}

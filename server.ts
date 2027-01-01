@@ -74,6 +74,7 @@ import {
   validateExternalMcpUrl,
   validateStdioMcpCommand,
 } from './src/engine/mcp_client';
+import { scanWorkspaceMcpConfigs } from './src/engine/mcp_autodiscover';
 import {
   createAgentWorktree,
   getWorktreeDiff,
@@ -2731,6 +2732,19 @@ async function startServer() {
         id: rpcId,
         error: { code: -32000, message: msg },
       });
+    }
+  });
+
+  // Workspace MCP Auto-Discovery (.mcp.json, .cursor/mcp.json, opencode.json, .codex/config.toml, etc.)
+  app.get('/api/mcp/external/discover', (_req, res) => {
+    try {
+      const allServers = [...MCP_SERVERS_72, ...(state.customMcps ?? [])];
+      const existingIds = new Set(allServers.map((s) => s.id));
+      const existingUrls = new Set(allServers.map((s) => s.endpointUrl || '').filter(Boolean));
+      const report = scanWorkspaceMcpConfigs(WORKSPACE_ROOT, existingIds, existingUrls);
+      res.json({ ok: true, report });
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
     }
   });
 
@@ -6559,6 +6573,10 @@ async function startServer() {
     },
     runSafePty: runSafeMobilePty,
     executeMcpTool: executeLiveMcpTool,
+    addDistillTrace: (record) => {
+      state.distillTraces.unshift(record);
+      saveState(state);
+    },
   });
 
   // Guarantee /api/* NEVER falls through to SPA HTML (prevents Unexpected token '<' JSON errors)

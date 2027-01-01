@@ -1,13 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Archive,
   AtSign,
   BookmarkPlus,
   Bot,
+  Brain,
   Check,
   CheckSquare,
   ChevronDown,
   ChevronRight,
   Clock,
+  Copy,
   Cpu,
   Download,
   Eraser,
@@ -21,11 +24,13 @@ import {
   Minimize2,
   PauseCircle,
   Pencil,
+  Pin,
   Play,
   Plug,
   Plus,
   QrCode,
   Radio,
+  Redo2,
   RefreshCw,
   RotateCcw,
   Search,
@@ -39,6 +44,8 @@ import {
   SquareCheck,
   Terminal,
   Trash2,
+  Undo2,
+  Upload,
   Wifi,
   WifiOff,
   Workflow,
@@ -59,8 +66,17 @@ import {
   type WorkspaceRecentFile,
 } from '../hooks/useRemoteBridge';
 import { SLASH_COMMAND_CATALOG, type SlashCommandSpec } from '../engine/mobile_control_helpers';
+import {
+  createDefaultPermissionRules,
+  extractThinkingBlock,
+  type SessionPermissionRule,
+  type SubagentRole,
+} from '../engine/agent_client_helpers';
 import { AgentMarkdown } from './shared/AgentMarkdown';
 import { CoderConnectionPanel } from './CoderConnectionPanel';
+import { AgentWatchersPanel } from './AgentWatchersPanel';
+import { AgentBroadcastPanel } from './AgentBroadcastPanel';
+import { AgentSubagentsPermissionsPanel } from './AgentSubagentsPermissionsPanel';
 
 interface AgentsControlViewProps {
   state: OmniAppState;
@@ -74,7 +90,7 @@ interface AgentsControlViewProps {
   onConsumeAttachFile?: () => void;
 }
 
-type InspectorTab = 'plan' | 'diff' | 'skills' | 'mesh' | 'hitl' | 'pty';
+type InspectorTab = 'plan' | 'diff' | 'skills' | 'subagents' | 'mesh' | 'hitl' | 'pty';
 
 const CODERS: Array<{ id: RemoteCoderKind; label: string; defaultModel: string }> = [
   { id: 'antigravity', label: 'Antigravity', defaultModel: 'gemini-3.1-pro' },
@@ -134,6 +150,8 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
 }) => {
   const [workspaceMode, setWorkspaceMode] = useState<MobilePersona>('antigravity_mobile');
   const [coderFilter, setCoderFilter] = useState<RemoteCoderKind | 'all'>('all');
+  const [sessionSearchQuery, setSessionSearchQuery] = useState('');
+  const [showArchivedSessions, setShowArchivedSessions] = useState(false);
   const [selectedSessionId, setSelectedSessionId] = useState<string>(initialSessionId ?? '');
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('plan');
 
@@ -141,6 +159,10 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
   const [promptInput, setPromptInput] = useState('');
   const [sending, setSending] = useState(false);
   const [expandedToolIds, setExpandedToolIds] = useState<Record<string, boolean>>({});
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [editMessageDraft, setEditMessageDraft] = useState('');
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
+  const [undoRedoBusy, setUndoRedoBusy] = useState(false);
 
   // @file context picker
   const [filePickerOpen, setFilePickerOpen] = useState(false);
@@ -320,15 +342,47 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
     }
   }, [bridge.sessions, selectedSessionId]);
 
+  const archivedSessionsCount = useMemo(
+    () => bridge.sessions.filter((s) => Boolean(s.archived)).length,
+    [bridge.sessions],
+  );
+
   const filteredSessions = useMemo(() => {
-    if (coderFilter === 'all') return bridge.sessions;
-    return bridge.sessions.filter((s) => s.coder === coderFilter);
-  }, [bridge.sessions, coderFilter]);
+    const q = sessionSearchQuery.trim().toLowerCase();
+    return bridge.sessions
+      .filter((s) => Boolean(s.archived) === showArchivedSessions)
+      .filter((s) => (coderFilter === 'all' ? true : s.coder === coderFilter))
+      .filter((s) => {
+        if (!q) return true;
+        return (
+          s.title.toLowerCase().includes(q) ||
+          s.coder.toLowerCase().includes(q) ||
+          s.model.toLowerCase().includes(q) ||
+          (s.subagentRole || '').toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
+  }, [bridge.sessions, coderFilter, sessionSearchQuery, showArchivedSessions]);
 
   const activeSession = useMemo(
     () => bridge.sessions.find((s) => s.id === selectedSessionId) ?? bridge.sessions[0] ?? null,
     [bridge.sessions, selectedSessionId],
   );
+
+  const activeAccount = useMemo(
+    () => state.accounts.find((a) => a.status === 'active') ?? state.accounts[0] ?? null,
+    [state.accounts],
+  );
+
+  const childCountBySessionId = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const s of bridge.sessions) {
+      if (s.parentSessionId) {
+        map[s.parentSessionId] = (map[s.parentSessionId] || 0) + 1;
+      }
+    }
+    return map;
+  }, [bridge.sessions]);
 
   const activeLiveSteps = activeSession ? (bridge.liveStepsBySession[activeSession.id] ?? []) : [];
 
@@ -1252,8 +1306,212 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
     }
   };
 
+  const [distillHarvesting, setDistillHarvesting] = useState(false);
+  const [showImportJson, setShowImportJson] = useState(false);
+  const [importJsonDraft, setImportJsonDraft] = useState('');
+  const [importJsonBusy, setImportJsonBusy] = useState(false);
+
+  const handleHarvestToDistill = async () => {
+    if (!activeSession || distillHarvesting) return;
+    setDistillHarvesting(true);
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        harvestedCount: number;
+        redactedSecrets: number;
+      }>('/api/distill/harvest-session', { sessionId: activeSession.id });
+      await onRefresh();
+      notify(
+        `В OmniDistill сохранена золотая трасса из «${activeSession.title.split('·')[0].trim()}» (скрыто секретов: ${res.redactedSecrets}).`,
+      );
+    } catch (err) {
+      notify(`OmniDistill: ${(err as Error).message}`);
+    } finally {
+      setDistillHarvesting(false);
+    }
+  };
+
+  const handleExportSessionJson = async () => {
+    if (!activeSession) return;
+    try {
+      const res = await apiGet<{
+        ok: boolean;
+        snapshot: { blake3: string; redactedSecrets: number; session: { title: string } };
+      }>(`/api/remote/sessions/${encodeURIComponent(activeSession.id)}/export`);
+      const blob = new Blob([JSON.stringify(res.snapshot, null, 2)], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `omni-session-${activeSession.id}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      notify(
+        `Снимок сессии экспортирован (BLAKE3 ${res.snapshot.blake3.slice(0, 10)}, скрыто секретов: ${res.snapshot.redactedSecrets}).`,
+      );
+    } catch (err) {
+      notify(`Ошибка экспорта JSON: ${(err as Error).message}`);
+    }
+  };
+
+  const handleImportSessionJson = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!importJsonDraft.trim() || importJsonBusy) return;
+    setImportJsonBusy(true);
+    try {
+      const res = await apiPost<{ ok: boolean; session: { id: string; title: string } }>(
+        '/api/remote/sessions/import',
+        { snapshot: importJsonDraft.trim() },
+      );
+      await bridge.refreshStatus();
+      setSelectedSessionId(res.session.id);
+      setImportJsonDraft('');
+      setShowImportJson(false);
+      notify(`Импортирована сессия «${res.session.title}».`);
+    } catch (err) {
+      notify(`Ошибка импорта снимка: ${(err as Error).message}`);
+    } finally {
+      setImportJsonBusy(false);
+    }
+  };
+
   const toggleToolExpand = (id: string) => {
     setExpandedToolIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const handleTogglePin = async (sessionId: string, currentPinned: boolean) => {
+    await bridge.updateSession(sessionId, { pinned: !currentPinned });
+    notify(!currentPinned ? 'Сессия закреплена вверху списка.' : 'Сессия откреплена.');
+  };
+
+  const handleToggleArchive = async (sessionId: string, currentArchived: boolean) => {
+    await bridge.updateSession(sessionId, { archived: !currentArchived });
+    notify(!currentArchived ? 'Сессия перемещена в архив.' : 'Сессия возвращена из архива.');
+  };
+
+  const handleToggleAutoAccept = async () => {
+    if (!activeSession) return;
+    const next = !activeSession.autoAccept;
+    await bridge.updateSession(activeSession.id, { autoAccept: next });
+    notify(
+      next
+        ? 'Auto-Accept включён: правила ask выполняются без пауз (запреты deny сохраняют приоритет).'
+        : 'Auto-Accept выключен: опасные шаги запрашивают подтверждение HITL.',
+    );
+  };
+
+  const handleUndoTurn = async () => {
+    if (!activeSession || undoRedoBusy) return;
+    setUndoRedoBusy(true);
+    try {
+      const res = await bridge.undoTurn(activeSession.id);
+      notify(res.ok ? 'Последний ход отменён (Undo).' : 'Нет сохранённых шагов для Undo.');
+    } catch (err) {
+      notify(`Ошибка Undo: ${(err as Error).message}`);
+    } finally {
+      setUndoRedoBusy(false);
+    }
+  };
+
+  const handleRedoTurn = async () => {
+    if (!activeSession || undoRedoBusy) return;
+    setUndoRedoBusy(true);
+    try {
+      const res = await bridge.redoTurn(activeSession.id);
+      notify(res.ok ? 'Отменённый ход восстановлен (Redo).' : 'Нет шагов для Redo.');
+    } catch (err) {
+      notify(`Ошибка Redo: ${(err as Error).message}`);
+    } finally {
+      setUndoRedoBusy(false);
+    }
+  };
+
+  const handleCopyMessage = async (msgId: string, content: string) => {
+    try {
+      await navigator.clipboard.writeText(content);
+      setCopiedMessageId(msgId);
+      window.setTimeout(() => setCopiedMessageId((prev) => (prev === msgId ? null : prev)), 1600);
+    } catch {
+      notify('Не удалось скопировать текст в буфер обмена.');
+    }
+  };
+
+  const handleForkAtMessage = async (msgId: string) => {
+    if (!activeSession) return;
+    try {
+      const forked = await bridge.forkAtMessage(activeSession.id, msgId);
+      setSelectedSessionId(forked.id);
+      notify(`Создана ветка от выбранного сообщения: «${forked.title}».`);
+    } catch (err) {
+      notify(`Ошибка ветвления: ${(err as Error).message}`);
+    }
+  };
+
+  const handleRevertToMessage = async (msgId: string) => {
+    if (!activeSession) return;
+    try {
+      const res = await bridge.revertToMessage(activeSession.id, msgId, false);
+      notify(`История откатана до выбранной точки (удалено сообщений: ${res.removedCount ?? 0}).`);
+    } catch (err) {
+      notify(`Ошибка отката: ${(err as Error).message}`);
+    }
+  };
+
+  const handleSaveEditedMessage = async (msgId: string) => {
+    if (!activeSession) return;
+    const nextPrompt = editMessageDraft.trim();
+    if (!nextPrompt) return;
+    setEditingMessageId(null);
+    setEditMessageDraft('');
+    try {
+      await bridge.revertToMessage(activeSession.id, msgId, false);
+      await handleSend(nextPrompt);
+    } catch (err) {
+      notify(`Ошибка повторной отправки: ${(err as Error).message}`);
+    }
+  };
+
+  const handleApproveHitlWithRule = async (approvalId: string, commandOrAction: string) => {
+    await bridge.decideHitl(approvalId, 'approved');
+    if (activeSession) {
+      const baseRules: SessionPermissionRule[] =
+        Array.isArray(activeSession.permissionRules) && activeSession.permissionRules.length > 0
+          ? activeSession.permissionRules
+          : createDefaultPermissionRules();
+      const firstTokens = commandOrAction.trim().split(/\s+/).slice(0, 2).join(' ');
+      const pattern = `${firstTokens || commandOrAction.trim().slice(0, 24)}*`;
+      if (!baseRules.some((r) => r.pattern === pattern && r.action === 'allow')) {
+        await bridge.savePermissionRules(activeSession.id, [
+          ...baseRules,
+          {
+            id: `perm-hitl-${Date.now().toString(36)}`,
+            pattern,
+            action: 'allow',
+            description: 'Добавлено из inline HITL-карточки',
+          },
+        ]);
+      }
+      notify(`Операция разрешена и добавлено правило allow «${pattern}».`);
+    }
+  };
+
+  const handleSpawnSubagent = async (role: SubagentRole, task: string) => {
+    if (!activeSession) return;
+    const sub = await bridge.spawnSubagent(activeSession.id, { role, task, autoRun: true });
+    notify(`Субагент «${sub.title}» запущен (${sub.messages.length} сообщ.).`);
+  };
+
+  const handleMergeSubagent = async (childSessionId: string) => {
+    if (!activeSession) return;
+    const res = await bridge.mergeSubagent(activeSession.id, childSessionId);
+    notify(
+      `Отчёт субагента влит в родительскую сессию (BLAKE3 ${(res.blake3 ?? 'verified').slice(0, 10)}, скрыто секретов: ${res.redactedSecrets}).`,
+    );
+  };
+
+  const handleSavePermissionRules = async (rules: SessionPermissionRule[]) => {
+    if (!activeSession) return;
+    await bridge.savePermissionRules(activeSession.id, rules);
+    notify(`Матрица разрешений обновлена (${rules.length} правил).`);
   };
 
   const activeStreaming = activeSession ? bridge.streamingChunkBySession[activeSession.id] : '';
@@ -1568,17 +1826,85 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
         {/* LEFT COLUMN (3 cols): Active Agent Sessions & Connected Nodes */}
         <aside className="xl:col-span-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden">
           <div className="p-3 border-b border-slate-200 dark:border-slate-800 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">
                 Сессии ({filteredSessions.length})
               </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowImportJson((v) => !v)}
+                  className="text-[11px] text-emerald-600 dark:text-emerald-400 hover:underline inline-flex items-center gap-1 whitespace-nowrap"
+                >
+                  <Upload className="w-3 h-3" />
+                  Импорт
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('mobile')}
+                  className="text-[11px] text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1 whitespace-nowrap"
+                >
+                  <QrCode className="w-3 h-3" />
+                  QR / CLI
+                </button>
+              </div>
+            </div>
+
+            {showImportJson && (
+              <form
+                onSubmit={(e) => void handleImportSessionJson(e)}
+                className="p-2 rounded border border-emerald-500/40 bg-slate-50 dark:bg-slate-950/70 space-y-1.5"
+              >
+                <textarea
+                  rows={3}
+                  value={importJsonDraft}
+                  onChange={(e) => setImportJsonDraft(e.target.value)}
+                  aria-label="JSON-снимок сессии для импорта"
+                  placeholder='{"schemaVersion":"omni-session-v1","session":{"title":"...","coder":"claude_code"}}'
+                  className="w-full px-2 py-1 text-[11px] font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 resize-y"
+                />
+                <div className="flex items-center justify-end gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowImportJson(false)}
+                    className="px-2 py-0.5 text-[11px] rounded border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+                  >
+                    Отмена
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={importJsonBusy || !importJsonDraft.trim()}
+                    className="px-2.5 py-0.5 text-[11px] font-medium rounded bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-40"
+                  >
+                    {importJsonBusy ? 'Импорт…' : 'Импортировать сессию'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* Live Session Search + Active/Archive Switch */}
+            <div className="flex items-center gap-1.5">
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-3 h-3 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={sessionSearchQuery}
+                  onChange={(e) => setSessionSearchQuery(e.target.value)}
+                  aria-label="Поиск сессий"
+                  placeholder="Поиск сессий…"
+                  className="w-full pl-6 pr-2 py-1 text-[11px] rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-blue-500"
+                />
+              </div>
               <button
                 type="button"
-                onClick={() => onNavigateTab('mobile')}
-                className="text-xs text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1 whitespace-nowrap"
+                onClick={() => setShowArchivedSessions((v) => !v)}
+                className={`px-2 py-1 text-[11px] font-medium rounded border whitespace-nowrap shrink-0 transition-colors ${
+                  showArchivedSessions
+                    ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'
+                    : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:border-slate-400'
+                }`}
               >
-                <QrCode className="w-3 h-3" />
-                QR / CLI-демон
+                Архив ({archivedSessionsCount})
               </button>
             </div>
 
@@ -1613,15 +1939,23 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
           </div>
 
           <div className="divide-y divide-slate-200 dark:divide-slate-800 max-h-[500px] overflow-y-auto">
+            {filteredSessions.length === 0 && (
+              <div className="p-4 text-xs text-slate-500 dark:text-slate-400">
+                {showArchivedSessions ? 'Архивных сессий нет.' : 'Сессии по фильтру не найдены.'}
+              </div>
+            )}
             {filteredSessions.map((sess) => {
               const selected = sess.id === activeSession?.id;
               const pct = Math.min(100, Math.round((sess.contextUsedTokens / (sess.contextLimitTokens || 200000)) * 100));
               const doneT = sess.todos.filter((t) => t.status === 'done').length;
               const pendingD = sess.diffProposals.filter((d) => d.status === 'pending').length;
+              const childCount = childCountBySessionId[sess.id] || 0;
               return (
                 <div
                   key={sess.id}
-                  className={`group flex items-start justify-between gap-2 px-3 py-2.5 transition-colors ${
+                  className={`group flex items-start justify-between gap-1.5 py-2.5 transition-colors ${
+                    sess.parentSessionId ? 'pl-6 pr-3' : 'px-3'
+                  } ${
                     selected
                       ? 'bg-blue-50/70 dark:bg-blue-950/35'
                       : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
@@ -1633,18 +1967,29 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                     className="flex-1 min-w-0 text-left space-y-1"
                   >
                     <div className="flex items-center gap-1.5">
-                      <Bot className={`w-3.5 h-3.5 shrink-0 ${selected ? 'text-blue-600 dark:text-blue-400' : 'text-slate-400'}`} />
+                      {sess.pinned ? (
+                        <Pin className="w-3 h-3 shrink-0 text-amber-500" />
+                      ) : (
+                        <Bot className={`w-3.5 h-3.5 shrink-0 ${selected ? 'text-blue-600 dark:text-blue-400' : 'text-slate-400'}`} />
+                      )}
                       <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                         {sess.title}
                       </span>
                     </div>
                     <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate">
+                      {sess.subagentRole ? `sub:${sess.subagentRole} · ` : ''}
                       {sess.executionMode.toUpperCase()} · {sess.coder} · {sess.model}
                     </div>
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                       <span>ctx {pct}%</span>
                       <span aria-hidden="true">·</span>
                       <span>план {doneT}/{sess.todos.length}</span>
+                      {childCount > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-indigo-600 dark:text-indigo-400">суб {childCount}</span>
+                        </>
+                      )}
                       {pendingD > 0 && (
                         <>
                           <span aria-hidden="true">·</span>
@@ -1666,16 +2011,40 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                     </div>
                   </button>
 
-                  {bridge.sessions.length > 1 && (
+                  <div className="flex items-center gap-0.5 shrink-0">
                     <button
                       type="button"
-                      aria-label={`Удалить сессию ${sess.title}`}
-                      onClick={() => void handleDeleteSession(sess.id)}
-                      className="p-1 rounded text-slate-400 opacity-60 group-hover:opacity-100 hover:text-red-500 shrink-0"
+                      aria-label={sess.pinned ? `Открепить сессию ${sess.title}` : `Закрепить сессию ${sess.title}`}
+                      title={sess.pinned ? 'Открепить' : 'Закрепить вверху'}
+                      onClick={() => void handleTogglePin(sess.id, Boolean(sess.pinned))}
+                      className={`p-1 rounded transition-colors ${
+                        sess.pinned
+                          ? 'text-amber-500 opacity-100'
+                          : 'text-slate-400 opacity-60 group-hover:opacity-100 hover:text-amber-500'
+                      }`}
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Pin className="w-3 h-3" />
                     </button>
-                  )}
+                    <button
+                      type="button"
+                      aria-label={sess.archived ? `Вернуть из архива ${sess.title}` : `В архив ${sess.title}`}
+                      title={sess.archived ? 'Вернуть из архива' : 'Архивировать'}
+                      onClick={() => void handleToggleArchive(sess.id, Boolean(sess.archived))}
+                      className="p-1 rounded text-slate-400 opacity-60 group-hover:opacity-100 hover:text-blue-500"
+                    >
+                      <Archive className="w-3 h-3" />
+                    </button>
+                    {bridge.sessions.length > 1 && (
+                      <button
+                        type="button"
+                        aria-label={`Удалить сессию ${sess.title}`}
+                        onClick={() => void handleDeleteSession(sess.id)}
+                        className="p-1 rounded text-slate-400 opacity-60 group-hover:opacity-100 hover:text-red-500"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             })}
@@ -1705,7 +2074,7 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
         </aside>
 
         {/* CENTER COLUMN (5 cols): Detailed Agent Execution Stream, Mode Controls, @Files & Composer */}
-        <section className="xl:col-span-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 flex flex-col min-h-[680px] max-h-[820px] overflow-hidden">
+        <section className="xl:col-span-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 flex flex-col min-h-[720px] max-h-[880px] overflow-hidden">
           {activeSession && (
             <div className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0E131F]">
               {/* Control Row 0: Session Title (Inline Rename) + Live Session Telemetry */}
@@ -1909,8 +2278,8 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                 </div>
 
                 {/* Context Budget + Quick Actions */}
-                <div className="flex items-center gap-1.5">
-                  <div className="flex items-center gap-1.5 font-mono tabular-nums text-[10px] text-slate-500 dark:text-slate-400">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap font-mono tabular-nums text-[10px] text-slate-500 dark:text-slate-400">
                     <span>
                       {formatTokens(activeSession.contextUsedTokens)}/{formatTokens(activeSession.contextLimitTokens)} ({contextPct}%)
                     </span>
@@ -1925,9 +2294,29 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                   </div>
                   <button
                     type="button"
+                    disabled={undoRedoBusy || !(activeSession.undoStack && activeSession.undoStack.length > 0)}
+                    onClick={() => void handleUndoTurn()}
+                    title="Отменить последний ход диалога (/undo)"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-500 disabled:opacity-40 whitespace-nowrap"
+                  >
+                    <Undo2 className="w-3 h-3" />
+                    Отменить
+                  </button>
+                  <button
+                    type="button"
+                    disabled={undoRedoBusy || !(activeSession.redoStack && activeSession.redoStack.length > 0)}
+                    onClick={() => void handleRedoTurn()}
+                    title="Повторить отменённый ход (/redo)"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-500 disabled:opacity-40 whitespace-nowrap"
+                  >
+                    <Redo2 className="w-3 h-3" />
+                    Повторить
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => void handleCompactContext()}
                     title="Сжать историю контекста (/compact)"
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-500"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-500 whitespace-nowrap"
                   >
                     <Minimize2 className="w-3 h-3" />
                     Сжать
@@ -1936,10 +2325,20 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                     type="button"
                     onClick={() => void handleForkSession()}
                     title="Ветвить сессию в независимую копию (Fork)"
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-indigo-500"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-indigo-500 whitespace-nowrap"
                   >
                     <GitFork className="w-3 h-3" />
                     Ветвить
+                  </button>
+                  <button
+                    type="button"
+                    disabled={distillHarvesting}
+                    onClick={() => void handleHarvestToDistill()}
+                    title="Сохранить ответ текущей сессии как золотую трассу в OmniDistill"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-emerald-500 disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <Sparkles className="w-3 h-3 text-emerald-500" />
+                    {distillHarvesting ? 'Сбор…' : 'В OmniDistill'}
                   </button>
                   <button
                     type="button"
@@ -1965,7 +2364,54 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                   >
                     <Download className="w-3.5 h-3.5" />
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleExportSessionJson()}
+                    title="Экспорт переносного снимка сессии (.json с очисткой секретов)"
+                    className="px-1.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10px] font-mono text-slate-600 dark:text-slate-300 hover:border-emerald-500 whitespace-nowrap"
+                  >
+                    JSON
+                  </button>
                 </div>
+              </div>
+
+              {/* Control Row 3: Antigravity Quota Runway + Auto-Accept Switch */}
+              <div className="px-3.5 py-1.5 border-t border-slate-200/70 dark:border-slate-800/80 flex items-center justify-between gap-2 text-[11px]">
+                <div className="flex items-center gap-2 min-w-0 font-mono tabular-nums text-[10px] text-slate-600 dark:text-slate-400">
+                  {activeAccount ? (
+                    <>
+                      <span className="truncate">{activeAccount.label}</span>
+                      <span aria-hidden="true" className="shrink-0">·</span>
+                      <span className="whitespace-nowrap shrink-0">Квота 5ч: {activeAccount.quota5hPct}%</span>
+                      <div className="w-14 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden shrink-0">
+                        <div
+                          className={`h-full transition-all ${
+                            activeAccount.quota5hPct > 85
+                              ? 'bg-red-500'
+                              : activeAccount.quota5hPct > 65
+                                ? 'bg-amber-500'
+                                : 'bg-emerald-500'
+                          }`}
+                          style={{ width: `${Math.min(100, Math.max(4, activeAccount.quota5hPct))}%` }}
+                        />
+                      </div>
+                    </>
+                  ) : (
+                    <span className="truncate">Локальный режим · без лимита 5ч</span>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void handleToggleAutoAccept()}
+                  className={`shrink-0 px-2 py-0.5 rounded border text-[10px] font-mono font-medium transition-colors whitespace-nowrap ${
+                    activeSession.autoAccept
+                      ? 'border-emerald-500 bg-emerald-600 text-white'
+                      : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-emerald-500'
+                  }`}
+                >
+                  Auto-Accept: {activeSession.autoAccept ? 'ВКЛ' : 'ВЫКЛ'}
+                </button>
               </div>
             </div>
           )}
@@ -1998,11 +2444,13 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
               const isTool = m.role === 'tool';
               const isSystem = m.role === 'system';
               const referencedFiles = !isUser ? extractFilePaths(m.content) : [];
+              const parsedThinking = !isUser ? extractThinkingBlock(m.content) : { thinking: null, answer: m.content };
+              const isEditingThis = editingMessageId === m.id;
 
               return (
                 <div
                   key={m.id}
-                  className={`rounded-lg px-3.5 py-2.5 text-xs leading-relaxed ${
+                  className={`group rounded-lg px-3.5 py-2.5 text-xs leading-relaxed ${
                     isUser
                       ? `ml-8 ${isOpenCodeMode ? 'bg-emerald-700 text-white' : 'bg-blue-600 text-white'}`
                       : isTool
@@ -2040,20 +2488,116 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                     </div>
                   )}
 
+                  {/* Collapsible Extended Thinking (<think>...</think>) Disclosure */}
+                  {parsedThinking.thinking && (
+                    <details className="mb-2 rounded border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/70 text-[11px]">
+                      <summary className="px-2.5 py-1.5 cursor-pointer select-none inline-flex items-center gap-1.5 font-mono text-slate-600 dark:text-slate-300">
+                        <Brain className="w-3 h-3 text-indigo-500" />
+                        Ход рассуждений (Thinking · {parsedThinking.thinking.length} симв.)
+                      </summary>
+                      <pre className="px-2.5 pb-2 pt-1 border-t border-slate-200/60 dark:border-slate-800 whitespace-pre-wrap break-words font-mono text-[10px] text-slate-500 dark:text-slate-400 max-h-44 overflow-y-auto">
+                        {parsedThinking.thinking}
+                      </pre>
+                    </details>
+                  )}
+
                   {isUser ? (
-                    <pre className={`whitespace-pre-wrap break-words ${isOpenCodeMode ? 'font-mono text-[11px]' : 'font-sans text-xs'}`}>
-                      {m.content}
-                    </pre>
+                    isEditingThis ? (
+                      <div className="space-y-2">
+                        <textarea
+                          rows={2}
+                          value={editMessageDraft}
+                          onChange={(e) => setEditMessageDraft(e.target.value)}
+                          aria-label="Редактировать запрос"
+                          className="w-full p-2 rounded bg-white/95 text-slate-900 text-xs font-sans focus:outline-none"
+                        />
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setEditingMessageId(null)}
+                            className="px-2 py-1 rounded bg-white/15 hover:bg-white/25 text-white text-[11px]"
+                          >
+                            Отмена
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleSaveEditedMessage(m.id)}
+                            className="px-2.5 py-1 rounded bg-slate-950 text-white text-[11px] font-medium hover:bg-slate-900"
+                          >
+                            Отправить заново
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <pre className={`whitespace-pre-wrap break-words ${isOpenCodeMode ? 'font-mono text-[11px]' : 'font-sans text-xs'}`}>
+                        {m.content}
+                      </pre>
+                    )
                   ) : (
                     <AgentMarkdown
-                      content={m.content}
+                      content={parsedThinking.answer}
                       mono={isOpenCodeMode || isTool}
                       onOpenFileRef={(filePath) => void handlePeekFile(filePath)}
                     />
                   )}
 
+                  {/* OpenCode Turn-Level Per-Message Actions */}
+                  {!isEditingThis && (
+                    <div
+                      className={`mt-2 pt-1.5 border-t flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] font-mono ${
+                        isUser
+                          ? 'border-white/20 text-white/85'
+                          : 'border-slate-200/50 dark:border-slate-800/80 text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyMessage(m.id, m.content)}
+                        className="inline-flex items-center gap-1 hover:underline"
+                      >
+                        <Copy className="w-2.5 h-2.5" />
+                        {copiedMessageId === m.id ? 'Скопировано' : 'Копировать'}
+                      </button>
+                      {isUser && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void handleSend(m.content)}
+                            className="hover:underline"
+                          >
+                            Повторить
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingMessageId(m.id);
+                              setEditMessageDraft(m.content);
+                            }}
+                            className="hover:underline"
+                          >
+                            Изменить
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleForkAtMessage(m.id)}
+                            className="hover:underline"
+                          >
+                            Ветвить отсюда
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleRevertToMessage(m.id)}
+                            className="hover:underline"
+                          >
+                            Откатить до сюда
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+
                   {(m.proofBlake3 || referencedFiles.length > 0) && (
-                    <div className="mt-2 pt-2 border-t border-slate-200/20 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                    <div className="mt-1.5 pt-1.5 border-t border-slate-200/20 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
                       {m.proofBlake3 ? <span className="text-slate-400">BLAKE3: {m.proofBlake3}</span> : <span />}
                       {referencedFiles.length > 0 && (
                         <div className="flex flex-wrap gap-2">
@@ -2244,6 +2788,59 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
             </div>
           )}
 
+          {/* Antigravity Mobile Inline HITL Approval Cards right above composer */}
+          {pendingApprovals.length > 0 && (
+            <div className="shrink-0 px-3.5 py-2 border-t border-amber-300/70 dark:border-amber-800/70 bg-amber-50/75 dark:bg-amber-950/35 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-amber-800 dark:text-amber-200">
+                <span className="inline-flex items-center gap-1.5">
+                  <ShieldAlert className="w-3.5 h-3.5 text-amber-500" />
+                  Ожидает подтверждения HITL ({pendingApprovals.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setInspectorTab('hitl')}
+                  className="text-[11px] font-medium hover:underline whitespace-nowrap"
+                >
+                  Все запросы →
+                </button>
+              </div>
+              {pendingApprovals.slice(0, 1).map((item) => (
+                <div
+                  key={item.id}
+                  className="p-2 rounded bg-white dark:bg-slate-950 border border-amber-300/70 dark:border-amber-800/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                >
+                  <div className="min-w-0 font-mono text-[11px] text-slate-900 dark:text-slate-100 truncate">
+                    <span className="text-amber-600 dark:text-amber-400 mr-1.5">[{item.riskLevel}]</span>
+                    {item.commandOrAction}
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void bridge.decideHitl(item.id, 'approved')}
+                      className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-medium whitespace-nowrap"
+                    >
+                      Разрешить 1 раз
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleApproveHitlWithRule(item.id, item.commandOrAction)}
+                      className="px-2 py-1 rounded border border-emerald-500/70 text-emerald-700 dark:text-emerald-300 text-[11px] font-medium hover:bg-emerald-50 dark:hover:bg-emerald-950/50 whitespace-nowrap"
+                    >
+                      Правило Allow
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void bridge.decideHitl(item.id, 'rejected')}
+                      className="px-2 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-[11px] font-medium whitespace-nowrap"
+                    >
+                      Отклонить
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
           {/* Quick Slash Deck + Saved Macros */}
           <div className="shrink-0 px-3.5 py-2 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0E131F] flex items-center gap-1.5 overflow-x-auto">
             {quickCommands.map((qc) => (
@@ -2270,6 +2867,17 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
           </div>
 
           <div className="relative shrink-0">
+            {/* OpenCode !shell Direct Bash Mode Banner */}
+            {promptInput.trimStart().startsWith('!') && (
+              <div className="px-3.5 py-1.5 border-t border-emerald-500/40 bg-emerald-50/80 dark:bg-emerald-950/40 flex items-center justify-between gap-2 text-[11px] font-mono text-emerald-800 dark:text-emerald-200">
+                <span className="inline-flex items-center gap-1.5 truncate">
+                  <Terminal className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  !shell режим · прямой запуск в DCG-песочнице + проверка матрицы разрешений
+                </span>
+                <span className="shrink-0 text-[10px] opacity-75">Enter → exec</span>
+              </div>
+            )}
+
             {/* Slash Command Autocomplete Popup */}
             {slashSuggestions.length > 0 && (
               <div
@@ -2374,12 +2982,12 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
 
         {/* RIGHT COLUMN (4 cols): 6-Tab Detailed Agent Inspector */}
         <aside className="xl:col-span-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col">
-          {/* 6 Inspector Tabs */}
-          <div className="flex overflow-x-auto sm:grid sm:grid-cols-6 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0E131F] text-[11px] font-medium">
+          {/* 7 Inspector Tabs — zero horizontal clipping at desktop */}
+          <div className="flex flex-wrap border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0E131F] text-[11px] font-medium">
             <button
               type="button"
               onClick={() => setInspectorTab('plan')}
-              className={`shrink-0 flex-1 py-2.5 px-2 sm:px-1 text-center transition-colors border-b-2 whitespace-nowrap ${
+              className={`flex-1 py-2 px-1.5 text-center transition-colors border-b-2 whitespace-nowrap ${
                 inspectorTab === 'plan'
                   ? 'border-blue-600 text-blue-600 dark:text-blue-400'
                   : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-200'
@@ -2390,7 +2998,7 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
             <button
               type="button"
               onClick={() => setInspectorTab('diff')}
-              className={`shrink-0 flex-1 py-2.5 px-2 sm:px-1 text-center transition-colors border-b-2 whitespace-nowrap ${
+              className={`flex-1 py-2 px-1.5 text-center transition-colors border-b-2 whitespace-nowrap ${
                 inspectorTab === 'diff'
                   ? 'border-amber-600 text-amber-600 dark:text-amber-400'
                   : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-200'
@@ -2401,7 +3009,7 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
             <button
               type="button"
               onClick={() => setInspectorTab('skills')}
-              className={`shrink-0 flex-1 py-2.5 px-2 sm:px-1 text-center transition-colors border-b-2 whitespace-nowrap ${
+              className={`flex-1 py-2 px-1.5 text-center transition-colors border-b-2 whitespace-nowrap ${
                 inspectorTab === 'skills'
                   ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
                   : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-200'
@@ -2411,8 +3019,19 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => setInspectorTab('subagents')}
+              className={`flex-1 py-2 px-1.5 text-center transition-colors border-b-2 whitespace-nowrap ${
+                inspectorTab === 'subagents'
+                  ? 'border-emerald-600 text-emerald-600 dark:text-emerald-400'
+                  : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              Права / Суб.
+            </button>
+            <button
+              type="button"
               onClick={() => setInspectorTab('mesh')}
-              className={`shrink-0 flex-1 py-2.5 px-2 sm:px-1 text-center transition-colors border-b-2 whitespace-nowrap ${
+              className={`flex-1 py-2 px-1.5 text-center transition-colors border-b-2 whitespace-nowrap ${
                 inspectorTab === 'mesh'
                   ? 'border-cyan-600 text-cyan-600 dark:text-cyan-400'
                   : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-200'
@@ -2423,7 +3042,7 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
             <button
               type="button"
               onClick={() => setInspectorTab('hitl')}
-              className={`shrink-0 flex-1 py-2.5 px-2 sm:px-1 text-center transition-colors border-b-2 whitespace-nowrap ${
+              className={`flex-1 py-2 px-1.5 text-center transition-colors border-b-2 whitespace-nowrap ${
                 inspectorTab === 'hitl'
                   ? 'border-blue-600 text-blue-600 dark:text-blue-400'
                   : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-200'
@@ -2434,17 +3053,17 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
             <button
               type="button"
               onClick={() => setInspectorTab('pty')}
-              className={`shrink-0 flex-1 py-2.5 px-2 sm:px-1 text-center transition-colors border-b-2 whitespace-nowrap ${
+              className={`flex-1 py-2 px-1.5 text-center transition-colors border-b-2 whitespace-nowrap ${
                 inspectorTab === 'pty'
                   ? 'border-emerald-600 text-emerald-600 dark:text-emerald-400'
                   : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
-              PTY / Код
+              PTY
             </button>
           </div>
 
-          <div className="p-4 space-y-4 max-h-[750px] overflow-y-auto">
+          <div className="p-4 space-y-4 max-h-[820px] overflow-y-auto">
             {/* TAB 1: LIVE PLAN / CHECKLIST (TODOS) */}
             {inspectorTab === 'plan' && activeSession && (
               <div className="space-y-3">
@@ -3144,6 +3763,18 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
               </div>
             )}
 
+            {/* TAB 3B: ASYNCHRONOUS SUBAGENTS & GRANULAR PERMISSION MATRIX */}
+            {inspectorTab === 'subagents' && activeSession && (
+              <AgentSubagentsPermissionsPanel
+                activeSession={activeSession}
+                allSessions={bridge.sessions}
+                onSelectSession={(sid) => setSelectedSessionId(sid)}
+                onSpawnSubagent={handleSpawnSubagent}
+                onMergeSubagent={handleMergeSubagent}
+                onSavePermissionRules={handleSavePermissionRules}
+              />
+            )}
+
             {/* TAB 4: GIT WORKTREE ISOLATION + TASK SUB-ROUTER + P2P MULTI-AGENT HANDOFF */}
             {inspectorTab === 'mesh' && activeSession && (
               <div className="space-y-4">
@@ -3530,6 +4161,26 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                     </div>
                   )}
                 </div>
+
+                {/* Multi-Session Broadcast (1-to-Many) */}
+                <AgentBroadcastPanel
+                  sessions={bridge.sessions}
+                  onNotify={notify}
+                  onSelectSession={(sid) => setSelectedSessionId(sid)}
+                  onSessionUpdated={async () => {
+                    await bridge.refreshStatus();
+                  }}
+                />
+
+                {/* Real Background Watchers & Autonomous Triggers */}
+                <AgentWatchersPanel
+                  sessions={bridge.sessions}
+                  activeSessionId={activeSession?.id}
+                  onNotify={notify}
+                  onSessionUpdated={async () => {
+                    await bridge.refreshStatus();
+                  }}
+                />
               </div>
             )}
 

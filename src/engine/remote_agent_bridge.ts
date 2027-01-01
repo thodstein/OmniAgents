@@ -2,6 +2,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { blake3Hex } from './core_engine';
+import {
+  createDefaultPermissionRules,
+  type SessionPermissionRule,
+  type SubagentRole,
+} from './agent_subagents';
 import { renderQrSvg } from './qr_svg';
 
 export { SLASH_COMMAND_CATALOG, type SlashCommandSpec } from './mobile_control_helpers';
@@ -171,6 +176,14 @@ export interface RemoteAgentSession {
   totalRunsCount: number;
   metrics: SessionRunMetrics;
   promptQueue: string[];
+  pinned?: boolean;
+  archived?: boolean;
+  autoAccept?: boolean;
+  parentSessionId?: string;
+  subagentRole?: SubagentRole;
+  permissionRules: SessionPermissionRule[];
+  undoStack?: RemoteAgentMessage[][];
+  redoStack?: RemoteAgentMessage[][];
   createdAt: string;
   updatedAt: string;
   messages: RemoteAgentMessage[];
@@ -329,6 +342,24 @@ export function normalizeRemoteSession(raw: Partial<RemoteAgentSession>): Remote
       estimatedCostUsd: typeof rawMetrics?.estimatedCostUsd === 'number' ? rawMetrics.estimatedCostUsd : 0,
     },
     promptQueue: Array.isArray(raw.promptQueue) ? raw.promptQueue : [],
+    pinned: Boolean(raw.pinned),
+    archived: Boolean(raw.archived),
+    autoAccept: Boolean(raw.autoAccept),
+    parentSessionId: typeof raw.parentSessionId === 'string' && raw.parentSessionId.trim() ? raw.parentSessionId.trim() : undefined,
+    subagentRole:
+      raw.subagentRole === 'explore' ||
+      raw.subagentRole === 'plan' ||
+      raw.subagentRole === 'review' ||
+      raw.subagentRole === 'test' ||
+      raw.subagentRole === 'security'
+        ? raw.subagentRole
+        : undefined,
+    permissionRules:
+      Array.isArray(raw.permissionRules) && raw.permissionRules.length > 0
+        ? raw.permissionRules
+        : createDefaultPermissionRules(),
+    undoStack: Array.isArray(raw.undoStack) ? raw.undoStack.slice(-12) : [],
+    redoStack: Array.isArray(raw.redoStack) ? raw.redoStack.slice(-12) : [],
     createdAt: raw.createdAt || now,
     updatedAt: raw.updatedAt || now,
     messages: Array.isArray(raw.messages) ? raw.messages : [],
@@ -648,6 +679,10 @@ export function createRemoteSession(
     executionMode?: ExecutionMode;
     reasoningEffort?: ReasoningEffort;
     permissionPolicy?: PermissionPolicy;
+    parentSessionId?: string;
+    subagentRole?: SubagentRole;
+    pinned?: boolean;
+    autoAccept?: boolean;
   },
 ): RemoteAgentSession {
   const now = new Date().toISOString();
@@ -671,6 +706,10 @@ export function createRemoteSession(
     executionMode: input.executionMode ?? 'agent',
     reasoningEffort: input.reasoningEffort ?? 'medium',
     permissionPolicy: input.permissionPolicy ?? 'ask_hitl',
+    parentSessionId: input.parentSessionId,
+    subagentRole: input.subagentRole,
+    pinned: Boolean(input.pinned),
+    autoAccept: Boolean(input.autoAccept),
     createdAt: now,
     updatedAt: now,
     messages: [
@@ -735,6 +774,10 @@ export function updateRemoteSession(
     worktreeBranch?: string | null;
     spendCapUsd?: number;
     subRouterEnabled?: boolean;
+    pinned?: boolean;
+    archived?: boolean;
+    autoAccept?: boolean;
+    permissionRules?: SessionPermissionRule[];
   },
 ): RemoteAgentSession | null {
   const session = state.sessions.find((s) => s.id === sessionId);
@@ -807,6 +850,18 @@ export function updateRemoteSession(
   if (typeof patch.subRouterEnabled === 'boolean') {
     session.subRouterEnabled = patch.subRouterEnabled;
   }
+  if (typeof patch.pinned === 'boolean') {
+    session.pinned = patch.pinned;
+  }
+  if (typeof patch.archived === 'boolean') {
+    session.archived = patch.archived;
+  }
+  if (typeof patch.autoAccept === 'boolean') {
+    session.autoAccept = patch.autoAccept;
+  }
+  if (Array.isArray(patch.permissionRules)) {
+    session.permissionRules = patch.permissionRules.slice(0, 40);
+  }
   session.updatedAt = new Date().toISOString();
   recomputeSessionContextTokens(session);
   return session;
@@ -848,6 +903,143 @@ export function forkRemoteSession(
         coder: nextCoder,
         ts: now,
         content: `Создана независимая ветка (Fork) от сессии «${src.title}». Перенесены @файлы (${src.contextFiles.length}), план (${src.todos.length}), правила и история.`,
+      },
+    ],
+    createdAt: now,
+    updatedAt: now,
+  });
+  state.sessions.unshift(cloned);
+  if (state.sessions.length > 24) {
+    state.sessions = state.sessions.slice(0, 24);
+  }
+  return cloned;
+}
+
+export function pushSessionUndoSnapshot(session: RemoteAgentSession): void {
+  if (!Array.isArray(session.undoStack)) session.undoStack = [];
+  const snap: RemoteAgentMessage[] = JSON.parse(JSON.stringify(session.messages));
+  session.undoStack.push(snap);
+  if (session.undoStack.length > 12) {
+    session.undoStack = session.undoStack.slice(-12);
+  }
+  session.redoStack = [];
+}
+
+export function undoSessionTurn(
+  state: RemoteBridgeState,
+  sessionId: string,
+): { ok: boolean; session?: RemoteAgentSession; restoredCount?: number; error?: string } {
+  const session = state.sessions.find((s) => s.id === sessionId);
+  if (!session) return { ok: false, error: 'Сессия не найдена.' };
+
+  if (!Array.isArray(session.redoStack)) session.redoStack = [];
+  if (Array.isArray(session.undoStack) && session.undoStack.length > 0) {
+    const prev = session.undoStack.pop()!;
+    session.redoStack.push(JSON.parse(JSON.stringify(session.messages)));
+    if (session.redoStack.length > 12) session.redoStack = session.redoStack.slice(-12);
+    session.messages = prev;
+    session.updatedAt = new Date().toISOString();
+    recomputeSessionContextTokens(session);
+    return { ok: true, session, restoredCount: session.messages.length };
+  }
+
+  // Fallback: roll back the last user message and any replies after it
+  let lastUserIdx = -1;
+  for (let i = session.messages.length - 1; i >= 0; i--) {
+    if (session.messages[i].role === 'user') {
+      lastUserIdx = i;
+      break;
+    }
+  }
+  if (lastUserIdx <= 0) {
+    return { ok: false, error: 'Нет предыдущих шагов для отмены (/undo).' };
+  }
+  session.redoStack.push(JSON.parse(JSON.stringify(session.messages)));
+  session.messages = session.messages.slice(0, lastUserIdx);
+  session.updatedAt = new Date().toISOString();
+  recomputeSessionContextTokens(session);
+  return { ok: true, session, restoredCount: session.messages.length };
+}
+
+export function redoSessionTurn(
+  state: RemoteBridgeState,
+  sessionId: string,
+): { ok: boolean; session?: RemoteAgentSession; restoredCount?: number; error?: string } {
+  const session = state.sessions.find((s) => s.id === sessionId);
+  if (!session) return { ok: false, error: 'Сессия не найдена.' };
+  if (!Array.isArray(session.redoStack) || session.redoStack.length === 0) {
+    return { ok: false, error: 'Нет отменённых шагов для возврата (/redo).' };
+  }
+  if (!Array.isArray(session.undoStack)) session.undoStack = [];
+  session.undoStack.push(JSON.parse(JSON.stringify(session.messages)));
+  if (session.undoStack.length > 12) session.undoStack = session.undoStack.slice(-12);
+  session.messages = session.redoStack.pop()!;
+  session.updatedAt = new Date().toISOString();
+  recomputeSessionContextTokens(session);
+  return { ok: true, session, restoredCount: session.messages.length };
+}
+
+export function revertSessionToMessage(
+  state: RemoteBridgeState,
+  sessionId: string,
+  messageId: string,
+  includeMessage = false,
+): { ok: boolean; session?: RemoteAgentSession; removedCount?: number; error?: string } {
+  const session = state.sessions.find((s) => s.id === sessionId);
+  if (!session) return { ok: false, error: 'Сессия не найдена.' };
+  const idx = session.messages.findIndex((m) => m.id === messageId);
+  if (idx === -1) return { ok: false, error: 'Сообщение не найдено в истории сессии.' };
+  const cut = includeMessage ? idx + 1 : Math.max(1, idx);
+  if (cut >= session.messages.length) {
+    return { ok: false, error: 'Выбранное сообщение уже последнее в истории.' };
+  }
+  pushSessionUndoSnapshot(session);
+  const removedCount = session.messages.length - cut;
+  session.messages = session.messages.slice(0, cut);
+  session.updatedAt = new Date().toISOString();
+  recomputeSessionContextTokens(session);
+  return { ok: true, session, removedCount };
+}
+
+export function forkSessionAtMessage(
+  state: RemoteBridgeState,
+  sourceSessionId: string,
+  messageId: string,
+): RemoteAgentSession | null {
+  const src = state.sessions.find((s) => s.id === sourceSessionId);
+  if (!src) return null;
+  const idx = src.messages.findIndex((m) => m.id === messageId);
+  const slice = idx >= 0 ? src.messages.slice(0, idx + 1) : src.messages.slice(-30);
+  const now = new Date().toISOString();
+  const cloned = normalizeRemoteSession({
+    id: `sess-${crypto.randomBytes(4).toString('hex')}`,
+    title: `${src.title.slice(0, 44)} · ветка #${idx + 1}`.slice(0, 80),
+    coder: src.coder,
+    persona: src.persona,
+    status: 'idle',
+    model: src.model,
+    workspaceDir: src.workspaceDir,
+    forkedFromSessionId: src.id,
+    executionMode: src.executionMode,
+    reasoningEffort: src.reasoningEffort,
+    permissionPolicy: src.permissionPolicy,
+    permissionRules: JSON.parse(JSON.stringify(src.permissionRules)),
+    autoAccept: src.autoAccept,
+    customRules: src.customRules,
+    contextFiles: JSON.parse(JSON.stringify(src.contextFiles)),
+    pinnedSkills: [...src.pinnedSkills],
+    pinnedMcps: [...src.pinnedMcps],
+    todos: JSON.parse(JSON.stringify(src.todos)),
+    checkpoints: [],
+    diffProposals: [],
+    messages: [
+      ...JSON.parse(JSON.stringify(slice)),
+      {
+        id: `msg-fork-${crypto.randomBytes(4).toString('hex')}`,
+        role: 'system',
+        coder: src.coder,
+        ts: now,
+        content: `Ветка создана от шага #${idx + 1} сессии «${src.title}».`,
       },
     ],
     createdAt: now,

@@ -3135,5 +3135,344 @@ test('Test 46: Multi-Agent Swarm Race Scoring/Ranking & DAG-to-Live-Agent Seed B
   assert.ok(seed.kickoffPrompt.includes('Проверить секреты'));
 });
 
+test('Test 47: Background Watchers Engine, Workspace MCP Auto-Discovery & Live Session Distill Trace Harvester', async () => {
+  const aw = await import('./agent_watchers');
+  const mcpDisc = await import('./mcp_autodiscover');
+  const rb = await import('./remote_agent_bridge');
+  const or = await import('./omniroute_gateway');
+
+  // 1) Watchers CRUD, real execution (gitleaks, git_dirty, omniroute_health) & disk persistence
+  const tmpWt = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-watchers-test-'));
+  try {
+    const ws = aw.createDefaultWatchersState();
+    assert.ok(ws.watchers.length >= 4);
+
+    const custom = aw.createWatcherRule(ws, {
+      name: 'Custom Agent Health',
+      kind: 'omniroute_health',
+      intervalMinutes: 5,
+      autoDispatchOnAlert: true,
+    });
+    assert.ok(custom.id.startsWith('watch-'));
+
+    // Open a breaker to test alert escalation & autoDispatchOnAlert callback
+    const omni = or.createDefaultOmniRouteState();
+    omni.breakers['anthropic_direct'] = {
+      providerId: 'anthropic_direct',
+      status: 'open',
+      failureStreak: 3,
+      cooldownUntilMs: Date.now() + 60_000,
+      ewmaLatencyMs: 900,
+      totalRequests: 5,
+      totalFailures: 3,
+      rateLimit429Count: 3,
+      lastError: 'HTTP 429',
+      lastUpdatedAt: new Date().toISOString(),
+    };
+    let dispatchedPrompt = '';
+    const alertRun = await aw.runWatcherRule(ws, custom.id, {
+      workspaceRoot: process.cwd(),
+      omniRoute: omni,
+      dispatchToSession: async (_sid, prompt) => {
+        dispatchedPrompt = prompt;
+        return 'sess-target';
+      },
+    });
+    assert.equal(alertRun.status, 'alert');
+    assert.equal(alertRun.dispatchedToSessionId, 'sess-target');
+    assert.ok(dispatchedPrompt.includes('anthropic_direct'));
+    assert.equal(alertRun.blake3.length, 64);
+
+    // Run gitleaks watcher on real src/engine
+    const glRun = await aw.runWatcherRule(ws, 'watch-gitleaks-src', {
+      workspaceRoot: process.cwd(),
+    });
+    assert.ok(glRun.status === 'ok' || glRun.status === 'alert');
+    assert.ok(glRun.durationMs >= 1);
+
+    aw.saveWatchersState(tmpWt, ws);
+    const reloaded = aw.loadWatchersState(tmpWt);
+    assert.equal(reloaded.watchers.length, ws.watchers.length);
+    assert.ok(reloaded.recentRuns.length >= 2);
+    assert.equal(aw.deleteWatcherRule(reloaded, custom.id), true);
+  } finally {
+    fs.rmSync(tmpWt, { recursive: true, force: true });
+  }
+
+  // 2) Workspace MCP Auto-Discovery (.mcp.json, opencode.json, .codex/config.toml + SSRF & unsafe stdio blocking)
+  const tmpMcp = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-mcp-disc-'));
+  try {
+    fs.writeFileSync(
+      path.join(tmpMcp, '.mcp.json'),
+      JSON.stringify({
+        mcpServers: {
+          omniagents: { url: 'http://127.0.0.1:3000/api/mcp/rpc' },
+          awsMeta: { url: 'http://169.254.169.254/latest/meta-data' },
+        },
+      }),
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(tmpMcp, 'opencode.json'),
+      JSON.stringify({
+        mcp: {
+          localBridge: { command: ['node', 'scripts/omni-mcp-stdio.mjs'] },
+          badShell: { command: ['sh', '-c', 'rm -rf /'] },
+        },
+      }),
+      'utf8',
+    );
+    fs.mkdirSync(path.join(tmpMcp, '.codex'), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpMcp, '.codex', 'config.toml'),
+      '[mcp_servers.codex_omni]\ncommand = "node"\nargs = ["scripts/omni-mcp-stdio.mjs"]\n',
+      'utf8',
+    );
+
+    const disc = mcpDisc.scanWorkspaceMcpConfigs(tmpMcp, new Set(['ext-omniagents']), new Set());
+    assert.equal(disc.foundFiles.length, 3);
+    assert.equal(disc.candidates.length, 5);
+    assert.equal(disc.skippedUnsafeCount, 2);
+
+    const metaCand = disc.candidates.find((c) => c.name === 'awsMeta');
+    assert.ok(metaCand?.blockedReason?.includes('SSRF'));
+    const badShellCand = disc.candidates.find((c) => c.name === 'badShell');
+    assert.ok(Boolean(badShellCand?.blockedReason));
+    const existingCand = disc.candidates.find((c) => c.name === 'omniagents');
+    assert.equal(existingCand?.alreadyRegistered, true);
+    const codexCand = disc.candidates.find((c) => c.name === 'codex_omni');
+    assert.equal(codexCand?.transport, 'stdio');
+    assert.equal(codexCand?.command, 'node');
+    assert.equal(disc.blake3.length, 64);
+  } finally {
+    fs.rmSync(tmpMcp, { recursive: true, force: true });
+  }
+
+  // 3) Live Session -> OmniDistill Golden Trace Harvester with secret redaction
+  const bState = rb.createInitialRemoteBridgeState(process.cwd());
+  const sess = bState.sessions[0];
+  rb.appendRemoteSessionMessage(bState, sess.id, {
+    role: 'user',
+    coder: sess.coder,
+    content: 'Проверь Rust crate omni-sandbox и убери утечку sk-ant-api03-secretvalue1234567890',
+  });
+  rb.appendRemoteSessionMessage(bState, sess.id, {
+    role: 'agent',
+    coder: sess.coder,
+    content: 'Проверен crates/omni-sandbox/src/lib.rs: все секреты перенесены в process.env, cargo test зелёный.',
+    toolCalls: [
+      {
+        id: 'tc-1',
+        tool: 'omni_gitleaks_scan',
+        args: '{"path":"crates/omni-sandbox"}',
+        status: 'ok',
+        durationMs: 12,
+        output: '0 findings',
+      },
+    ],
+  });
+
+  const harvested = aw.harvestSessionToDistillTrace(sess, 'STANDARD_CLOUD_ALLOWED');
+  assert.ok(harvested);
+  assert.equal(harvested!.record.domainTag, 'rust_core');
+  assert.ok(harvested!.redactedSecrets >= 1);
+  assert.ok(!harvested!.record.messages[0].content.includes('sk-ant-api03-secretvalue'));
+  assert.ok(harvested!.record.activeToolsSchema.includes('omni_gitleaks_scan'));
+});
+
+test('Test 48: Watcher Due Scheduler, Portable Session Snapshot (Secret Scrubbing), Worker Seed & Loopback Local LLM Probe', async () => {
+  const http = await import('node:http');
+  const aw = await import('./agent_watchers');
+  const ab = await import('./agent_broadcast');
+  const rb = await import('./remote_agent_bridge');
+
+  // 1) Watcher scheduler due evaluator
+  const ws = aw.createDefaultWatchersState();
+  const now = Date.now();
+  ws.watchers[0].enabled = true;
+  ws.watchers[0].lastRunAt = new Date(now - 20 * 60_000).toISOString(); // 20m ago > 15m interval => due
+  ws.watchers[1].enabled = true;
+  ws.watchers[1].lastRunAt = new Date(now - 2 * 60_000).toISOString(); // 2m ago < 10m interval => not due
+  ws.watchers[2].enabled = false;
+  const due = aw.findDueWatchers(ws, now);
+  assert.ok(due.some((w) => w.id === ws.watchers[0].id));
+  assert.ok(!due.some((w) => w.id === ws.watchers[1].id));
+  assert.equal(aw.getNextWatcherDueMs(ws.watchers[2], now), null);
+  assert.ok((aw.getNextWatcherDueMs(ws.watchers[1], now) ?? 0) > 0);
+
+  // 2) Portable Session Snapshot Export + Secret Scrubbing + Strict Import Parse
+  const bState = rb.createInitialRemoteBridgeState(process.cwd());
+  const sess = bState.sessions[0];
+  rb.updateRemoteSession(bState, sess.id, {
+    customRules: 'Token sk-ant-api03-secretleak987654321 must never leave local host.',
+    pinnedSkills: ['rust-systems-strict'],
+  });
+  rb.appendRemoteSessionMessage(bState, sess.id, {
+    role: 'user',
+    coder: sess.coder,
+    content: 'Проверь ключ ghp_1234567890abcdef1234567890abcdef1234',
+  });
+  const snap = ab.exportSessionSnapshot(sess);
+  assert.equal(snap.schemaVersion, 'omni-session-v1');
+  assert.equal(snap.blake3.length, 64);
+  assert.ok(snap.redactedSecrets >= 2);
+  assert.ok(!snap.session.customRules.includes('sk-ant-api03-secretleak'));
+  assert.ok(!snap.session.messages.some((m) => m.content.includes('ghp_1234567890')));
+
+  const parsed = ab.parseSessionSnapshot(JSON.stringify(snap));
+  assert.equal(parsed.title, snap.session.title);
+  assert.equal(parsed.coder, snap.session.coder);
+  assert.ok(parsed.pinnedSkills.includes('rust-systems-strict'));
+  assert.throws(() => ab.parseSessionSnapshot('{bad json'), /Некорректный JSON/);
+  assert.throws(() => ab.parseSessionSnapshot('{}'), /title/);
+
+  // 3) Fleet Worker -> Live Agent Session Seed
+  const seed = ab.buildWorkerSessionSeed({
+    id: 'w-99',
+    taskTitle: 'Аудит sandbox IPC',
+    coder: 'Claude Code',
+    modelId: 'claude-sonnet-4',
+    projectName: 'OmniAgents Core',
+    projectRoot: 'src/engine',
+    executionReport: {
+      summaryText: 'Найдено 2 узких места.',
+      matchedFiles: ['src/engine/core_engine.ts', '../etc/passwd', '/etc/shadow'],
+    },
+  });
+  assert.equal(seed.coder, 'claude_code');
+  assert.deepEqual(seed.contextFiles, ['src/engine/core_engine.ts']);
+  assert.ok(seed.initialPrompt.includes('Аудит sandbox IPC'));
+
+  // 4) Loopback-only Local LLM Runtime Auto-Probe against live local ephemeral server
+  const mockSrv = http.createServer((req, res) => {
+    if (req.url === '/v1/models') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ data: [{ id: 'qwen2.5-coder:7b' }, { id: 'gemma-3-12b-it' }] }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise<void>((resolve) => mockSrv.listen(0, '127.0.0.1', () => resolve()));
+  const addr = mockSrv.address();
+  const port = typeof addr === 'object' && addr ? addr.port : 0;
+  try {
+    const probe = await ab.probeLocalLlmRuntimes(
+      [
+        {
+          id: 'test-local-vllm',
+          name: 'Mock Local OpenAI',
+          baseUrl: `http://127.0.0.1:${port}`,
+          probePath: '/v1/models',
+          format: 'openai_chat',
+          defaultPort: port,
+        },
+        {
+          id: 'blocked-ssrf',
+          name: 'Blocked External',
+          baseUrl: 'http://169.254.169.254',
+          probePath: '/latest/meta-data',
+          format: 'openai_chat',
+          defaultPort: 80,
+        },
+      ],
+      600,
+    );
+    assert.equal(probe.reachableCount, 1);
+    assert.equal(probe.totalModels, 2);
+    const online = probe.runtimes.find((r) => r.id === 'test-local-vllm');
+    assert.equal(online?.reachable, true);
+    assert.deepEqual(online?.models, ['qwen2.5-coder:7b', 'gemma-3-12b-it']);
+    const blocked = probe.runtimes.find((r) => r.id === 'blocked-ssrf');
+    assert.equal(blocked?.reachable, false);
+    assert.ok(blocked?.error?.includes('loopback'));
+  } finally {
+    await new Promise<void>((resolve) => mockSrv.close(() => resolve()));
+  }
+});
+
+test('Test 49: OpenCode & Antigravity Parity — Granular Permission Matrix, Undo/Redo/Fork-At Timeline, Subagent Merge & Extended Thinking', async () => {
+  const sa = await import('./agent_subagents');
+  const rb = await import('./remote_agent_bridge');
+
+  // 1) Granular permission rules: glob matching & deny ALWAYS wins over allow and autoAccept
+  const rules = sa.createDefaultPermissionRules();
+  assert.equal(sa.evaluatePermissionRule(rules, 'shell:git status --short', false).decision, 'allow');
+  assert.equal(sa.evaluatePermissionRule(rules, 'shell:echo hello', false).decision, 'ask');
+  assert.equal(sa.evaluatePermissionRule(rules, 'shell:echo hello', true).decision, 'allow');
+  assert.equal(sa.evaluatePermissionRule(rules, 'shell:git push origin main', true).decision, 'deny');
+  assert.equal(sa.evaluatePermissionRule(rules, 'shell:rm -rf /tmp/x', true).decision, 'deny');
+  assert.equal(sa.evaluatePermissionRule(rules, 'read_file .env.local', true).decision, 'deny');
+
+  // 2) Turn-level Undo / Redo / Revert-To / Fork-At
+  const bState = rb.createInitialRemoteBridgeState(process.cwd());
+  const parent = bState.sessions[0];
+  const initialCount = parent.messages.length;
+  rb.pushSessionUndoSnapshot(parent);
+  const m1 = rb.appendRemoteSessionMessage(bState, parent.id, { role: 'user', coder: parent.coder, content: 'Шаг 1' })!;
+  rb.appendRemoteSessionMessage(bState, parent.id, { role: 'agent', coder: parent.coder, content: 'Ответ 1' });
+  assert.equal(parent.messages.length, initialCount + 2);
+
+  rb.pushSessionUndoSnapshot(parent);
+  const m2 = rb.appendRemoteSessionMessage(bState, parent.id, { role: 'user', coder: parent.coder, content: 'Шаг 2' })!;
+  rb.appendRemoteSessionMessage(bState, parent.id, { role: 'agent', coder: parent.coder, content: 'Ответ 2' });
+  assert.equal(parent.messages.length, initialCount + 4);
+
+  const undoRes = rb.undoSessionTurn(bState, parent.id);
+  assert.equal(undoRes.ok, true);
+  assert.equal(parent.messages.length, initialCount + 2);
+
+  const redoRes = rb.redoSessionTurn(bState, parent.id);
+  assert.equal(redoRes.ok, true);
+  assert.equal(parent.messages.length, initialCount + 4);
+
+  // Fork at m1 keeps messages up through m1 and excludes later turns
+  const forked = rb.forkSessionAtMessage(bState, parent.id, m1.id);
+  assert.ok(forked);
+  assert.equal(forked!.messages.some((m) => m.content === 'Шаг 1'), true);
+  assert.equal(forked!.messages.some((m) => m.content === 'Шаг 2'), false);
+  assert.equal(forked!.forkedFromSessionId, parent.id);
+
+  // Revert to before m2 (includeMessage=false) removes m2 and its agent reply
+  const rev = rb.revertSessionToMessage(bState, parent.id, m2.id, false);
+  assert.equal(rev.ok, true);
+  assert.equal(rev.removedCount, 2);
+  assert.equal(parent.messages.length, initialCount + 2);
+
+  // 3) Asynchronous Subagent spec + secret-scrubbed merge summary
+  const spec = sa.buildSubagentSpec(parent, 'security', 'Проверить утечки токенов в server/');
+  assert.equal(spec.parentSessionId, parent.id);
+  assert.equal(spec.subagentRole, 'security');
+  assert.ok(spec.pinnedSkills.includes('security-redteam-audit'));
+
+  const child = rb.createRemoteSession(bState, {
+    coder: spec.coder,
+    persona: parent.persona,
+    title: spec.title,
+    executionMode: spec.executionMode,
+    parentSessionId: spec.parentSessionId,
+    subagentRole: spec.subagentRole,
+  });
+  rb.appendRemoteSessionMessage(bState, child.id, {
+    role: 'agent',
+    coder: child.coder,
+    content: 'Обнаружен тестовый ключ sk-ant-api03-leakedsecret1234567890 в фикстуре.',
+  });
+  const merged = sa.buildSubagentMergeSummary(child);
+  assert.ok(merged.redactedSecrets >= 1);
+  assert.ok(!merged.markdown.includes('sk-ant-api03-leakedsecret'));
+  assert.equal(merged.blake3.length, 16);
+
+  // 4) Extended Thinking (<think>...</think>) extraction
+  const parsed = sa.extractThinkingBlock('<think>Шаг A -> Шаг B</think>\nИтоговый ответ: готово.');
+  assert.equal(parsed.thinking, 'Шаг A -> Шаг B');
+  assert.equal(parsed.answer, 'Итоговый ответ: готово.');
+  const plain = sa.extractThinkingBlock('Просто обычный ответ без тега');
+  assert.equal(plain.thinking, null);
+  assert.equal(plain.answer, 'Просто обычный ответ без тега');
+});
+
+
+
 
 

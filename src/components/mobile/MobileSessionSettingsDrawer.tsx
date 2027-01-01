@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Archive,
   Bell,
   BellOff,
   BookmarkPlus,
@@ -7,7 +8,9 @@ import {
   GitFork,
   ListPlus,
   Lock,
+  Pin,
   Play,
+  ShieldCheck,
   SlidersHorizontal,
   Smartphone,
   Trash2,
@@ -24,10 +27,13 @@ import type {
   SessionSlashMacro,
 } from '../../hooks/useRemoteBridge';
 import { MOBILE_MODEL_PRESETS } from '../../engine/mobile_control_helpers';
+import type { SessionPermissionRule, SubagentRole } from '../../engine/agent_client_helpers';
+import { AgentSubagentsPermissionsPanel } from '../AgentSubagentsPermissionsPanel';
 
 interface MobileSessionSettingsDrawerProps {
   open: boolean;
   session: RemoteAgentSession | null;
+  allSessions: RemoteAgentSession[];
   accentBg: string;
   alertsEnabled: boolean;
   notificationPermission: string;
@@ -44,6 +50,10 @@ interface MobileSessionSettingsDrawerProps {
   mcpServers?: Array<{ id: string; domainName: string; stack: string }>;
   onChangeVoiceLang: (lang: 'ru-RU' | 'en-US') => void;
   onClose: () => void;
+  onSelectSession: (sessionId: string) => void;
+  onSpawnSubagent: (role: SubagentRole, task: string) => Promise<void>;
+  onMergeSubagent: (childSessionId: string) => Promise<void>;
+  onSavePermissionRules: (rules: SessionPermissionRule[]) => Promise<void>;
   onUpdateSession: (patch: {
     model?: string;
     coder?: RemoteCoderKind;
@@ -57,6 +67,9 @@ interface MobileSessionSettingsDrawerProps {
     customRules?: string;
     spendCapUsd?: number;
     subRouterEnabled?: boolean;
+    pinned?: boolean;
+    archived?: boolean;
+    autoAccept?: boolean;
   }) => Promise<void>;
   onCreateWorktree?: () => Promise<void>;
   onEnqueuePrompt: (prompt: string) => Promise<void>;
@@ -79,6 +92,7 @@ interface MobileSessionSettingsDrawerProps {
 export const MobileSessionSettingsDrawer: React.FC<MobileSessionSettingsDrawerProps> = ({
   open,
   session,
+  allSessions,
   accentBg,
   alertsEnabled,
   notificationPermission,
@@ -95,6 +109,10 @@ export const MobileSessionSettingsDrawer: React.FC<MobileSessionSettingsDrawerPr
   mcpServers = [],
   onChangeVoiceLang,
   onClose,
+  onSelectSession,
+  onSpawnSubagent,
+  onMergeSubagent,
+  onSavePermissionRules,
   onUpdateSession,
   onCreateWorktree,
   onEnqueuePrompt,
@@ -167,6 +185,58 @@ export const MobileSessionSettingsDrawer: React.FC<MobileSessionSettingsDrawerPr
             </div>
           )}
 
+          {/* Session Pin / Auto-Accept / Archive Toggles */}
+          <div className="grid grid-cols-3 gap-1.5">
+            <button
+              type="button"
+              onClick={async () => {
+                const next = !session.pinned;
+                await onUpdateSession({ pinned: next });
+                flash(next ? 'Сессия закреплена' : 'Сессия откреплена');
+              }}
+              className={`min-h-[38px] px-2 py-1.5 rounded-lg border text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors ${
+                session.pinned
+                  ? 'bg-amber-950/60 border-amber-500 text-amber-200'
+                  : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+              }`}
+            >
+              <Pin className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{session.pinned ? 'Закреплена' : 'Закрепить'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                const next = !session.autoAccept;
+                await onUpdateSession({ autoAccept: next });
+                flash(next ? 'Auto-Accept включён (deny приоритетнее)' : 'Auto-Accept выключен');
+              }}
+              className={`min-h-[38px] px-2 py-1.5 rounded-lg border text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors ${
+                session.autoAccept
+                  ? 'bg-emerald-950/60 border-emerald-500 text-emerald-200'
+                  : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Auto-Accept</span>
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                const next = !session.archived;
+                await onUpdateSession({ archived: next });
+                flash(next ? 'Перемещено в архив' : 'Восстановлено из архива');
+              }}
+              className={`min-h-[38px] px-2 py-1.5 rounded-lg border text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors ${
+                session.archived
+                  ? 'bg-indigo-950/60 border-indigo-500 text-indigo-200'
+                  : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+              }`}
+            >
+              <Archive className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{session.archived ? 'Из архива' : 'В архив'}</span>
+            </button>
+          </div>
+
           {/* Effort & Permission Policy */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1.5">
@@ -216,6 +286,30 @@ export const MobileSessionSettingsDrawer: React.FC<MobileSessionSettingsDrawerPr
                 ))}
               </div>
             </div>
+          </div>
+
+          {/* Subagents & Granular Permission Matrix (OpenCode + Antigravity Mobile Parity) */}
+          <div className="dark p-3 rounded-xl bg-slate-950 border border-slate-800">
+            <AgentSubagentsPermissionsPanel
+              activeSession={session}
+              allSessions={allSessions}
+              onSelectSession={(sid) => {
+                onSelectSession(sid);
+                onClose();
+              }}
+              onSpawnSubagent={async (role, task) => {
+                await onSpawnSubagent(role, task);
+                flash(`Субагент (${role}) запущен`);
+              }}
+              onMergeSubagent={async (childId) => {
+                await onMergeSubagent(childId);
+                flash('Результат субагента слит в родителя');
+              }}
+              onSavePermissionRules={async (rules) => {
+                await onSavePermissionRules(rules);
+                flash(`Сохранено правил: ${rules.length}`);
+              }}
+            />
           </div>
 
           {/* Git Worktree Isolation & Task Sub-Router / Spend Cap */}

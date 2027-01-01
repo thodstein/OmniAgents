@@ -25,17 +25,22 @@ import {
   detachContextFile,
   enqueueSessionPrompt,
   forkRemoteSession,
+  forkSessionAtMessage,
   generateHostBridgeDaemonScript,
   loadRemoteBridgeState,
   markDiffProposalStatus,
+  pushSessionUndoSnapshot,
   recordSessionRunMetrics,
+  redoSessionTurn,
   removeQueuedPromptAt,
+  revertSessionToMessage,
   revokePairedDevice,
   rewindSessionToCheckpoint,
   saveRemoteBridgeState,
   scanWorkspaceRecentFiles,
   setSessionTodos,
   toggleSessionTodo,
+  undoSessionTurn,
   updateRemoteSession,
   updateSessionTodoStatus,
   verifyDeviceToken,
@@ -127,6 +132,32 @@ import {
   type AcpRpcRequest,
   type TaskSubRouteResolution,
 } from '../src/engine/agent_worktree_acp';
+import {
+  createWatcherRule,
+  deleteWatcherRule,
+  findDueWatchers,
+  harvestSessionToDistillTrace,
+  loadWatchersState,
+  runWatcherRule,
+  saveWatchersState,
+  updateWatcherRule,
+  type WatcherCheckKind,
+} from '../src/engine/agent_watchers';
+import {
+  buildWorkerSessionSeed,
+  exportSessionSnapshot,
+  parseSessionSnapshot,
+  probeLocalLlmRuntimes,
+  type FleetWorkerLike,
+} from '../src/engine/agent_broadcast';
+import {
+  buildSubagentMergeSummary,
+  buildSubagentSpec,
+  evaluatePermissionRule,
+  type SessionPermissionRule,
+  type SubagentRole,
+} from '../src/engine/agent_subagents';
+import type { DistillTraceRecord } from '../src/engine/distill_slides_science';
 
 export interface RemoteBridgeServerContext {
   workspaceRoot: string;
@@ -168,6 +199,7 @@ export interface RemoteBridgeServerContext {
     args: Record<string, unknown>,
     serverHint?: string,
   ) => Promise<unknown>;
+  addDistillTrace?: (record: DistillTraceRecord) => void;
 }
 
 interface LiveSocketClient {
@@ -358,6 +390,72 @@ export function attachRemoteBridgeServer(
 
     cancelledSessions.delete(session.id);
 
+    // Handle /undo and /redo immediately (OpenCode turn-level timeline)
+    if (cleanPrompt === '/undo') {
+      const undone = undoSessionTurn(bridgeState, session.id);
+      if (undone.ok) saveRemoteBridgeState(bridgeState);
+      broadcastSessions();
+      return { forwardedToDaemon: false, session, undo: undone };
+    }
+    if (cleanPrompt === '/redo') {
+      const redone = redoSessionTurn(bridgeState, session.id);
+      if (redone.ok) saveRemoteBridgeState(bridgeState);
+      broadcastSessions();
+      return { forwardedToDaemon: false, session, redo: redone };
+    }
+
+    // Handle /subagent <role> <task> (OpenCode background subagent delegation)
+    if (cleanPrompt.startsWith('/subagent ')) {
+      const rest = cleanPrompt.slice('/subagent '.length).trim();
+      const firstSpace = rest.indexOf(' ');
+      const rawRole = (firstSpace > 0 ? rest.slice(0, firstSpace) : 'explore').toLowerCase();
+      const validRoles: SubagentRole[] = ['explore', 'plan', 'review', 'test', 'security'];
+      const role: SubagentRole = validRoles.includes(rawRole as SubagentRole) ? (rawRole as SubagentRole) : 'explore';
+      const subTask = validRoles.includes(rawRole as SubagentRole) && firstSpace > 0 ? rest.slice(firstSpace + 1).trim() : rest;
+      if (subTask) {
+        const spec = buildSubagentSpec(session, role, subTask);
+        const child = createRemoteSession(bridgeState, {
+          title: spec.title,
+          coder: spec.coder,
+          model: spec.model,
+          executionMode: spec.executionMode,
+          parentSessionId: spec.parentSessionId,
+          subagentRole: spec.subagentRole,
+        });
+        updateRemoteSession(bridgeState, child.id, {
+          customRules: spec.customRules,
+          pinnedSkills: spec.pinnedSkills,
+          pinnedMcps: spec.pinnedMcps,
+        });
+        saveRemoteBridgeState(bridgeState);
+        broadcastSessions();
+        await executeRemoteSessionPrompt({
+          sessionId: child.id,
+          prompt: spec.prompt,
+          deviceName: `Subagent(${role})`,
+        });
+        const merged = buildSubagentMergeSummary(child);
+        pushSessionUndoSnapshot(session);
+        appendRemoteSessionMessage(bridgeState, session.id, {
+          role: 'user',
+          coder: session.coder,
+          deviceName: params.deviceName,
+          content: cleanPrompt,
+        });
+        const sysMsg = appendRemoteSessionMessage(bridgeState, session.id, {
+          role: 'agent',
+          coder: session.coder,
+          toolName: `subagent:${role}`,
+          proofBlake3: merged.blake3,
+          content: merged.markdown,
+          toolCalls: [mkToolCall(`subagent_${role}`, subTask.slice(0, 120), 'ok', 12, `child=${child.id}`)],
+        });
+        saveRemoteBridgeState(bridgeState);
+        broadcastSessions();
+        return { forwardedToDaemon: false, session, childSession: child, message: sysMsg };
+      }
+    }
+
     // Handle /compact immediately
     if (cleanPrompt === '/compact') {
       const compacted = compactSessionContext(bridgeState, session.id);
@@ -375,6 +473,72 @@ export function attachRemoteBridgeServer(
       });
       broadcastSessions();
       return { forwardedToDaemon: false, session, message: sysMsg };
+    }
+
+    // Save turn snapshot for OpenCode /undo before mutating messages
+    pushSessionUndoSnapshot(session);
+
+    // Handle OpenCode-style direct !shell command execution (DCG + Permission Rules guarded)
+    if (cleanPrompt.startsWith('!') && cleanPrompt.length > 1) {
+      const shellCmd = cleanPrompt.slice(1).trim();
+      const userMsg = appendRemoteSessionMessage(bridgeState, session.id, {
+        role: 'user',
+        coder: session.coder,
+        deviceName: params.deviceName,
+        content: cleanPrompt,
+      });
+      const perm = evaluatePermissionRule(session.permissionRules, `shell:${shellCmd}`, Boolean(session.autoAccept));
+      if (perm.decision === 'deny') {
+        const deniedMsg = appendRemoteSessionMessage(bridgeState, session.id, {
+          role: 'agent',
+          coder: session.coder,
+          toolName: 'shell-permission-guard',
+          durationMs: 1,
+          content: `Команда \`${shellCmd}\` заблокирована матрицей разрешений.\nПричина: ${perm.reason}`,
+          toolCalls: [mkToolCall('shell_exec', shellCmd, 'blocked', 1, perm.reason)],
+        });
+        saveRemoteBridgeState(bridgeState);
+        broadcastSessions();
+        return { forwardedToDaemon: false, session, message: deniedMsg, userMsg };
+      }
+
+      const t0 = Date.now();
+      const ptyRes = await ctx.runSafePty(shellCmd);
+      const dur = Math.max(1, ptyRes.durationMs ?? Date.now() - t0);
+      const ok = ptyRes.allowed && (ptyRes.exitCode ?? 0) === 0;
+      const body = !ptyRes.allowed
+        ? `DCG Sandbox заблокировал команду \`${shellCmd}\`: ${ptyRes.reason || ptyRes.verdict || 'blocked'}`
+        : [
+            `Выполнено \`${shellCmd}\` (код ${ptyRes.exitCode ?? 0} · ${dur} мс)`,
+            ptyRes.stdout?.trim() ? `\`\`\`text\n${ptyRes.stdout.trim().slice(0, 3200)}\n\`\`\`` : '_stdout пуст_',
+            ptyRes.stderr?.trim() ? `**stderr:**\n\`\`\`text\n${ptyRes.stderr.trim().slice(0, 1200)}\n\`\`\`` : '',
+          ]
+            .filter(Boolean)
+            .join('\n\n');
+
+      const toolMsg = appendRemoteSessionMessage(bridgeState, session.id, {
+        role: 'agent',
+        coder: session.coder,
+        toolName: '!shell',
+        durationMs: dur,
+        content: body,
+        toolCalls: [
+          mkToolCall(
+            'shell_exec',
+            shellCmd,
+            !ptyRes.allowed ? 'blocked' : ok ? 'ok' : 'error',
+            dur,
+            (ptyRes.stdout || ptyRes.stderr || ptyRes.reason || '').slice(0, 1600),
+          ),
+        ],
+      });
+      session.status = 'idle';
+      session.totalRunsCount += 1;
+      recordSessionRunMetrics(bridgeState, session.id, { toolCalls: 1, durationMs: dur, tokensSavedEst: 120 });
+      saveRemoteBridgeState(bridgeState);
+      broadcastToClients({ type: 'session:message', sessionId: session.id, status: 'idle', message: toolMsg });
+      broadcastSessions();
+      return { forwardedToDaemon: false, session, message: toolMsg };
     }
 
     // Auto-create checkpoint before non-trivial runs in agent/auto mode
@@ -2578,13 +2742,179 @@ export function attachRemoteBridgeServer(
       worktreeBranch: worktreeBranchPatch,
       spendCapUsd: spendCapUsdPatch,
       subRouterEnabled: typeof req.body?.subRouterEnabled === 'boolean' ? req.body.subRouterEnabled : undefined,
+      pinned: typeof req.body?.pinned === 'boolean' ? req.body.pinned : undefined,
+      archived: typeof req.body?.archived === 'boolean' ? req.body.archived : undefined,
+      autoAccept: typeof req.body?.autoAccept === 'boolean' ? req.body.autoAccept : undefined,
+      permissionRules: Array.isArray(req.body?.permissionRules) ? req.body.permissionRules : undefined,
     });
     if (!updated) {
       res.status(404).json({ error: 'Сессия агента не найдена' });
       return;
     }
+    saveRemoteBridgeState(bridgeState);
     broadcastSessions();
     res.json({ ok: true, session: updated, sessions: bridgeState.sessions });
+  });
+
+  app.post('/api/remote/sessions/:id/undo', (req, res) => {
+    const out = undoSessionTurn(bridgeState, String(req.params.id || ''));
+    if (!out.ok) {
+      res.status(400).json({ error: out.error || 'Не удалось выполнить /undo.' });
+      return;
+    }
+    saveRemoteBridgeState(bridgeState);
+    broadcastSessions();
+    res.json({ ok: true, session: out.session, restoredCount: out.restoredCount, sessions: bridgeState.sessions });
+  });
+
+  app.post('/api/remote/sessions/:id/redo', (req, res) => {
+    const out = redoSessionTurn(bridgeState, String(req.params.id || ''));
+    if (!out.ok) {
+      res.status(400).json({ error: out.error || 'Не удалось выполнить /redo.' });
+      return;
+    }
+    saveRemoteBridgeState(bridgeState);
+    broadcastSessions();
+    res.json({ ok: true, session: out.session, restoredCount: out.restoredCount, sessions: bridgeState.sessions });
+  });
+
+  app.post('/api/remote/sessions/:id/revert-to', (req, res) => {
+    const messageId = String(req.body?.messageId ?? '').trim();
+    const includeMessage = Boolean(req.body?.includeMessage);
+    const out = revertSessionToMessage(bridgeState, String(req.params.id || ''), messageId, includeMessage);
+    if (!out.ok) {
+      res.status(400).json({ error: out.error || 'Не удалось откатить историю.' });
+      return;
+    }
+    saveRemoteBridgeState(bridgeState);
+    broadcastSessions();
+    res.json({ ok: true, session: out.session, removedCount: out.removedCount, sessions: bridgeState.sessions });
+  });
+
+  app.post('/api/remote/sessions/:id/fork-at', (req, res) => {
+    const messageId = String(req.body?.messageId ?? '').trim();
+    const forked = forkSessionAtMessage(bridgeState, String(req.params.id || ''), messageId);
+    if (!forked) {
+      res.status(404).json({ error: 'Сессия не найдена.' });
+      return;
+    }
+    saveRemoteBridgeState(bridgeState);
+    broadcastSessions();
+    res.json({ ok: true, session: forked, sessions: bridgeState.sessions });
+  });
+
+  app.put('/api/remote/sessions/:id/permissions', (req, res) => {
+    const rawRules = Array.isArray(req.body?.rules) ? req.body.rules : null;
+    if (!rawRules) {
+      res.status(400).json({ error: 'Передайте массив rules.' });
+      return;
+    }
+    const cleanRules: SessionPermissionRule[] = (rawRules as unknown[])
+      .filter((r: unknown): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
+      .map((r: Record<string, unknown>, idx: number): SessionPermissionRule => ({
+        id: typeof r.id === 'string' && r.id.trim() ? r.id.trim().slice(0, 48) : `perm-${idx}-${crypto.randomBytes(2).toString('hex')}`,
+        pattern: String(r.pattern ?? '').trim().slice(0, 120),
+        action: (r.action === 'allow' || r.action === 'deny' ? r.action : 'ask') as 'allow' | 'ask' | 'deny',
+        description: typeof r.description === 'string' ? r.description.trim().slice(0, 140) : undefined,
+      }))
+      .filter((r: SessionPermissionRule) => r.pattern.length > 0)
+      .slice(0, 40);
+
+    const updated = updateRemoteSession(bridgeState, String(req.params.id || ''), {
+      permissionRules: cleanRules,
+    });
+    if (!updated) {
+      res.status(404).json({ error: 'Сессия не найдена.' });
+      return;
+    }
+    saveRemoteBridgeState(bridgeState);
+    broadcastSessions();
+    res.json({ ok: true, session: updated, sessions: bridgeState.sessions });
+  });
+
+  app.post('/api/remote/sessions/:id/subagent', async (req, res) => {
+    try {
+      const parent = bridgeState.sessions.find((s) => s.id === String(req.params.id || ''));
+      if (!parent) {
+        res.status(404).json({ error: 'Родительская сессия не найдена.' });
+        return;
+      }
+      const validRoles: SubagentRole[] = ['explore', 'plan', 'review', 'test', 'security'];
+      const role: SubagentRole = validRoles.includes(req.body?.role) ? req.body.role : 'explore';
+      const task = String(req.body?.task ?? '').trim();
+      const allowedCoders: RemoteCoderKind[] = ['antigravity', 'opencode', 'claude_code', 'cursor', 'codex', 'omnicoder'];
+      const coderOverride = allowedCoders.includes(req.body?.coder) ? (req.body.coder as RemoteCoderKind) : undefined;
+
+      const spec = buildSubagentSpec(parent, role, task, coderOverride);
+      const child = createRemoteSession(bridgeState, {
+        title: spec.title,
+        coder: spec.coder,
+        model: spec.model,
+        executionMode: spec.executionMode,
+        parentSessionId: spec.parentSessionId,
+        subagentRole: spec.subagentRole,
+      });
+      updateRemoteSession(bridgeState, child.id, {
+        customRules: spec.customRules,
+        pinnedSkills: spec.pinnedSkills,
+        pinnedMcps: spec.pinnedMcps,
+      });
+      saveRemoteBridgeState(bridgeState);
+      broadcastSessions();
+
+      if (req.body?.autoRun !== false) {
+        await executeRemoteSessionPrompt({
+          sessionId: child.id,
+          prompt: spec.prompt,
+          deviceName: `Subagent(${role})`,
+        });
+      }
+
+      ctx.broadcastFleetEvent({
+        level: 'ok',
+        step: 'subagent-spawn',
+        message: `Запущен субагент [${role}] для «${parent.title.slice(0, 36)}»: ${task.slice(0, 52)}`,
+      });
+      res.json({ ok: true, subagent: child, sessions: bridgeState.sessions });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/remote/sessions/:id/merge-subagent', (req, res) => {
+    const parent = bridgeState.sessions.find((s) => s.id === String(req.params.id || ''));
+    const childId = String(req.body?.childSessionId ?? '').trim();
+    const child = bridgeState.sessions.find((s) => s.id === childId);
+    if (!parent || !child) {
+      res.status(404).json({ error: 'Родительская или дочерняя сессия не найдена.' });
+      return;
+    }
+    const merged = buildSubagentMergeSummary(child);
+    pushSessionUndoSnapshot(parent);
+    const msg = appendRemoteSessionMessage(bridgeState, parent.id, {
+      role: 'agent',
+      coder: parent.coder,
+      toolName: `subagent-merge:${child.subagentRole || 'task'}`,
+      proofBlake3: merged.blake3,
+      content: merged.markdown,
+      toolCalls: [
+        mkToolCall(
+          'subagent_merge',
+          child.id,
+          'ok',
+          4,
+          `Слит отчёт субагента «${child.title}» (скрыто секретов: ${merged.redactedSecrets})`,
+        ),
+      ],
+    });
+    saveRemoteBridgeState(bridgeState);
+    broadcastSessions();
+    res.json({
+      ok: true,
+      message: msg,
+      redactedSecrets: merged.redactedSecrets,
+      sessions: bridgeState.sessions,
+    });
   });
 
   app.post('/api/remote/sessions/:id/fork', (req, res) => {
@@ -4147,6 +4477,559 @@ export function attachRemoteBridgeServer(
         pinnedMcpsCount: seed.pinnedMcps.length,
         todosCount: seed.todoTitles.length,
       });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // --- Real Background Watchers & Autonomous Triggers (.omni/watchers.json) ---
+  const watchersState = loadWatchersState(ctx.workspaceRoot);
+  const activeWatcherRuns = new Set<string>();
+
+  const runWatcherWithContext = async (watcherId: string) => {
+    if (activeWatcherRuns.has(watcherId)) {
+      throw new Error('Этот наблюдатель уже выполняется.');
+    }
+    activeWatcherRuns.add(watcherId);
+    try {
+      const run = await runWatcherRule(watchersState, watcherId, {
+        workspaceRoot: ctx.workspaceRoot,
+        omniRoute: ctx.getOmniRouteState?.(),
+        dispatchToSession: async (sessionId, prompt, watcherName) => {
+          const target =
+            bridgeState.sessions.find((s) => s.id === sessionId) ??
+            bridgeState.sessions[0] ??
+            null;
+          if (!target) return null;
+          await executeRemoteSessionPrompt({
+            sessionId: target.id,
+            prompt,
+            deviceName: `Watcher · ${watcherName}`,
+          });
+          return target.id;
+        },
+      });
+      saveWatchersState(ctx.workspaceRoot, watchersState);
+      ctx.broadcastFleetEvent({
+        level: run.status === 'ok' ? 'ok' : 'warn',
+        step: 'watcher-run',
+        message: `Watcher «${run.watcherName}» [${run.status.toUpperCase()}]: ${run.summary} (${run.durationMs} мс)`,
+      });
+      return run;
+    } finally {
+      activeWatcherRuns.delete(watcherId);
+    }
+  };
+
+  // Background interval scheduler for enabled watchers (30s tick, unref'd so Node exits cleanly)
+  const watcherSchedulerTimer = setInterval(() => {
+    if (!watchersState.schedulerEnabled) return;
+    watchersState.lastSchedulerTickAt = new Date().toISOString();
+    const due = findDueWatchers(watchersState);
+    if (due.length === 0) return;
+    void (async () => {
+      for (const rule of due) {
+        if (activeWatcherRuns.has(rule.id)) continue;
+        try {
+          await runWatcherWithContext(rule.id);
+        } catch {
+          // Recorded in watcher state or skipped due to overlap
+        }
+      }
+    })();
+  }, 30_000);
+  watcherSchedulerTimer.unref();
+
+  app.get('/api/watchers', (_req, res) => {
+    res.json({
+      ok: true,
+      schedulerEnabled: watchersState.schedulerEnabled,
+      lastSchedulerTickAt: watchersState.lastSchedulerTickAt,
+      watchers: watchersState.watchers,
+      recentRuns: watchersState.recentRuns,
+    });
+  });
+
+  app.post('/api/watchers/scheduler', (req, res) => {
+    const enabled = Boolean(req.body?.enabled);
+    watchersState.schedulerEnabled = enabled;
+    watchersState.lastSchedulerTickAt = new Date().toISOString();
+    saveWatchersState(ctx.workspaceRoot, watchersState);
+    ctx.broadcastFleetEvent({
+      level: 'info',
+      step: 'watcher-scheduler',
+      message: `Фоновый авто-цикл наблюдателей ${enabled ? 'ВКЛЮЧЁН (тик 30 с)' : 'ОСТАНОВЛЕН'}`,
+    });
+    res.json({
+      ok: true,
+      schedulerEnabled: watchersState.schedulerEnabled,
+      lastSchedulerTickAt: watchersState.lastSchedulerTickAt,
+      watchers: watchersState.watchers,
+    });
+  });
+
+  app.post('/api/watchers/run-due', async (req, res) => {
+    const onlyDue = Boolean(req.body?.onlyDue);
+    const targets = onlyDue
+      ? findDueWatchers(watchersState)
+      : watchersState.watchers.filter((w) => w.enabled);
+    const runs = [];
+    for (const rule of targets.slice(0, 8)) {
+      if (activeWatcherRuns.has(rule.id)) continue;
+      try {
+        const r = await runWatcherWithContext(rule.id);
+        runs.push(r);
+      } catch {
+        // skip busy watcher
+      }
+    }
+    watchersState.lastSchedulerTickAt = new Date().toISOString();
+    saveWatchersState(ctx.workspaceRoot, watchersState);
+    res.json({
+      ok: true,
+      ranCount: runs.length,
+      runs,
+      schedulerEnabled: watchersState.schedulerEnabled,
+      lastSchedulerTickAt: watchersState.lastSchedulerTickAt,
+      watchers: watchersState.watchers,
+      recentRuns: watchersState.recentRuns,
+    });
+  });
+
+  app.post('/api/watchers', (req, res) => {
+    try {
+      const rule = createWatcherRule(watchersState, {
+        name: String(req.body?.name ?? ''),
+        kind: String(req.body?.kind ?? 'gitleaks_scan') as WatcherCheckKind,
+        targetPath: typeof req.body?.targetPath === 'string' ? req.body.targetPath : '.',
+        commandOrPrompt: typeof req.body?.commandOrPrompt === 'string' ? req.body.commandOrPrompt : undefined,
+        intervalMinutes: Number(req.body?.intervalMinutes ?? 15),
+        enabled: req.body?.enabled !== false,
+        autoDispatchOnAlert: Boolean(req.body?.autoDispatchOnAlert),
+        targetSessionId: typeof req.body?.targetSessionId === 'string' ? req.body.targetSessionId : undefined,
+      });
+      saveWatchersState(ctx.workspaceRoot, watchersState);
+      res.json({
+        ok: true,
+        watcher: rule,
+        watchers: watchersState.watchers,
+        recentRuns: watchersState.recentRuns,
+      });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.patch('/api/watchers/:id', (req, res) => {
+    const updated = updateWatcherRule(watchersState, req.params.id, {
+      name: typeof req.body?.name === 'string' ? req.body.name : undefined,
+      enabled: typeof req.body?.enabled === 'boolean' ? req.body.enabled : undefined,
+      autoDispatchOnAlert:
+        typeof req.body?.autoDispatchOnAlert === 'boolean' ? req.body.autoDispatchOnAlert : undefined,
+      intervalMinutes:
+        req.body?.intervalMinutes !== undefined ? Number(req.body.intervalMinutes) : undefined,
+      targetPath: typeof req.body?.targetPath === 'string' ? req.body.targetPath : undefined,
+      commandOrPrompt: typeof req.body?.commandOrPrompt === 'string' ? req.body.commandOrPrompt : undefined,
+      targetSessionId: typeof req.body?.targetSessionId === 'string' ? req.body.targetSessionId : undefined,
+    });
+    if (!updated) {
+      res.status(404).json({ error: 'Наблюдатель не найден.' });
+      return;
+    }
+    saveWatchersState(ctx.workspaceRoot, watchersState);
+    res.json({ ok: true, watcher: updated, watchers: watchersState.watchers });
+  });
+
+  app.delete('/api/watchers/:id', (req, res) => {
+    const removed = deleteWatcherRule(watchersState, req.params.id);
+    if (!removed) {
+      res.status(404).json({ error: 'Наблюдатель не найден.' });
+      return;
+    }
+    saveWatchersState(ctx.workspaceRoot, watchersState);
+    res.json({ ok: true, watchers: watchersState.watchers });
+  });
+
+  app.post('/api/watchers/:id/run', async (req, res) => {
+    try {
+      const run = await runWatcherWithContext(req.params.id);
+      res.json({
+        ok: true,
+        run,
+        watchers: watchersState.watchers,
+        recentRuns: watchersState.recentRuns,
+      });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // --- Live Agent Session -> OmniDistill Golden Trace Harvester ---
+  app.post('/api/distill/harvest-session', (req, res) => {
+    try {
+      const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim() : '';
+      const privacyScope = ctx.getAppState().privacyScope;
+      const targets = sessionId
+        ? bridgeState.sessions.filter((s) => s.id === sessionId)
+        : bridgeState.sessions.slice(0, 6);
+
+      if (sessionId && targets.length === 0) {
+        res.status(404).json({ error: 'Сессия агента не найдена.' });
+        return;
+      }
+
+      const harvested: DistillTraceRecord[] = [];
+      let totalRedacted = 0;
+
+      for (const sess of targets) {
+        if (harvested.length >= 3) break;
+        const result = harvestSessionToDistillTrace(sess, privacyScope);
+        if (!result) continue;
+        ctx.addDistillTrace?.(result.record);
+        harvested.push(result.record);
+        totalRedacted += result.redactedSecrets;
+      }
+
+      if (harvested.length === 0) {
+        res.status(400).json({
+          error: 'В выбранных сессиях пока нет завершённых ответов агента для сохранения в OmniDistill.',
+        });
+        return;
+      }
+
+      ctx.broadcastFleetEvent({
+        level: 'ok',
+        step: 'distill-harvest',
+        message: `В OmniDistill перенесено ${harvested.length} трасс из живых сессий (санитайзер скрыл секретов: ${totalRedacted})`,
+      });
+
+      res.json({
+        ok: true,
+        harvestedCount: harvested.length,
+        redactedSecrets: totalRedacted,
+        records: harvested,
+      });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // --- Multi-Session Broadcast Command (1-to-Many) ---
+  app.post('/api/agents/broadcast', async (req, res) => {
+    try {
+      const prompt = String(req.body?.prompt ?? '').trim();
+      if (!prompt) {
+        res.status(400).json({ error: 'Укажите команду или задачу для рассылки агентам.' });
+        return;
+      }
+      const requestedIds: string[] = Array.isArray(req.body?.sessionIds)
+        ? req.body.sessionIds.filter((x: unknown): x is string => typeof x === 'string' && x.trim().length > 0)
+        : [];
+      const uniqueIds = Array.from(new Set(requestedIds)).slice(0, 6);
+      const targets =
+        uniqueIds.length > 0
+          ? bridgeState.sessions.filter((s) => uniqueIds.includes(s.id))
+          : bridgeState.sessions.slice(0, 4);
+
+      if (targets.length === 0) {
+        res.status(400).json({ error: 'Выберите хотя бы одну активную сессию агента.' });
+        return;
+      }
+
+      const broadcastId = `bcast-${crypto.randomBytes(3).toString('hex')}`;
+      const results = await Promise.all(
+        targets.map(async (sess) => {
+          const t0 = Date.now();
+          try {
+            await executeRemoteSessionPrompt({
+              sessionId: sess.id,
+              prompt,
+              deviceName: `Broadcast ${broadcastId}`,
+            });
+            const refreshed = bridgeState.sessions.find((s) => s.id === sess.id);
+            const lastAgentMsg = [...(refreshed?.messages ?? [])].reverse().find((m) => m.role === 'agent');
+            return {
+              sessionId: sess.id,
+              title: sess.title,
+              coder: sess.coder,
+              ok: true,
+              durationMs: Math.max(1, Date.now() - t0),
+              preview: (lastAgentMsg?.content || 'Выполнено').slice(0, 220),
+            };
+          } catch (err) {
+            return {
+              sessionId: sess.id,
+              title: sess.title,
+              coder: sess.coder,
+              ok: false,
+              durationMs: Math.max(1, Date.now() - t0),
+              preview: '',
+              error: (err as Error).message,
+            };
+          }
+        }),
+      );
+
+      const okCount = results.filter((r) => r.ok).length;
+      ctx.broadcastFleetEvent({
+        level: okCount === results.length ? 'ok' : 'warn',
+        step: 'agent-broadcast',
+        message: `Broadcast «${prompt.slice(0, 48)}»: успешно ${okCount}/${results.length} сессий`,
+      });
+      broadcastSessions();
+      res.json({
+        ok: true,
+        broadcastId,
+        prompt,
+        okCount,
+        total: results.length,
+        results,
+        sessions: bridgeState.sessions,
+      });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // --- Portable Session Export & Import (Secret-Scrubbed JSON Snapshot) ---
+  app.get('/api/remote/sessions/:id/export', (req, res) => {
+    const sess = bridgeState.sessions.find((s) => s.id === req.params.id);
+    if (!sess) {
+      res.status(404).json({ error: 'Сессия не найдена.' });
+      return;
+    }
+    const snapshot = exportSessionSnapshot(sess);
+    res.json({ ok: true, snapshot });
+  });
+
+  app.post('/api/remote/sessions/import', (req, res) => {
+    try {
+      const rawSnapshot = req.body?.snapshot ?? req.body;
+      const parsed = parseSessionSnapshot(rawSnapshot);
+      const created = createRemoteSession(bridgeState, {
+        title: parsed.title,
+        coder: parsed.coder,
+        model: parsed.model,
+        executionMode: parsed.executionMode,
+        reasoningEffort: parsed.reasoningEffort,
+        permissionPolicy: parsed.permissionPolicy,
+      });
+      updateRemoteSession(bridgeState, created.id, {
+        customRules: parsed.customRules,
+        pinnedSkills: parsed.pinnedSkills,
+        pinnedMcps: parsed.pinnedMcps,
+      });
+      if (parsed.todos.length > 0) {
+        setSessionTodos(
+          bridgeState,
+          created.id,
+          parsed.todos.map((t, idx) => ({
+            id: `todo-imp-${idx + 1}-${crypto.randomBytes(2).toString('hex')}`,
+            title: t.title,
+            status: t.status,
+            detail: t.detail,
+          })),
+        );
+      }
+      for (const m of parsed.messages) {
+        appendRemoteSessionMessage(bridgeState, created.id, {
+          role: m.role,
+          coder: parsed.coder,
+          content: m.content,
+          deviceName: 'Snapshot Import',
+        });
+      }
+      saveRemoteBridgeState(bridgeState);
+      broadcastSessions();
+      ctx.broadcastFleetEvent({
+        level: 'ok',
+        step: 'session-import',
+        message: `Импортирована сессия «${created.title}» (${created.coder}, сообщений: ${parsed.messages.length})`,
+      });
+      res.json({ ok: true, session: created, sessions: bridgeState.sessions });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // --- Fleet Worker -> Live Agent Session Bridge ---
+  app.post('/api/agents/from-worker', async (req, res) => {
+    try {
+      const workerId = typeof req.body?.workerId === 'string' ? req.body.workerId.trim() : '';
+      const appState = ctx.getAppState();
+      let workerPayload: FleetWorkerLike | null = null;
+
+      if (workerId) {
+        const found = appState.workers.find((w) => String(w.id ?? '') === workerId);
+        if (!found) {
+          res.status(404).json({ error: `Воркер ${workerId} не найден.` });
+          return;
+        }
+        const proj = appState.projects.find((p) => p.id === String(found.projectId ?? ''));
+        workerPayload = {
+          id: String(found.id),
+          taskTitle: String(found.taskTitle ?? found.title ?? found.id),
+          coder: String(found.coder ?? 'omnicoder'),
+          modelId: String(found.modelId ?? proj?.defaultModel ?? 'claude-sonnet-4'),
+          phase: typeof found.phase === 'string' ? found.phase : undefined,
+          topology: typeof found.topology === 'string' ? found.topology : undefined,
+          branch: typeof found.branch === 'string' ? found.branch : undefined,
+          projectName: proj?.name,
+          projectRoot: proj?.repoPath || '.',
+          executionReport:
+            found.executionReport && typeof found.executionReport === 'object'
+              ? (found.executionReport as FleetWorkerLike['executionReport'])
+              : undefined,
+        };
+      } else {
+        const taskTitle = String(req.body?.taskTitle ?? '').trim();
+        if (!taskTitle) {
+          res.status(400).json({ error: 'Укажите workerId или текст задачи (taskTitle).' });
+          return;
+        }
+        workerPayload = {
+          id: `fleet-${crypto.randomBytes(2).toString('hex')}`,
+          taskTitle,
+          coder: String(req.body?.coder ?? 'omnicoder'),
+          modelId: String(req.body?.modelId ?? 'claude-sonnet-4'),
+          phase: typeof req.body?.phase === 'string' ? req.body.phase : 'Implement',
+          topology: typeof req.body?.topology === 'string' ? req.body.topology : 'Parallel Worktree',
+          projectName: typeof req.body?.projectName === 'string' ? req.body.projectName : undefined,
+          projectRoot: typeof req.body?.projectRoot === 'string' ? req.body.projectRoot : '.',
+        };
+      }
+
+      const seed = buildWorkerSessionSeed(workerPayload);
+      const session = createRemoteSession(bridgeState, {
+        title: seed.title,
+        coder: seed.coder,
+        model: seed.model,
+        executionMode: seed.executionMode,
+      });
+      updateRemoteSession(bridgeState, session.id, {
+        customRules: seed.customRules,
+      });
+
+      for (const relPath of seed.contextFiles) {
+        const abs = path.resolve(ctx.workspaceRoot, relPath);
+        if (abs.startsWith(ctx.workspaceRoot) && fs.existsSync(abs) && fs.statSync(abs).isFile()) {
+          const content = fs.readFileSync(abs, 'utf8');
+          attachContextFile(bridgeState, session.id, {
+            path: relPath,
+            bytes: Buffer.byteLength(content, 'utf8'),
+            lines: content.split(/\r?\n/).length,
+          });
+        }
+      }
+
+      appendRemoteSessionMessage(bridgeState, session.id, {
+        role: 'system',
+        coder: session.coder,
+        content: `${seed.customRules}\n\nГотовый стартовый промпт воркера:\n${seed.initialPrompt}`,
+        deviceName: 'Fleet Bridge',
+      });
+
+      saveRemoteBridgeState(bridgeState);
+      broadcastSessions();
+
+      if (req.body?.autoRun === true) {
+        await executeRemoteSessionPrompt({
+          sessionId: session.id,
+          prompt: seed.initialPrompt,
+          deviceName: 'Fleet Bridge',
+        });
+      }
+
+      ctx.broadcastFleetEvent({
+        level: 'ok',
+        step: 'worker-to-session',
+        workerId: workerId || undefined,
+        message: `Воркер «${workerPayload.taskTitle.slice(0, 48)}» открыт в живой сессии ${session.id} (${session.coder})`,
+      });
+
+      res.json({ ok: true, session, sessions: bridgeState.sessions });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // --- Loopback-Only Local LLM Runtime Auto-Probe & 1-Click Register ---
+  app.get('/api/coders/local-llms', async (_req, res) => {
+    try {
+      const report = await probeLocalLlmRuntimes();
+      res.json({ ok: true, ...report });
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/coders/local-llms/register', (req, res) => {
+    try {
+      const id = String(req.body?.id ?? '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+      const name = String(req.body?.name ?? '').trim().slice(0, 80);
+      const baseUrl = String(req.body?.baseUrl ?? '').trim();
+      const format = req.body?.format === 'ollama_chat' ? 'ollama_chat' : 'openai_chat';
+      const models: string[] = Array.isArray(req.body?.models)
+        ? req.body.models.filter((m: unknown): m is string => typeof m === 'string' && m.trim().length > 0).slice(0, 20)
+        : [];
+      if (!id || !name || !baseUrl) {
+        res.status(400).json({ error: 'Укажите id, name и loopback baseUrl.' });
+        return;
+      }
+      const parsed = new URL(baseUrl);
+      if (parsed.hostname !== '127.0.0.1' && parsed.hostname !== 'localhost' && parsed.hostname !== '::1') {
+        res.status(400).json({ error: 'Авторегистрация локального рантайма разрешена только для 127.0.0.1 / localhost.' });
+        return;
+      }
+
+      const appState = ctx.getAppState();
+      if (Array.isArray(appState.llmProviders)) {
+        const existingIdx = appState.llmProviders.findIndex((p) => p.id === id);
+        const profile: LlmProviderProfile = {
+          id,
+          name,
+          format,
+          baseUrl: baseUrl.replace(/\/+$/, ''),
+          envKey: 'LOCAL_NO_KEY',
+          isLocal: true,
+          enabled: true,
+          description: `Автообнаружен на ${baseUrl}`,
+          lastTestStatus: 'ok',
+        };
+        if (existingIdx >= 0) {
+          appState.llmProviders[existingIdx] = { ...appState.llmProviders[existingIdx], ...profile };
+        } else {
+          appState.llmProviders.unshift(profile);
+        }
+      }
+
+      let addedModels = 0;
+      if (Array.isArray(appState.llmModels)) {
+        for (const modelId of models) {
+          const entryId = `${id}-${modelId.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+          if (!appState.llmModels.some((m) => m.id === entryId)) {
+            appState.llmModels.unshift({
+              id: entryId,
+              providerId: id,
+              modelId,
+              displayName: `${name}: ${modelId}`,
+              family: 'custom',
+              contextWindow: 32768,
+              maxOutputTokens: 8192,
+              supportsThinking: false,
+              supportsTools: true,
+              supportsVision: false,
+              roles: ['local_tier0', 'fast'],
+              targetCoders: ['all'],
+              enabled: true,
+            });
+            addedModels += 1;
+          }
+        }
+      }
+
+      ctx.saveAppState();
+      res.json({ ok: true, providerId: id, addedModels });
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
     }

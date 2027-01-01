@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Blocks, Command, Search, Sparkles, Terminal, X } from 'lucide-react';
-import type { OmniAppState } from '../api/client';
+import { ArrowRight, Blocks, Bot, Command, Search, Sparkles, Terminal, X, Zap } from 'lucide-react';
+import { apiGet, apiPost, type OmniAppState } from '../api/client';
 
 export interface CommandPaletteAction {
   id: string;
@@ -8,7 +8,21 @@ export interface CommandPaletteAction {
   title: string;
   subtitle: string;
   keywords: string;
-  onExecute: () => void;
+  keepOpen?: boolean;
+  onExecute: () => void | Promise<void>;
+}
+
+interface LiveSessionLite {
+  id: string;
+  title: string;
+  coder: string;
+  executionMode: string;
+  status: string;
+  pinned?: boolean;
+  archived?: boolean;
+  parentSessionId?: string | null;
+  subagentRole?: string | null;
+  autoAccept?: boolean;
 }
 
 interface Props {
@@ -17,8 +31,11 @@ interface Props {
   state: OmniAppState | null;
   navItems: Array<{ id: string; label: string; breadcrumb: string }>;
   onNavigateTab: (tab: string) => void;
+  onOpenAgentsTab?: (sessionId?: string) => void;
+  onOpenMobileClient?: (persona: 'antigravity_mobile' | 'opencode_mobile') => void;
   onOpenOrchestratorWithPrompt: (prompt: string) => void;
   onOpenDiskInspector?: (dir?: string) => void;
+  onRefreshState?: () => Promise<void>;
   onToggleTheme: () => void;
 }
 
@@ -28,24 +45,221 @@ export const GlobalCommandPalette: React.FC<Props> = ({
   state,
   navItems,
   onNavigateTab,
+  onOpenAgentsTab,
+  onOpenMobileClient,
   onOpenOrchestratorWithPrompt,
   onOpenDiskInspector,
+  onRefreshState,
   onToggleTheme,
 }) => {
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
+  const [liveSessions, setLiveSessions] = useState<LiveSessionLite[]>([]);
+  const [actionStatus, setActionStatus] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (open) {
       setQuery('');
       setActiveIdx(0);
+      setActionStatus(null);
       setTimeout(() => inputRef.current?.focus(), 20);
+      void apiGet<{ sessions?: LiveSessionLite[] }>('/api/remote/sessions')
+        .then((res) => {
+          if (Array.isArray(res.sessions)) setLiveSessions(res.sessions.slice(0, 8));
+        })
+        .catch(() => {
+          // ignore transient fetch errors
+        });
     }
   }, [open]);
 
   const actions = useMemo<CommandPaletteAction[]>(() => {
     const items: CommandPaletteAction[] = [];
+
+    // 0. Live 1-Click Operational Commands
+    items.push(
+      {
+        id: 'op-sync-6-coders',
+        group: 'Операции (1 клик)',
+        title: 'Синхронизировать все 6 кодеров с OmniRoute',
+        subtitle: 'Обновить конфиги Claude Code, Codex, OpenCode, Cursor, Antigravity и OmniCoder',
+        keywords: 'sync coders синхронизация кодеров omniroute claude codex cursor opencode',
+        keepOpen: true,
+        onExecute: async () => {
+          setActionStatus('Синхронизация 6 кодеров…');
+          try {
+            const res = await apiPost<{ syncedCount: number; total: number }>('/api/coders/sync-all', {
+              useOmniRoute: true,
+              omniRouteCombo: state?.omniRoute?.config.defaultCombo || 'omniroute/auto',
+            });
+            setActionStatus(`Синхронизировано кодеров: ${res.syncedCount}/${res.total || 6}.`);
+          } catch (err) {
+            setActionStatus(`Ошибка: ${(err as Error).message}`);
+          }
+        },
+      },
+      {
+        id: 'op-run-gitleaks-watcher',
+        group: 'Операции (1 клик)',
+        title: 'Запустить фоновый наблюдатель GitLeaks Secret Guard',
+        subtitle: 'Проверить src/ на утечки секретов и сохранить BLAKE3-квитанцию',
+        keywords: 'watcher gitleaks секреты аудит наблюдатель проверка',
+        keepOpen: true,
+        onExecute: async () => {
+          setActionStatus('Запуск GitLeaks Watcher…');
+          try {
+            const res = await apiPost<{ run: { status: string; summary: string; durationMs: number } }>(
+              '/api/watchers/watch-gitleaks-src/run',
+              {},
+            );
+            setActionStatus(`[${res.run.status.toUpperCase()}] ${res.run.summary} (${res.run.durationMs} мс)`);
+          } catch (err) {
+            setActionStatus(`Ошибка: ${(err as Error).message}`);
+          }
+        },
+      },
+      {
+        id: 'op-harvest-distill',
+        group: 'Операции (1 клик)',
+        title: 'Импортировать трассы живых сессий в OmniDistill',
+        subtitle: 'Извлечь проверенные пары запрос-ответ с санитизацией секретов',
+        keywords: 'distill harvest trace трассы обучение лора lora',
+        keepOpen: true,
+        onExecute: async () => {
+          setActionStatus('Сбор трасс из активных сессий…');
+          try {
+            const res = await apiPost<{ harvestedCount: number; redactedSecrets: number }>(
+              '/api/distill/harvest-session',
+              {},
+            );
+            await onRefreshState?.();
+            setActionStatus(`Сохранено трасс: ${res.harvestedCount} (скрыто секретов: ${res.redactedSecrets}).`);
+          } catch (err) {
+            setActionStatus(`OmniDistill: ${(err as Error).message}`);
+          }
+        },
+      },
+      {
+        id: 'op-omniroute-failover',
+        group: 'Операции (1 клик)',
+        title: 'Тест 429 Failover (OmniRoute Super-Router)',
+        subtitle: 'Проверить автоматическое переключение провайдера и RTK-сжатие',
+        keywords: 'omniroute failover 429 router шлюз тест баланс провайдер',
+        keepOpen: true,
+        onExecute: async () => {
+          setActionStatus('Проверка OmniRoute 429 Failover…');
+          try {
+            const combo = state?.omniRoute?.config.defaultCombo || 'omniroute/auto';
+            const res = await apiPost<{
+              ok: boolean;
+              completion?: {
+                omniroute?: {
+                  providerName?: string;
+                  failoverTriggered?: boolean;
+                  rtkSavedPct?: number;
+                  attempts?: Array<{ ok: boolean; latencyMs: number }>;
+                };
+              };
+            }>('/api/omniroute/chat-test', {
+              model: combo,
+              prompt: 'Тест автоматического 429 Failover и RTK-сжатия из Ctrl+K',
+              dryRunOnly: true,
+              simulateFirst429: true,
+            });
+            const meta = res.completion?.omniroute;
+            await onRefreshState?.();
+            setActionStatus(
+              `OmniRoute OK · ${meta?.providerName || combo} · failover=${meta?.failoverTriggered ? 'да' : 'нет'} · попыток: ${meta?.attempts?.length ?? 1} · RTK -${meta?.rtkSavedPct ?? 0}%`,
+            );
+          } catch (err) {
+            setActionStatus(`Ошибка OmniRoute: ${(err as Error).message}`);
+          }
+        },
+      },
+      {
+        id: 'op-spawn-explore-subagent',
+        group: 'Операции (1 клик)',
+        title: 'Запустить субагента-разведчика (Explore) в активной сессии',
+        subtitle: 'Асинхронный поиск /rg blake3 с возможностью слияния результата в родителя',
+        keywords: 'subagent субагент explore разведчик rg поиск opencode',
+        keepOpen: true,
+        onExecute: async () => {
+          const target = liveSessions.find((s) => !s.archived && !s.parentSessionId) ?? liveSessions[0];
+          if (!target) {
+            setActionStatus('Нет активной сессии для запуска субагента.');
+            return;
+          }
+          setActionStatus(`Запуск субагента Explore для «${target.title}»…`);
+          try {
+            const res = await apiPost<{ subagent: { id: string; title: string } }>(
+              `/api/remote/sessions/${encodeURIComponent(target.id)}/subagent`,
+              { role: 'explore', task: '/rg blake3', autoRun: true },
+            );
+            setActionStatus(`Субагент запущен: ${res.subagent.title}`);
+          } catch (err) {
+            setActionStatus(`Ошибка субагента: ${(err as Error).message}`);
+          }
+        },
+      },
+      {
+        id: 'op-new-session-claude',
+        group: 'Операции (1 клик)',
+        title: 'Создать новую сессию агента (Claude Code)',
+        subtitle: 'Открыть свежий тред с матрицей разрешений и чекпоинтами',
+        keywords: 'new session новая сессия claude code агент создать',
+        onExecute: async () => {
+          try {
+            const res = await apiPost<{ session: { id: string } }>('/api/remote/sessions', {
+              coder: 'claude_code',
+              persona: 'antigravity_mobile',
+            });
+            if (onOpenAgentsTab) onOpenAgentsTab(res.session.id);
+            else onNavigateTab('agents');
+          } catch {
+            onNavigateTab('agents');
+          }
+        },
+      },
+      ...(onOpenMobileClient
+        ? [
+            {
+              id: 'op-mobile-antigravity',
+              group: 'Мобильный клиент',
+              title: 'Открыть Omni Antigravity Mobile (полноэкранный режим)',
+              subtitle: 'Смартфон-клиент: голос, Auto-Accept, !shell, субагенты и HITL',
+              keywords: 'mobile antigravity телефон мобильный клиент pwa',
+              onExecute: () => onOpenMobileClient('antigravity_mobile'),
+            },
+            {
+              id: 'op-mobile-opencode',
+              group: 'Мобильный клиент',
+              title: 'Открыть Omni OpenCode Mobile (полноэкранный режим)',
+              subtitle: 'Терминальный мобильный режим с PTY, Diff и матрицей разрешений',
+              keywords: 'mobile opencode терминал мобильный клиент pwa',
+              onExecute: () => onOpenMobileClient('opencode_mobile'),
+            },
+          ]
+        : []),
+    );
+
+    // 0.5 Live Agent Sessions (pinned first, non-archived prioritized)
+    const sortedSessions = [...liveSessions]
+      .filter((s) => !s.archived)
+      .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
+    for (const sess of sortedSessions) {
+      items.push({
+        id: `session-${sess.id}`,
+        group: 'Сессии агентов',
+        title: `${sess.pinned ? '★ ' : ''}${sess.parentSessionId ? `[sub:${sess.subagentRole || 'task'}] ` : ''}${sess.title}`,
+        subtitle: `${sess.coder} · ${sess.executionMode.toUpperCase()} · ${sess.status}${sess.autoAccept ? ' · Auto-Accept' : ''}`,
+        keywords: `session сессия агент ${sess.title} ${sess.coder} ${sess.executionMode} ${sess.subagentRole || ''}`,
+        onExecute: () => {
+          if (onOpenAgentsTab) onOpenAgentsTab(sess.id);
+          else onNavigateTab('agents');
+        },
+      });
+    }
 
     // 1. Navigation tabs
     for (const nav of navItems) {
@@ -141,7 +355,7 @@ export const GlobalCommandPalette: React.FC<Props> = ({
     }
 
     return items;
-  }, [navItems, state, onNavigateTab, onOpenOrchestratorWithPrompt, onToggleTheme]);
+  }, [navItems, state, liveSessions, onNavigateTab, onOpenAgentsTab, onOpenMobileClient, onOpenOrchestratorWithPrompt, onOpenDiskInspector, onRefreshState, onToggleTheme]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -161,6 +375,11 @@ export const GlobalCommandPalette: React.FC<Props> = ({
 
   if (!open) return null;
 
+  const executeItem = (target: CommandPaletteAction) => {
+    void target.onExecute();
+    if (!target.keepOpen) onClose();
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -175,7 +394,9 @@ export const GlobalCommandPalette: React.FC<Props> = ({
       e.preventDefault();
       const target = filtered[activeIdx];
       if (target) {
-        target.onExecute();
+        executeItem(target);
+      } else if (query.trim().length > 0) {
+        onOpenOrchestratorWithPrompt(query.trim());
         onClose();
       }
     }
@@ -214,6 +435,12 @@ export const GlobalCommandPalette: React.FC<Props> = ({
           </button>
         </div>
 
+        {actionStatus && (
+          <div className="px-4 py-2 border-b border-slate-200 dark:border-slate-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-xs font-mono text-emerald-800 dark:text-emerald-300">
+            {actionStatus}
+          </div>
+        )}
+
         <div className="max-h-96 overflow-y-auto p-2 space-y-1">
           {filtered.length === 0 ? (
             <div className="p-8 text-center text-xs text-slate-400">
@@ -227,10 +454,7 @@ export const GlobalCommandPalette: React.FC<Props> = ({
                   key={item.id}
                   type="button"
                   onMouseEnter={() => setActiveIdx(idx)}
-                  onClick={() => {
-                    item.onExecute();
-                    onClose();
-                  }}
+                  onClick={() => executeItem(item)}
                   className={`w-full text-left px-3 py-2.5 rounded-lg flex items-center justify-between gap-3 transition-colors ${
                     active
                       ? 'bg-blue-600 text-white'
@@ -239,7 +463,11 @@ export const GlobalCommandPalette: React.FC<Props> = ({
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      {item.group.includes('DAG') ? (
+                      {item.group.includes('Операции') ? (
+                        <Zap className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                      ) : item.group.includes('Сессии') ? (
+                        <Bot className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                      ) : item.group.includes('DAG') ? (
                         <Sparkles className="w-3.5 h-3.5 shrink-0 opacity-80" />
                       ) : item.group.includes('MCP') ? (
                         <Blocks className="w-3.5 h-3.5 shrink-0 opacity-80" />

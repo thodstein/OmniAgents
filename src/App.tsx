@@ -514,8 +514,11 @@ export default function App() {
         state={state}
         navItems={NAV_ITEMS.map(({ id, label, breadcrumb }) => ({ id, label, breadcrumb }))}
         onNavigateTab={handleNavigate}
+        onOpenAgentsTab={handleOpenAgentsTab}
+        onOpenMobileClient={handleOpenMobileClient}
         onOpenOrchestratorWithPrompt={handleOpenOrchestratorWithPrompt}
         onOpenDiskInspector={handleOpenDiskInspector}
+        onRefreshState={fetchState}
         onToggleTheme={() => setDarkMode((d) => !d)}
       />
 
