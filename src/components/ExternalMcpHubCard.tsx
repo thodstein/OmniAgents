@@ -33,9 +33,13 @@ interface ExternalCallResponse {
 }
 
 export const ExternalMcpHubCard: React.FC<ExternalMcpHubCardProps> = ({ servers, onRefresh }) => {
-  const externalServers = servers.filter((s) => s.isExternal && s.endpointUrl);
+  const externalServers = servers.filter((s) => s.isExternal && (s.endpointUrl || s.command));
+  const [transport, setTransport] = useState<'streamable-http' | 'stdio'>('streamable-http');
   const [name, setName] = useState('');
   const [endpointUrl, setEndpointUrl] = useState('');
+  const [stdioCommand, setStdioCommand] = useState('node');
+  const [stdioArgs, setStdioArgs] = useState('scripts/omni-mcp-stdio.mjs');
+  const [stdioCwd, setStdioCwd] = useState('');
   const [authEnvKey, setAuthEnvKey] = useState('');
   const [registerBusy, setRegisterBusy] = useState(false);
   const [probingId, setProbingId] = useState<string | null>(null);
@@ -52,27 +56,42 @@ export const ExternalMcpHubCard: React.FC<ExternalMcpHubCardProps> = ({ servers,
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
-    const url = endpointUrl.trim();
-    if (!url) {
+    if (transport === 'streamable-http' && !endpointUrl.trim()) {
       setErrorMsg('Укажите URL Streamable HTTP MCP-сервера.');
+      return;
+    }
+    if (transport === 'stdio' && !stdioCommand.trim()) {
+      setErrorMsg('Укажите команду запуска для Local stdio MCP.');
       return;
     }
     setRegisterBusy(true);
     setErrorMsg(null);
     setNoticeMsg(null);
     try {
+      const payload =
+        transport === 'stdio'
+          ? {
+              transport: 'stdio',
+              name: name.trim() || undefined,
+              command: stdioCommand.trim(),
+              args: stdioArgs.trim(),
+              cwd: stdioCwd.trim() || undefined,
+              authEnvKey: authEnvKey.trim() || undefined,
+            }
+          : {
+              transport: 'streamable-http',
+              name: name.trim() || undefined,
+              endpointUrl: endpointUrl.trim(),
+              authEnvKey: authEnvKey.trim() || undefined,
+            };
       const res = await apiPost<ExternalProbeResponse & { server: McpServerDefinition }>(
         '/api/mcp/external/register',
-        {
-          name: name.trim() || undefined,
-          endpointUrl: url,
-          authEnvKey: authEnvKey.trim() || undefined,
-        },
+        payload,
       );
       await onRefresh();
       setNoticeMsg(
         res.probe.ok
-          ? `Подключён «${res.server.id}»: найдено ${res.probe.tools.length} инструментов (${res.probe.latencyMs} мс, ${res.probe.protocolVersion || '2024-11-05'}).`
+          ? `Подключён «${res.server.id}» (${transport}): найдено ${res.probe.tools.length} инструментов (${res.probe.latencyMs} мс, ${res.probe.protocolVersion || '2024-11-05'}).`
           : `Сервер сохранён, но handshake не прошёл: ${res.probe.error}`,
       );
       if (res.probe.ok) {
@@ -80,7 +99,7 @@ export const ExternalMcpHubCard: React.FC<ExternalMcpHubCardProps> = ({ servers,
         if (res.probe.tools[0]?.name) setCallToolName(res.probe.tools[0].name);
       }
       setName('');
-      setEndpointUrl('');
+      if (transport === 'streamable-http') setEndpointUrl('');
       setAuthEnvKey('');
     } catch (err) {
       setErrorMsg((err as Error).message);
@@ -165,6 +184,14 @@ export const ExternalMcpHubCard: React.FC<ExternalMcpHubCardProps> = ({ servers,
   };
 
   const fillSelfTest = () => {
+    if (transport === 'stdio') {
+      setName('omni-local-stdio');
+      setStdioCommand('node');
+      setStdioArgs('scripts/omni-mcp-stdio.mjs');
+      setStdioCwd('');
+      setAuthEnvKey('');
+      return;
+    }
     const base = typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:3000';
     setName('omni-self-mcp');
     setEndpointUrl(`${base}/api/mcp/rpc`);
@@ -178,21 +205,47 @@ export const ExternalMcpHubCard: React.FC<ExternalMcpHubCardProps> = ({ servers,
           <Globe className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
           <div>
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Внешние MCP-серверы (Live Streamable HTTP Hub)
+              Внешние MCP-серверы (Streamable HTTP и Local stdio Hub)
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Подключите любой реальный Streamable HTTP MCP-сервер: живой handshake <span className="font-mono">initialize</span>, автообнаружение инструментов и прямой <span className="font-mono">tools/call</span>.
+              Подключите любой внешний HTTP MCP или локальный <span className="font-mono">stdio</span> процесс (DCG Guard): живой handshake <span className="font-mono">initialize</span>, автообнаружение и прямой <span className="font-mono">tools/call</span>.
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={fillSelfTest}
-          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-500"
-        >
-          <Zap className="w-3.5 h-3.5 text-emerald-500" />
-          Подставить /api/mcp/rpc
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex p-0.5 rounded bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs">
+            <button
+              type="button"
+              onClick={() => setTransport('streamable-http')}
+              className={`px-2.5 py-1 rounded font-medium ${
+                transport === 'streamable-http'
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              Streamable HTTP
+            </button>
+            <button
+              type="button"
+              onClick={() => setTransport('stdio')}
+              className={`px-2.5 py-1 rounded font-medium ${
+                transport === 'stdio'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              Local stdio
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={fillSelfTest}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-500"
+          >
+            <Zap className="w-3.5 h-3.5 text-emerald-500" />
+            {transport === 'stdio' ? 'Подставить stdio-мост' : 'Подставить /api/mcp/rpc'}
+          </button>
+        </div>
       </div>
 
       <form onSubmit={handleRegister} className="grid grid-cols-1 md:grid-cols-12 gap-2">
@@ -201,15 +254,41 @@ export const ExternalMcpHubCard: React.FC<ExternalMcpHubCardProps> = ({ servers,
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="Имя (напр. github-mcp)"
-          className="md:col-span-3 px-2.5 py-1.5 text-xs rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+          className="md:col-span-2 px-2.5 py-1.5 text-xs rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
         />
-        <input
-          type="url"
-          value={endpointUrl}
-          onChange={(e) => setEndpointUrl(e.target.value)}
-          placeholder="https://mcp.example.com/rpc или http://127.0.0.1:8080/mcp"
-          className="md:col-span-5 px-2.5 py-1.5 text-xs font-mono rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-        />
+        {transport === 'streamable-http' ? (
+          <input
+            type="url"
+            value={endpointUrl}
+            onChange={(e) => setEndpointUrl(e.target.value)}
+            placeholder="https://mcp.example.com/rpc или http://127.0.0.1:8080/mcp"
+            className="md:col-span-6 px-2.5 py-1.5 text-xs font-mono rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+          />
+        ) : (
+          <>
+            <input
+              type="text"
+              value={stdioCommand}
+              onChange={(e) => setStdioCommand(e.target.value)}
+              placeholder="Команда (node / npx / uvx / python3)"
+              className="md:col-span-2 px-2.5 py-1.5 text-xs font-mono rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+            />
+            <input
+              type="text"
+              value={stdioArgs}
+              onChange={(e) => setStdioArgs(e.target.value)}
+              placeholder="Аргументы (напр. scripts/omni-mcp-stdio.mjs)"
+              className="md:col-span-3 px-2.5 py-1.5 text-xs font-mono rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+            />
+            <input
+              type="text"
+              value={stdioCwd}
+              onChange={(e) => setStdioCwd(e.target.value)}
+              placeholder="cwd (опц.)"
+              className="md:col-span-1 px-2 py-1.5 text-xs font-mono rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+            />
+          </>
+        )}
         <input
           type="text"
           value={authEnvKey}
@@ -243,11 +322,13 @@ export const ExternalMcpHubCard: React.FC<ExternalMcpHubCardProps> = ({ servers,
                     <span className={`w-2 h-2 rounded-full ${srv.lastProbeOk ? 'bg-emerald-500' : 'bg-red-500'}`} />
                     <span>{srv.id}</span>
                     <span className="font-mono text-[10px] text-slate-500">
-                      {srv.protocolVersion || 'HTTP'} · {srv.lastLatencyMs ?? 0} мс
+                      {srv.transport === 'stdio' ? 'stdio' : (srv.protocolVersion || 'HTTP')} · {srv.lastLatencyMs ?? 0} мс
                     </span>
                   </div>
                   <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
-                    {srv.endpointUrl}
+                    {srv.transport === 'stdio' && srv.command
+                      ? `${srv.command} ${(srv.args ?? []).join(' ')}`
+                      : srv.endpointUrl}
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">

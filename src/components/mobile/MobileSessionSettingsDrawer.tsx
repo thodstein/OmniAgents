@@ -55,7 +55,10 @@ interface MobileSessionSettingsDrawerProps {
     reasoningEffort?: ReasoningEffort;
     permissionPolicy?: PermissionPolicy;
     customRules?: string;
+    spendCapUsd?: number;
+    subRouterEnabled?: boolean;
   }) => Promise<void>;
+  onCreateWorktree?: () => Promise<void>;
   onEnqueuePrompt: (prompt: string) => Promise<void>;
   onRemoveQueued: (index: number) => Promise<void>;
   onClearQueue: () => Promise<void>;
@@ -93,6 +96,7 @@ export const MobileSessionSettingsDrawer: React.FC<MobileSessionSettingsDrawerPr
   onChangeVoiceLang,
   onClose,
   onUpdateSession,
+  onCreateWorktree,
   onEnqueuePrompt,
   onRemoveQueued,
   onClearQueue,
@@ -116,6 +120,7 @@ export const MobileSessionSettingsDrawer: React.FC<MobileSessionSettingsDrawerPr
   const [macroPrompt, setMacroPrompt] = useState('');
   const [macroBusy, setMacroBusy] = useState(false);
   const [skillFilter, setSkillFilter] = useState('');
+  const [wtCreating, setWtCreating] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
   if (!open || !session) return null;
@@ -209,6 +214,74 @@ export const MobileSessionSettingsDrawer: React.FC<MobileSessionSettingsDrawerPr
                     {pol.label}
                   </button>
                 ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Git Worktree Isolation & Task Sub-Router / Spend Cap */}
+          <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[11px] font-semibold text-slate-300">Изоляция Git Worktree</div>
+                <div className="text-[10px] font-mono text-slate-400 truncate">
+                  {session.worktreeBranch ? `ветка: ${session.worktreeBranch}` : 'основное дерево проекта'}
+                </div>
+              </div>
+              {onCreateWorktree && (
+                <button
+                  type="button"
+                  disabled={wtCreating}
+                  onClick={async () => {
+                    setWtCreating(true);
+                    try {
+                      await onCreateWorktree();
+                      flash('Worktree создан');
+                    } finally {
+                      setWtCreating(false);
+                    }
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-medium disabled:opacity-50 shrink-0"
+                >
+                  {wtCreating ? 'Создаю…' : session.worktreeBranch ? 'Новый WT' : 'Создать Worktree'}
+                </button>
+              )}
+            </div>
+
+            <div className="pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
+              <label className="inline-flex items-center gap-2 text-[11px] text-slate-300 font-medium">
+                <input
+                  type="checkbox"
+                  checked={session.subRouterEnabled !== false}
+                  onChange={async (e) => {
+                    await onUpdateSession({ subRouterEnabled: e.target.checked });
+                    flash(e.target.checked ? 'Sub-Router включён' : 'Sub-Router выключен');
+                  }}
+                  className="rounded border-slate-700 bg-slate-900"
+                />
+                Task Sub-Router (авто-подбор модели)
+              </label>
+              <div className="flex items-center gap-1">
+                <span className="text-[10px] text-slate-400 font-mono">Лимит:</span>
+                {[0.5, 2, 5, 10].map((cap) => {
+                  const activeCap = (session.spendCapUsd ?? 5) === cap;
+                  return (
+                    <button
+                      key={cap}
+                      type="button"
+                      onClick={async () => {
+                        await onUpdateSession({ spendCapUsd: cap });
+                        flash(`Лимит: $${cap}`);
+                      }}
+                      className={`px-2 py-0.5 rounded font-mono text-[10px] border ${
+                        activeCap
+                          ? `${accentBg} border-transparent text-white`
+                          : 'bg-slate-900 border-slate-800 text-slate-300'
+                      }`}
+                    >
+                      ${cap}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -351,7 +424,23 @@ export const MobileSessionSettingsDrawer: React.FC<MobileSessionSettingsDrawerPr
 
           {/* Model Preset + Enabled LLM Models Switcher */}
           <div className="space-y-1.5">
-            <div className="text-[11px] font-semibold text-slate-300">Модель сессии</div>
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[11px] font-semibold text-slate-300">Модель сессии</div>
+              <button
+                type="button"
+                onClick={async () => {
+                  await onUpdateSession({
+                    executionBackend: 'custom_provider',
+                    providerId: 'prov-omniroute',
+                    model: 'omniroute/auto',
+                  });
+                  flash('OmniRoute Auto (429 Failover)');
+                }}
+                className="min-h-[34px] px-2.5 py-1 rounded-lg border border-emerald-600/60 bg-emerald-950/40 text-emerald-300 text-[10px] font-mono whitespace-nowrap"
+              >
+                OmniRoute Auto (429 Failover)
+              </button>
+            </div>
             <div className="grid grid-cols-1 gap-1.5 max-h-52 overflow-y-auto">
               {(() => {
                 const list: Array<{ id: string; label: string; tag: string }> = [];

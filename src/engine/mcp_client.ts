@@ -1,6 +1,8 @@
+import { spawn } from 'node:child_process';
+import path from 'node:path';
 import { assertSafePublicUrl } from './live_runtime';
 import { isLocalLoopbackUrl } from './models_and_registry';
-import type { PrivacyScope } from './core_engine';
+import { evaluateDestructiveCommand, type PrivacyScope } from './core_engine';
 
 export interface RemoteMcpToolInfo {
   name: string;
@@ -11,6 +13,7 @@ export interface RemoteMcpToolInfo {
 export interface RemoteMcpProbeResult {
   ok: boolean;
   url: string;
+  transport?: 'streamable-http' | 'stdio';
   latencyMs: number;
   protocolVersion?: string;
   serverInfo?: { name?: string; version?: string };
@@ -24,6 +27,7 @@ export interface RemoteMcpProbeResult {
 export interface RemoteMcpCallResult {
   ok: boolean;
   url: string;
+  transport?: 'streamable-http' | 'stdio';
   toolName: string;
   latencyMs: number;
   isError: boolean;
@@ -129,6 +133,7 @@ export async function probeRemoteMcpServer(params: {
     return {
       ok: false,
       url: params.url,
+      transport: 'streamable-http',
       latencyMs: Date.now() - t0,
       tools: [],
       resourcesCount: 0,
@@ -164,6 +169,7 @@ export async function probeRemoteMcpServer(params: {
       return {
         ok: false,
         url: validUrl.toString(),
+        transport: 'streamable-http',
         latencyMs: Date.now() - t0,
         tools: [],
         resourcesCount: 0,
@@ -178,7 +184,6 @@ export async function probeRemoteMcpServer(params: {
     };
     const sid = init.sessionId;
 
-    // Best-effort initialized notification
     await postJsonRpc({
       url: validUrl.toString(),
       headers,
@@ -187,7 +192,6 @@ export async function probeRemoteMcpServer(params: {
       body: { jsonrpc: '2.0', method: 'notifications/initialized' },
     }).catch(() => null);
 
-    // tools/list
     const toolsRpc = await postJsonRpc({
       url: validUrl.toString(),
       headers,
@@ -208,7 +212,6 @@ export async function probeRemoteMcpServer(params: {
         inputSchema: t.inputSchema,
       }));
 
-    // Optional resources/list and prompts/list
     let resourcesCount = 0;
     let promptsCount = 0;
     const resRpc = await postJsonRpc({
@@ -236,6 +239,7 @@ export async function probeRemoteMcpServer(params: {
     return {
       ok: true,
       url: validUrl.toString(),
+      transport: 'streamable-http',
       latencyMs: Date.now() - t0,
       protocolVersion: initRes.protocolVersion || '2024-11-05',
       serverInfo: initRes.serverInfo,
@@ -248,6 +252,7 @@ export async function probeRemoteMcpServer(params: {
     return {
       ok: false,
       url: validUrl.toString(),
+      transport: 'streamable-http',
       latencyMs: Date.now() - t0,
       tools: [],
       resourcesCount: 0,
@@ -275,6 +280,7 @@ export async function callRemoteMcpTool(params: {
     return {
       ok: false,
       url: params.url,
+      transport: 'streamable-http',
       toolName: params.toolName,
       latencyMs: Date.now() - t0,
       isError: true,
@@ -335,6 +341,7 @@ export async function callRemoteMcpTool(params: {
       return {
         ok: false,
         url: validUrl.toString(),
+        transport: 'streamable-http',
         toolName: params.toolName,
         latencyMs: Date.now() - t0,
         isError: true,
@@ -355,6 +362,7 @@ export async function callRemoteMcpTool(params: {
     return {
       ok: !result.isError,
       url: validUrl.toString(),
+      transport: 'streamable-http',
       toolName: params.toolName,
       latencyMs: Date.now() - t0,
       isError: Boolean(result.isError),
@@ -365,6 +373,7 @@ export async function callRemoteMcpTool(params: {
     return {
       ok: false,
       url: validUrl.toString(),
+      transport: 'streamable-http',
       toolName: params.toolName,
       latencyMs: Date.now() - t0,
       isError: true,
@@ -373,3 +382,322 @@ export async function callRemoteMcpTool(params: {
     };
   }
 }
+
+// ============================================================================
+// LOCAL STDIO MCP TRANSPORT (Child Process JSON-RPC 2.0 guarded by DCG)
+// ============================================================================
+
+const ALLOWED_STDIO_EXECUTABLES = new Set([
+  'node',
+  'npx',
+  'tsx',
+  'python',
+  'python3',
+  'uvx',
+  'uv',
+  'deno',
+  'bun',
+  'cargo',
+  'omni-ast-mcp',
+  'omni-mcp-stdio',
+]);
+
+export function validateStdioMcpCommand(command: string, args: string[] = []): {
+  command: string;
+  args: string[];
+  displayLabel: string;
+} {
+  const cleanCmd = String(command || '').trim();
+  if (!cleanCmd) {
+    throw new Error('Укажите команду запуска stdio MCP-сервера (например node, npx, uvx, python3)');
+  }
+  if (/[;&|`$<>()\r\n]/.test(cleanCmd)) {
+    throw new Error('Команда stdio MCP содержит запрещённые shell-символы');
+  }
+  const baseBin = path.basename(cleanCmd).toLowerCase().replace(/\.(exe|cmd|mjs)$/i, '');
+  if (!ALLOWED_STDIO_EXECUTABLES.has(baseBin) && !cleanCmd.startsWith('scripts/') && !cleanCmd.startsWith('.omni/')) {
+    throw new Error(
+      `DCG Stdio Allowlist: бинарник «${baseBin}» не разрешён для stdio MCP (допустимы: ${Array.from(ALLOWED_STDIO_EXECUTABLES).join(', ')})`,
+    );
+  }
+  const cleanArgs = (Array.isArray(args) ? args : []).map((a) => String(a)).filter((a) => a.length > 0);
+  for (const a of cleanArgs) {
+    if (/[;&|`$<>()\r\n]/.test(a)) {
+      throw new Error(`Аргумент stdio MCP содержит запрещённые метасимволы: ${a}`);
+    }
+  }
+  const fullLine = [cleanCmd, ...cleanArgs].join(' ');
+  const dcg = evaluateDestructiveCommand(fullLine);
+  if (dcg.verdict !== 'ALLOW') {
+    throw new Error(`DCG Guard заблокировал stdio MCP команду (${dcg.verdict}): ${dcg.reason}`);
+  }
+  return { command: cleanCmd, args: cleanArgs, displayLabel: `stdio://${fullLine}` };
+}
+
+async function runStdioJsonRpcSession(params: {
+  command: string;
+  args: string[];
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  requests: Array<{ id?: number; method: string; params?: Record<string, unknown> }>;
+  timeoutMs?: number;
+}): Promise<Map<number, Record<string, unknown>>> {
+  const validated = validateStdioMcpCommand(params.command, params.args);
+  const timeoutMs = params.timeoutMs ?? 8000;
+  const cwd = params.cwd ? path.resolve(params.cwd) : process.cwd();
+
+  return await new Promise<Map<number, Record<string, unknown>>>((resolve, reject) => {
+    const child = spawn(validated.command, validated.args, {
+      cwd,
+      env: params.env ?? process.env,
+      shell: false,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    const responses = new Map<number, Record<string, unknown>>();
+    const expectedIds = params.requests.filter((r) => typeof r.id === 'number').map((r) => Number(r.id));
+    let stdoutBuf = '';
+    let stderrBuf = '';
+    let settled = false;
+
+    const cleanup = () => {
+      try {
+        if (!child.killed) child.kill('SIGTERM');
+      } catch {
+        // ignore
+      }
+    };
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(`stdio MCP таймаут (${timeoutMs}мс). stderr: ${stderrBuf.slice(0, 200)}`));
+    }, timeoutMs);
+
+    const tryFinish = () => {
+      if (settled) return;
+      if (expectedIds.every((id) => responses.has(id))) {
+        settled = true;
+        clearTimeout(timer);
+        cleanup();
+        resolve(responses);
+      }
+    };
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdoutBuf += chunk.toString('utf8');
+      let nlIdx: number;
+      while ((nlIdx = stdoutBuf.indexOf('\n')) >= 0) {
+        const line = stdoutBuf.slice(0, nlIdx).trim();
+        stdoutBuf = stdoutBuf.slice(nlIdx + 1);
+        if (!line || !line.startsWith('{')) continue;
+        try {
+          const parsed = JSON.parse(line) as Record<string, unknown>;
+          if (typeof parsed.id === 'number') {
+            responses.set(parsed.id, parsed);
+          }
+        } catch {
+          // ignore partial or log lines
+        }
+      }
+      tryFinish();
+    });
+
+    child.stderr.on('data', (chunk: Buffer) => {
+      if (stderrBuf.length < 2000) stderrBuf += chunk.toString('utf8');
+    });
+
+    child.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(new Error(`Ошибка запуска stdio MCP "${validated.command}": ${err.message}`));
+    });
+
+    child.on('close', (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (expectedIds.every((id) => responses.has(id))) {
+        resolve(responses);
+      } else {
+        reject(new Error(`stdio MCP завершился с кодом ${code} до ответа. stderr: ${stderrBuf.slice(0, 240)}`));
+      }
+    });
+
+    for (const req of params.requests) {
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...req }) + '\n');
+    }
+    child.stdin.end();
+  });
+}
+
+export async function probeStdioMcpServer(params: {
+  command: string;
+  args?: string[];
+  cwd?: string;
+  authEnvKey?: string;
+  env?: NodeJS.ProcessEnv;
+  timeoutMs?: number;
+}): Promise<RemoteMcpProbeResult> {
+  const t0 = Date.now();
+  const displayUrl = `stdio://${params.command} ${(params.args ?? []).join(' ')}`.trim();
+  try {
+    const responses = await runStdioJsonRpcSession({
+      command: params.command,
+      args: params.args ?? [],
+      cwd: params.cwd,
+      env: params.env,
+      timeoutMs: params.timeoutMs,
+      requests: [
+        {
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: '2024-11-05',
+            capabilities: { tools: {} },
+            clientInfo: { name: 'omniagents-os-stdio', version: '8.4.0' },
+          },
+        },
+        { method: 'notifications/initialized' },
+        { id: 2, method: 'tools/list', params: {} },
+        { id: 3, method: 'resources/list', params: {} },
+        { id: 4, method: 'prompts/list', params: {} },
+      ],
+    });
+    const initJson = responses.get(1);
+    const toolsJson = responses.get(2);
+    const resJson = responses.get(3);
+    const prJson = responses.get(4);
+    const initRes = (initJson?.result ?? {}) as {
+      protocolVersion?: string;
+      serverInfo?: { name?: string; version?: string };
+    };
+    const rawTools = ((toolsJson?.result as { tools?: unknown[] } | undefined)?.tools ?? []) as Array<{
+      name?: string;
+      description?: string;
+      inputSchema?: Record<string, unknown>;
+    }>;
+    const tools: RemoteMcpToolInfo[] = rawTools
+      .filter((t) => typeof t.name === 'string' && t.name.trim())
+      .map((t) => ({
+        name: String(t.name).trim(),
+        description: String(t.description || '').slice(0, 260),
+        inputSchema: t.inputSchema,
+      }));
+    const resourcesCount = Array.isArray((resJson?.result as { resources?: unknown[] } | undefined)?.resources)
+      ? (resJson!.result as { resources: unknown[] }).resources.length
+      : 0;
+    const promptsCount = Array.isArray((prJson?.result as { prompts?: unknown[] } | undefined)?.prompts)
+      ? (prJson!.result as { prompts: unknown[] }).prompts.length
+      : 0;
+
+    return {
+      ok: true,
+      url: displayUrl,
+      transport: 'stdio',
+      latencyMs: Date.now() - t0,
+      protocolVersion: initRes.protocolVersion || '2024-11-05',
+      serverInfo: initRes.serverInfo,
+      tools,
+      resourcesCount,
+      promptsCount,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      url: displayUrl,
+      transport: 'stdio',
+      latencyMs: Date.now() - t0,
+      tools: [],
+      resourcesCount: 0,
+      promptsCount: 0,
+      error: (err as Error).message,
+    };
+  }
+}
+
+export async function callStdioMcpTool(params: {
+  command: string;
+  args?: string[];
+  cwd?: string;
+  toolName: string;
+  toolArgs: Record<string, unknown>;
+  env?: NodeJS.ProcessEnv;
+  timeoutMs?: number;
+}): Promise<RemoteMcpCallResult> {
+  const t0 = Date.now();
+  const displayUrl = `stdio://${params.command} ${(params.args ?? []).join(' ')}`.trim();
+  try {
+    const responses = await runStdioJsonRpcSession({
+      command: params.command,
+      args: params.args ?? [],
+      cwd: params.cwd,
+      env: params.env,
+      timeoutMs: params.timeoutMs ?? 15000,
+      requests: [
+        {
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: '2024-11-05',
+            capabilities: { tools: {} },
+            clientInfo: { name: 'omniagents-os-stdio', version: '8.4.0' },
+          },
+        },
+        { method: 'notifications/initialized' },
+        {
+          id: 2,
+          method: 'tools/call',
+          params: { name: params.toolName, arguments: params.toolArgs ?? {} },
+        },
+      ],
+    });
+    const callJson = responses.get(2);
+    if (!callJson || callJson.error) {
+      const errObj = callJson?.error as { message?: string } | undefined;
+      return {
+        ok: false,
+        url: displayUrl,
+        transport: 'stdio',
+        toolName: params.toolName,
+        latencyMs: Date.now() - t0,
+        isError: true,
+        contentText: '',
+        error: errObj?.message || 'stdio tools/call не вернул результат',
+      };
+    }
+    const result = (callJson.result ?? {}) as {
+      content?: Array<{ type?: string; text?: string }>;
+      isError?: boolean;
+      structuredContent?: unknown;
+    };
+    const contentText = Array.isArray(result.content)
+      ? result.content.map((c) => (typeof c.text === 'string' ? c.text : JSON.stringify(c))).join('\n')
+      : JSON.stringify(result.structuredContent ?? result, null, 2);
+
+    return {
+      ok: !result.isError,
+      url: displayUrl,
+      transport: 'stdio',
+      toolName: params.toolName,
+      latencyMs: Date.now() - t0,
+      isError: Boolean(result.isError),
+      contentText,
+      rawResult: result.structuredContent ?? result,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      url: displayUrl,
+      transport: 'stdio',
+      toolName: params.toolName,
+      latencyMs: Date.now() - t0,
+      isError: true,
+      contentText: '',
+      error: (err as Error).message,
+    };
+  }
+}
+

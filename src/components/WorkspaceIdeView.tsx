@@ -226,11 +226,13 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
   const [runnerBusy, setRunnerBusy] = useState(false);
   const [runnerLogs, setRunnerLogs] = useState<RunnerLogItem[]>([]);
 
-  // Git Branches
+  // Git Branches & Worktrees
   const [showBranches, setShowBranches] = useState(false);
   const [branchesList, setBranchesList] = useState<string[]>([]);
   const [newBranchName, setNewBranchName] = useState('');
   const [branchBusy, setBranchBusy] = useState(false);
+  const [ideWorktrees, setIdeWorktrees] = useState<Array<{ slug: string; branch: string; relPath: string; status?: string }>>([]);
+  const [wtBusy, setWtBusy] = useState(false);
 
   // Typecheck & Test quick runners
   const [typecheckResult, setTypecheckResult] = useState<{
@@ -339,11 +341,43 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
     void loadTree();
   }, [loadTree]);
 
-  useEffect(() => {
-    if (sidebarMode === 'git' && !gitStatus) {
-      void loadGitStatus();
+  const loadIdeWorktrees = useCallback(async () => {
+    try {
+      const res = await apiGet<{ ok: boolean; worktrees?: Array<{ slug: string; branch: string; relPath: string; status?: string }> }>('/api/worktrees');
+      setIdeWorktrees(res.worktrees ?? []);
+    } catch {
+      // ignore if git worktrees endpoint unavailable
     }
-  }, [sidebarMode, gitStatus, loadGitStatus]);
+  }, []);
+
+  const handleCreateIdeWorktree = async () => {
+    setWtBusy(true);
+    try {
+      const slug = `ide-${Date.now().toString(36).slice(-4)}`;
+      const res = await apiPost<{ ok: boolean; branch?: string; relPath?: string; worktrees?: Array<{ slug: string; branch: string; relPath: string; status?: string }> }>('/api/worktrees/create', {
+        slug,
+        autoInitGitIfMissing: true,
+      });
+      if (Array.isArray(res.worktrees)) {
+        setIdeWorktrees(res.worktrees);
+      } else {
+        await loadIdeWorktrees();
+      }
+      setNotice(`Создан изолированный Git Worktree: ${res.branch || slug} (${res.relPath || '.omni/worktrees'}).`);
+      if (onRefreshState) void onRefreshState();
+    } catch (err) {
+      setNotice(`Ошибка создания Worktree: ${(err as Error).message}`);
+    } finally {
+      setWtBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (sidebarMode === 'git') {
+      if (!gitStatus) void loadGitStatus();
+      void loadIdeWorktrees();
+    }
+  }, [sidebarMode, gitStatus, loadGitStatus, loadIdeWorktrees]);
 
   useEffect(() => {
     if (initialFilePath) {
@@ -1268,6 +1302,33 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
                 </div>
               </div>
 
+              {/* Isolated Git Worktrees Quickbar */}
+              <div className="px-2.5 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B0F17] space-y-1.5 text-[11px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">
+                    Worktrees ({ideWorktrees.length})
+                  </span>
+                  <button
+                    type="button"
+                    disabled={wtBusy}
+                    onClick={() => void handleCreateIdeWorktree()}
+                    className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-medium disabled:opacity-50"
+                  >
+                    {wtBusy ? 'Создаю…' : '+ Worktree'}
+                  </button>
+                </div>
+                {ideWorktrees.length > 0 && (
+                  <div className="space-y-1 max-h-20 overflow-y-auto font-mono text-[10px]">
+                    {ideWorktrees.slice(0, 4).map((wt) => (
+                      <div key={wt.slug} className="flex items-center justify-between gap-1 text-slate-600 dark:text-slate-400">
+                        <span className="truncate text-emerald-600 dark:text-emerald-400">{wt.branch}</span>
+                        <span className="shrink-0 text-[9px] text-slate-500">{wt.slug}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               {/* Branch switcher & creator drawer */}
               {showBranches && (
                 <div className="p-2.5 bg-slate-100/90 dark:bg-[#080D1A] border-b border-slate-200 dark:border-slate-800 space-y-2 text-xs">
@@ -2043,11 +2104,28 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
                     const links = extractDiagnosticLinks(`${log.stdout}\n${log.stderr}`, 8);
                     return (
                       <div key={log.id} className="space-y-1.5 pb-2 border-b border-slate-800/80 last:border-0">
-                        <div className="flex items-center justify-between gap-2 text-[10px]">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
                           <span className="text-emerald-400">$ {log.command}</span>
-                          <span className={log.ok ? 'text-emerald-400 tabular-nums' : 'text-red-400 tabular-nums'}>
-                            {log.ok ? 'OK' : `FAIL (${log.exitCode})`} · {log.durationMs} мс · {log.ts}
-                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className={log.ok ? 'text-emerald-400 tabular-nums' : 'text-red-400 tabular-nums'}>
+                              {log.ok ? 'OK' : `FAIL (${log.exitCode})`} · {log.durationMs} мс · {log.ts}
+                            </span>
+                            {!log.ok && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const targetFile = links[0]?.file || activeTab?.path || 'package.json';
+                                  const snippet = `Исправь ошибку команды \`${log.command}\` (exit ${log.exitCode}):\n${(log.stderr || log.stdout).slice(0, 600)}`;
+                                  void navigator.clipboard?.writeText(snippet).catch(() => {});
+                                  setNotice(`Файл ${targetFile} и контекст ошибки переданы агенту.`);
+                                  void onSendFileToAgent(targetFile);
+                                }}
+                                className="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white font-sans font-medium text-[10px]"
+                              >
+                                Агенту на фикс
+                              </button>
+                            )}
+                          </div>
                         </div>
                         {links.length > 0 && (
                           <div className="flex flex-wrap gap-1">

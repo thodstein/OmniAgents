@@ -65,7 +65,10 @@ interface DiscoveredModelInfo {
 
 interface ExternalMcpInfo {
   id: string;
+  transport?: 'builtin' | 'streamable-http' | 'stdio';
   endpointUrl: string;
+  command?: string;
+  args?: string[];
   tools: string[];
   lastProbeOk: boolean;
   lastLatencyMs?: number;
@@ -120,6 +123,8 @@ interface CoderIntegrationBundle {
   mcpHttpUrl: string;
   stdioBridgeOneLiner: string;
   daemonOneLiner: string;
+  omniRouteBaseUrl?: string;
+  omniRouteEnvSnippet?: string;
   defaultAgentCmd: string;
   existsInWorkspace: boolean;
   alreadyConfigured: boolean;
@@ -128,6 +133,22 @@ interface CoderIntegrationBundle {
 interface RpcMcpToolSpec {
   name: string;
   description?: string;
+  inputSchema?: {
+    type?: string;
+    properties?: Record<string, { type?: string; description?: string }>;
+    required?: string[];
+  };
+}
+
+interface SyncAllCoderItem {
+  coder: RemoteCoderKind;
+  label: string;
+  relPath: string;
+  bytes: number;
+  merged: boolean;
+  blake3: string;
+  ok: boolean;
+  error?: string;
 }
 
 interface CoderConnectionPanelProps {
@@ -170,6 +191,9 @@ const DEFAULT_TOOL_ARGS: Record<string, string> = {
   omni_gitleaks_scan: '{"subDir":"src/engine"}',
   omni_d2_render: '{"source":"Client -> MCP -> Rust"}',
   omni_allsports_biomechanics_audit: '{"motionId":"powerlifting_back_squat"}',
+  omni_route_select: '{"combo":"omniroute/auto","strategy":"auto"}',
+  omni_route_status: '{}',
+  omni_route_frankenstein: '{"combo":"omniroute/auto","strategy":"balanced","promptText":"Check 429 failover"}',
 };
 
 export const CoderConnectionPanel: React.FC<CoderConnectionPanelProps> = ({
@@ -185,6 +209,8 @@ export const CoderConnectionPanel: React.FC<CoderConnectionPanelProps> = ({
   const [loadingStatus, setLoadingStatus] = useState(true);
   const [loadingBundle, setLoadingBundle] = useState(false);
   const [installing, setInstalling] = useState(false);
+  const [syncAllBusy, setSyncAllBusy] = useState(false);
+  const [syncAllResults, setSyncAllResults] = useState<SyncAllCoderItem[] | null>(null);
   const [bindingBusy, setBindingBusy] = useState(false);
   const [handshakeResult, setHandshakeResult] = useState<{
     ok: boolean;
@@ -196,6 +222,8 @@ export const CoderConnectionPanel: React.FC<CoderConnectionPanelProps> = ({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [selectedProviderId, setSelectedProviderId] = useState<string>(activeSession?.providerId ?? '');
+  const [useOmniRoute, setUseOmniRoute] = useState<boolean>(true);
+  const [omniRouteCombo, setOmniRouteCombo] = useState<string>('omniroute/auto');
 
   // Host Daemon custom CLI flags
   const [daemonCwdOverride, setDaemonCwdOverride] = useState('');
@@ -210,11 +238,21 @@ export const CoderConnectionPanel: React.FC<CoderConnectionPanelProps> = ({
   const [epBindSession, setEpBindSession] = useState(true);
   const [epBusy, setEpBusy] = useState(false);
 
-  // External HTTP MCP registration + Live MCP Tool Runner
+  // External HTTP / stdio MCP registration + Live MCP Tool Runner
+  const [extMcpTransport, setExtMcpTransport] = useState<'streamable-http' | 'stdio'>('streamable-http');
   const [extMcpName, setExtMcpName] = useState('');
   const [extMcpUrl, setExtMcpUrl] = useState('');
+  const [extMcpCmd, setExtMcpCmd] = useState('node');
+  const [extMcpArgs, setExtMcpArgs] = useState('scripts/omni-mcp-stdio.mjs');
   const [extMcpEnvKey, setExtMcpEnvKey] = useState('');
   const [extMcpBusy, setExtMcpBusy] = useState(false);
+
+  // Direct Local CLI Coder Exec + ACP JSON-RPC 2.0 Check
+  const [localCliPrompt, setLocalCliPrompt] = useState('');
+  const [localCliBusy, setLocalCliBusy] = useState(false);
+  const [localCliOutput, setLocalCliOutput] = useState<string | null>(null);
+  const [acpBusy, setAcpBusy] = useState(false);
+  const [acpOutput, setAcpOutput] = useState<string | null>(null);
 
   const [rpcTools, setRpcTools] = useState<RpcMcpToolSpec[]>([]);
   const [selectedToolName, setSelectedToolName] = useState('omni_discover_tools');
@@ -245,11 +283,15 @@ export const CoderConnectionPanel: React.FC<CoderConnectionPanelProps> = ({
     }
   }, []);
 
-  const loadBundle = useCallback(async (coder: RemoteCoderKind, provId?: string) => {
+  const loadBundle = useCallback(async (coder: RemoteCoderKind, provId?: string, withOmniRoute = true, combo = 'omniroute/auto') => {
     setLoadingBundle(true);
     try {
       const qs = new URLSearchParams({ coder });
       if (provId) qs.set('providerId', provId);
+      if (withOmniRoute) {
+        qs.set('useOmniRoute', '1');
+        qs.set('omniRouteCombo', combo);
+      }
       const data = await apiGet<{ ok: boolean; bundle: CoderIntegrationBundle }>(`/api/coders/config?${qs.toString()}`);
       setBundle(data.bundle);
     } catch (err) {
@@ -281,8 +323,8 @@ export const CoderConnectionPanel: React.FC<CoderConnectionPanelProps> = ({
   }, [loadStatus, loadMcpToolsList]);
 
   useEffect(() => {
-    void loadBundle(selectedCoder, selectedProviderId || undefined);
-  }, [selectedCoder, selectedProviderId, loadBundle]);
+    void loadBundle(selectedCoder, selectedProviderId || undefined, useOmniRoute, omniRouteCombo);
+  }, [selectedCoder, selectedProviderId, useOmniRoute, omniRouteCombo, loadBundle]);
 
   // Auto-poll live Host Daemons while daemon tab is visible
   useEffect(() => {
@@ -320,6 +362,8 @@ export const CoderConnectionPanel: React.FC<CoderConnectionPanelProps> = ({
       }>('/api/coders/install', {
         coder: selectedCoder,
         providerId: selectedProviderId || undefined,
+        useOmniRoute,
+        omniRouteCombo,
       });
       setBundle(res.bundle);
       await loadStatus();
@@ -330,6 +374,31 @@ export const CoderConnectionPanel: React.FC<CoderConnectionPanelProps> = ({
       setErrorMsg((err as Error).message);
     } finally {
       setInstalling(false);
+    }
+  };
+
+  const handleSyncAllCoders = async () => {
+    setSyncAllBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        syncedCount: number;
+        totalCoders: number;
+        results: SyncAllCoderItem[];
+      }>('/api/coders/sync-all', {
+        providerId: selectedProviderId || undefined,
+        useOmniRoute,
+        omniRouteCombo,
+      });
+      setSyncAllResults(res.results ?? []);
+      await loadStatus();
+      await loadBundle(selectedCoder, selectedProviderId || undefined, useOmniRoute, omniRouteCombo);
+      onNotify(`Пакетная синхронизация: записано ${res.syncedCount}/${res.totalCoders} конфигов кодеров.`);
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    } finally {
+      setSyncAllBusy(false);
     }
   };
 
@@ -513,36 +582,102 @@ export const CoderConnectionPanel: React.FC<CoderConnectionPanelProps> = ({
 
   const handleRegisterExternalMcp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!extMcpUrl.trim() || extMcpBusy) return;
+    if (extMcpTransport === 'streamable-http' && !extMcpUrl.trim()) return;
+    if (extMcpTransport === 'stdio' && !extMcpCmd.trim()) return;
+    if (extMcpBusy) return;
     setExtMcpBusy(true);
     setErrorMsg(null);
     try {
+      const payload =
+        extMcpTransport === 'stdio'
+          ? {
+              transport: 'stdio',
+              name: extMcpName.trim(),
+              command: extMcpCmd.trim(),
+              args: extMcpArgs.trim(),
+              authEnvKey: extMcpEnvKey.trim() || undefined,
+            }
+          : {
+              transport: 'streamable-http',
+              name: extMcpName.trim(),
+              endpointUrl: extMcpUrl.trim(),
+              authEnvKey: extMcpEnvKey.trim() || undefined,
+            };
       const res = await apiPost<{
         ok: boolean;
         server: ExternalMcpInfo;
         probe: { ok: boolean; latencyMs: number; tools: Array<{ name: string }>; error?: string };
-      }>('/api/mcp/external/register', {
-        name: extMcpName.trim(),
-        endpointUrl: extMcpUrl.trim(),
-        authEnvKey: extMcpEnvKey.trim() || undefined,
-      });
+      }>('/api/mcp/external/register', payload);
       await loadStatus();
       setHandshakeResult({
         ok: res.probe.ok,
-        label: `Внешний MCP: ${res.server.id}`,
+        label: `Внешний MCP (${extMcpTransport}): ${res.server.id}`,
         latencyMs: res.probe.latencyMs,
         detail: res.probe.ok
           ? `Handshake OK · ${res.probe.tools.length} инструментов`
           : `Добавлен, ошибка handshake: ${res.probe.error || 'недоступен'}`,
       });
       setExtMcpName('');
-      setExtMcpUrl('');
+      if (extMcpTransport === 'streamable-http') setExtMcpUrl('');
       setExtMcpEnvKey('');
       onNotify(`Внешний MCP ${res.server.id} зарегистрирован.`);
     } catch (err) {
       setErrorMsg((err as Error).message);
     } finally {
       setExtMcpBusy(false);
+    }
+  };
+
+  const handleExecLocalCli = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!localCliPrompt.trim() || localCliBusy) return;
+    setLocalCliBusy(true);
+    setLocalCliOutput(null);
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        exitCode: number;
+        durationMs: number;
+        stdout?: string;
+        stderr?: string;
+        error?: string;
+      }>('/api/coders/exec-local', {
+        coder: selectedCoder,
+        prompt: localCliPrompt.trim(),
+        useOmniRoute,
+        sessionId: activeSession?.id,
+      });
+      setLocalCliOutput(
+        res.ok
+          ? `[OK exit=${res.exitCode} · ${res.durationMs} мс]\n${res.stdout || res.stderr || '(пустой вывод)'}`
+          : `[FAIL exit=${res.exitCode}]\n${res.error || res.stderr || res.stdout || 'CLI недоступен'}`,
+      );
+    } catch (err) {
+      setLocalCliOutput(`Ошибка: ${(err as Error).message}`);
+    } finally {
+      setLocalCliBusy(false);
+    }
+  };
+
+  const handleRunAcpProbe = async (method: 'initialize' | 'session/list') => {
+    if (acpBusy) return;
+    setAcpBusy(true);
+    try {
+      const res = await apiPost<{
+        jsonrpc: string;
+        result?: Record<string, unknown>;
+        error?: { message?: string };
+      }>('/api/acp/rpc', {
+        jsonrpc: '2.0',
+        id: Date.now(),
+        method,
+        params: {},
+      });
+      setAcpOutput(JSON.stringify(res.result ?? res.error ?? res, null, 2));
+    } catch (err) {
+      setAcpOutput(`Ошибка ACP: ${(err as Error).message}`);
+    } finally {
+      setAcpBusy(false);
     }
   };
 
@@ -617,6 +752,35 @@ export const CoderConnectionPanel: React.FC<CoderConnectionPanelProps> = ({
   const onlineDaemons = status?.daemons ?? [];
   const externalMcps = status?.externalMcps ?? [];
 
+  const selectedToolSpec = useMemo(
+    () => rpcTools.find((t) => t.name === selectedToolName) ?? null,
+    [rpcTools, selectedToolName],
+  );
+
+  const parsedToolArgs = useMemo<Record<string, unknown>>(() => {
+    try {
+      const v = JSON.parse(toolArgsDraft || '{}');
+      return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+    } catch {
+      return {};
+    }
+  }, [toolArgsDraft]);
+
+  const updateToolArgField = (key: string, rawVal: string, fieldType?: string) => {
+    const next: Record<string, unknown> = { ...parsedToolArgs };
+    if (rawVal === '') {
+      delete next[key];
+    } else if (fieldType === 'number' || fieldType === 'integer') {
+      const num = Number(rawVal);
+      next[key] = Number.isFinite(num) ? num : rawVal;
+    } else if (fieldType === 'boolean') {
+      next[key] = rawVal === 'true';
+    } else {
+      next[key] = rawVal;
+    }
+    setToolArgsDraft(JSON.stringify(next));
+  };
+
   const computedDaemonOneLiner = useMemo(() => {
     const base = bundle?.daemonOneLiner ?? '';
     if (!base) return '';
@@ -638,7 +802,7 @@ export const CoderConnectionPanel: React.FC<CoderConnectionPanelProps> = ({
             </h2>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate">
               {status
-                ? `MCP: ${status.mcpHttpUrl} · Инструментов RPC: ${rpcTools.length || 37} · CLI: ${status.env.installedCodersCount} · Демонов: ${onlineDaemons.length}`
+                ? `MCP: ${status.mcpHttpUrl} · Инструментов RPC: ${rpcTools.length || 45} · CLI: ${status.env.installedCodersCount} · Демонов: ${onlineDaemons.length}`
                 : 'Сканирование окружения хоста...'}
             </p>
           </div>
@@ -727,6 +891,22 @@ export const CoderConnectionPanel: React.FC<CoderConnectionPanelProps> = ({
                 </option>
               ))}
             </select>
+            <button
+              type="button"
+              disabled={bindingBusy}
+              onClick={() =>
+                void applyBinding({
+                  coder: selectedCoder,
+                  executionBackend: 'custom_provider',
+                  providerId: 'prov-omniroute',
+                  model: omniRouteCombo,
+                })
+              }
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium rounded border border-emerald-500/60 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:border-emerald-500 whitespace-nowrap"
+            >
+              <Zap className="w-3 h-3" />
+              В сессию (OmniRoute Auto)
+            </button>
             {activeSession.daemonDeviceId && (
               <button
                 type="button"
@@ -861,6 +1041,15 @@ export const CoderConnectionPanel: React.FC<CoderConnectionPanelProps> = ({
                     </button>
                     <button
                       type="button"
+                      disabled={syncAllBusy || loadingBundle}
+                      onClick={() => void handleSyncAllCoders()}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium rounded bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50 whitespace-nowrap"
+                    >
+                      {syncAllBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+                      Синхронизировать все 6
+                    </button>
+                    <button
+                      type="button"
                       disabled={!bundle}
                       onClick={() => bundle && void copyText('cfg', bundle.configContent)}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 whitespace-nowrap"
@@ -870,6 +1059,74 @@ export const CoderConnectionPanel: React.FC<CoderConnectionPanelProps> = ({
                     </button>
                   </div>
                 </div>
+
+                {syncAllResults && syncAllResults.length > 0 && (
+                  <div className="p-2.5 rounded border border-emerald-500/40 bg-emerald-50/70 dark:bg-emerald-950/25 space-y-1.5 text-[11px]">
+                    <div className="flex items-center justify-between font-semibold text-emerald-800 dark:text-emerald-300">
+                      <span>Пакетная синхронизация: {syncAllResults.filter((r) => r.ok).length}/{syncAllResults.length} кодеров</span>
+                      <button
+                        type="button"
+                        onClick={() => setSyncAllResults(null)}
+                        className="text-[10px] underline opacity-80 hover:opacity-100"
+                      >
+                        Скрыть
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 font-mono text-[10px]">
+                      {syncAllResults.map((item) => (
+                        <div
+                          key={item.coder}
+                          className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-white/80 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800"
+                        >
+                          <span className="truncate text-slate-800 dark:text-slate-200">
+                            {item.ok ? '✓' : '✕'} {item.relPath || item.label}
+                          </span>
+                          <span className="shrink-0 text-slate-500 dark:text-slate-400">
+                            {item.ok ? `${item.bytes} Б · ${item.blake3.slice(0, 7)}` : item.error}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-[11px]">
+                  <label className="inline-flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200">
+                    <input
+                      type="checkbox"
+                      checked={useOmniRoute}
+                      onChange={(e) => setUseOmniRoute(e.target.checked)}
+                      className="rounded border-slate-300 dark:border-slate-700"
+                    />
+                    Прокинуть OmniRoute Шлюз (429 Failover + RTK) в конфиг кодера
+                  </label>
+                  <select
+                    aria-label="Виртуальное комбо OmniRoute для кодера"
+                    value={omniRouteCombo}
+                    disabled={!useOmniRoute}
+                    onChange={(e) => setOmniRouteCombo(e.target.value)}
+                    className="px-2 py-1 text-[11px] font-mono rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 disabled:opacity-50"
+                  >
+                    <option value="omniroute/auto">omniroute/auto</option>
+                    <option value="omniroute/coding-best">omniroute/coding-best</option>
+                    <option value="omniroute/cost-saver">omniroute/cost-saver</option>
+                    <option value="omniroute/latency-fast">omniroute/latency-fast</option>
+                    <option value="omniroute/local-first">omniroute/local-first</option>
+                  </select>
+                </div>
+
+                {useOmniRoute && bundle?.omniRouteEnvSnippet && (
+                  <div className="px-2.5 py-1.5 rounded bg-emerald-950/30 border border-emerald-800/50 font-mono text-[10px] text-emerald-300 flex items-center justify-between gap-2">
+                    <span className="truncate">{bundle.omniRouteEnvSnippet}</span>
+                    <button
+                      type="button"
+                      onClick={() => void copyText('omni-env', bundle.omniRouteEnvSnippet || '')}
+                      className="shrink-0 text-emerald-200 hover:underline whitespace-nowrap"
+                    >
+                      {copiedKey === 'omni-env' ? 'OK' : 'Копировать ENV'}
+                    </button>
+                  </div>
+                )}
 
                 <pre className="p-3 rounded bg-slate-950 text-slate-100 border border-slate-800 text-[11px] font-mono overflow-x-auto max-h-52 leading-relaxed">
                   {loadingBundle ? 'Загрузка конфигурации...' : bundle?.configContent}
@@ -939,7 +1196,7 @@ export const CoderConnectionPanel: React.FC<CoderConnectionPanelProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100">
                     <Wrench className="w-3.5 h-3.5 text-blue-500" />
-                    Живой тест MCP-инструмента ({rpcTools.length || 37})
+                    Живой тест MCP-инструмента ({rpcTools.length || 45})
                   </span>
                 </div>
                 <form onSubmit={(e) => void handleRunRpcTool(e)} className="space-y-2">
@@ -980,6 +1237,40 @@ export const CoderConnectionPanel: React.FC<CoderConnectionPanelProps> = ({
                     placeholder='{"query":"rust"}'
                     className="w-full px-2.5 py-1.5 text-[11px] font-mono rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
                   />
+                  {selectedToolSpec?.description && (
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-snug">
+                      {selectedToolSpec.description}
+                    </p>
+                  )}
+                  {selectedToolSpec?.inputSchema?.properties &&
+                    Object.keys(selectedToolSpec.inputSchema.properties).length > 0 && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
+                        {Object.entries(selectedToolSpec.inputSchema.properties)
+                          .slice(0, 6)
+                          .map(([propKey, propSchema]) => {
+                            const isReq = selectedToolSpec.inputSchema?.required?.includes(propKey);
+                            const currentVal = parsedToolArgs[propKey];
+                            return (
+                              <label key={propKey} className="block space-y-0.5 text-[10px]">
+                                <span className="font-mono text-slate-600 dark:text-slate-300 flex items-center justify-between gap-1">
+                                  <span>
+                                    {propKey}
+                                    {isReq ? ' *' : ''}
+                                  </span>
+                                  <span className="text-slate-400">{propSchema.type ?? 'string'}</span>
+                                </span>
+                                <input
+                                  type="text"
+                                  value={currentVal === undefined ? '' : String(currentVal)}
+                                  onChange={(e) => updateToolArgField(propKey, e.target.value, propSchema.type)}
+                                  placeholder={propSchema.description || propKey}
+                                  className="w-full px-2 py-1 text-[11px] font-mono rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                                />
+                              </label>
+                            );
+                          })}
+                      </div>
+                    )}
                 </form>
                 {toolRunOutput && (
                   <pre className="p-2.5 rounded bg-slate-950 text-emerald-300 border border-slate-800 text-[10px] font-mono max-h-36 overflow-auto whitespace-pre-wrap">
@@ -988,10 +1279,28 @@ export const CoderConnectionPanel: React.FC<CoderConnectionPanelProps> = ({
                 )}
               </div>
 
-              {/* External Streamable HTTP MCP Hub */}
+              {/* External Streamable HTTP & Local stdio MCP Hub */}
               <div className="lg:col-span-6 p-3 rounded border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2">
-                <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                  Внешние Streamable HTTP MCP-серверы ({externalMcps.length})
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    Внешние MCP-серверы ({externalMcps.length})
+                  </div>
+                  <div className="inline-flex p-0.5 rounded bg-slate-200/70 dark:bg-slate-900 text-[10px]">
+                    <button
+                      type="button"
+                      onClick={() => setExtMcpTransport('streamable-http')}
+                      className={`px-2 py-0.5 rounded font-medium ${extMcpTransport === 'streamable-http' ? 'bg-blue-600 text-white' : 'text-slate-600 dark:text-slate-300'}`}
+                    >
+                      HTTP
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setExtMcpTransport('stdio')}
+                      className={`px-2 py-0.5 rounded font-medium ${extMcpTransport === 'stdio' ? 'bg-emerald-600 text-white' : 'text-slate-600 dark:text-slate-300'}`}
+                    >
+                      stdio
+                    </button>
+                  </div>
                 </div>
                 <form onSubmit={(e) => void handleRegisterExternalMcp(e)} className="space-y-1.5">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
@@ -999,7 +1308,7 @@ export const CoderConnectionPanel: React.FC<CoderConnectionPanelProps> = ({
                       type="text"
                       value={extMcpName}
                       onChange={(e) => setExtMcpName(e.target.value)}
-                      placeholder="Имя (context7)"
+                      placeholder="Имя (context7 / stdio-mcp)"
                       className="px-2 py-1.5 text-[11px] rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
                     />
                     <input
@@ -1010,29 +1319,57 @@ export const CoderConnectionPanel: React.FC<CoderConnectionPanelProps> = ({
                       className="px-2 py-1.5 text-[11px] font-mono rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
                     />
                   </div>
-                  <div className="flex gap-1.5">
-                    <input
-                      type="url"
-                      required
-                      value={extMcpUrl}
-                      onChange={(e) => setExtMcpUrl(e.target.value)}
-                      placeholder="https://.../mcp или http://127.0.0.1:..."
-                      className="flex-1 min-w-0 px-2 py-1.5 text-[11px] font-mono rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-                    />
-                    <button
-                      type="submit"
-                      disabled={extMcpBusy || !extMcpUrl.trim()}
-                      className="shrink-0 inline-flex items-center justify-center gap-1 px-3 py-1.5 text-[11px] font-medium rounded bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-50"
-                    >
-                      <Plus className="w-3 h-3" />
-                      Подкл.
-                    </button>
-                  </div>
+                  {extMcpTransport === 'streamable-http' ? (
+                    <div className="flex gap-1.5">
+                      <input
+                        type="url"
+                        required
+                        value={extMcpUrl}
+                        onChange={(e) => setExtMcpUrl(e.target.value)}
+                        placeholder="https://.../mcp или http://127.0.0.1:..."
+                        className="flex-1 min-w-0 px-2 py-1.5 text-[11px] font-mono rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                      />
+                      <button
+                        type="submit"
+                        disabled={extMcpBusy || !extMcpUrl.trim()}
+                        className="shrink-0 inline-flex items-center justify-center gap-1 px-3 py-1.5 text-[11px] font-medium rounded bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-50"
+                      >
+                        <Plus className="w-3 h-3" />
+                        Подкл.
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        required
+                        value={extMcpCmd}
+                        onChange={(e) => setExtMcpCmd(e.target.value)}
+                        placeholder="node / npx / uvx"
+                        className="w-24 px-2 py-1.5 text-[11px] font-mono rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                      />
+                      <input
+                        type="text"
+                        value={extMcpArgs}
+                        onChange={(e) => setExtMcpArgs(e.target.value)}
+                        placeholder="scripts/omni-mcp-stdio.mjs"
+                        className="flex-1 min-w-0 px-2 py-1.5 text-[11px] font-mono rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                      />
+                      <button
+                        type="submit"
+                        disabled={extMcpBusy || !extMcpCmd.trim()}
+                        className="shrink-0 inline-flex items-center justify-center gap-1 px-3 py-1.5 text-[11px] font-medium rounded bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50"
+                      >
+                        <Plus className="w-3 h-3" />
+                        stdio
+                      </button>
+                    </div>
+                  )}
                 </form>
 
                 {externalMcps.length === 0 ? (
                   <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Добавьте любой внешний HTTP MCP endpoint — агенты сразу получат его инструменты через call_external_mcp.
+                    Добавьте внешний HTTP или локальный stdio MCP — агенты сразу получат его инструменты через call_external_mcp.
                   </div>
                 ) : (
                   <div className="space-y-1 max-h-32 overflow-y-auto">
@@ -1044,11 +1381,18 @@ export const CoderConnectionPanel: React.FC<CoderConnectionPanelProps> = ({
                         <div className="min-w-0">
                           <div className="font-mono font-semibold text-slate-800 dark:text-slate-100 truncate">
                             {ext.id}{' '}
+                            <span className="text-[10px] text-slate-400">
+                              [{ext.transport === 'stdio' ? 'stdio' : 'HTTP'}]
+                            </span>{' '}
                             <span className={ext.lastProbeOk ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-500'}>
                               ({ext.tools.length} инстр.)
                             </span>
                           </div>
-                          <div className="text-[10px] font-mono text-slate-500 truncate">{ext.endpointUrl}</div>
+                          <div className="text-[10px] font-mono text-slate-500 truncate">
+                            {ext.transport === 'stdio' && ext.command
+                              ? `${ext.command} ${(ext.args ?? []).join(' ')}`
+                              : ext.endpointUrl}
+                          </div>
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
                           <button
@@ -1070,6 +1414,73 @@ export const CoderConnectionPanel: React.FC<CoderConnectionPanelProps> = ({
                         </div>
                       </div>
                     ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Direct Local CLI Execution + ACP JSON-RPC 2.0 Check */}
+            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <div className="lg:col-span-6 p-3 rounded border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2">
+                <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 flex items-center justify-between gap-2">
+                  <span>Прямой запуск локального CLI кодера ({selectedCoder})</span>
+                  <span className="font-mono text-[10px] text-slate-500">POST /api/coders/exec-local</span>
+                </div>
+                <form onSubmit={(e) => void handleExecLocalCli(e)} className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={localCliPrompt}
+                    onChange={(e) => setLocalCliPrompt(e.target.value)}
+                    placeholder={`Промпт напрямую в CLI ${selectedCoder}...`}
+                    className="flex-1 min-w-0 px-2.5 py-1.5 text-[11px] rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                  />
+                  <button
+                    type="submit"
+                    disabled={localCliBusy || !localCliPrompt.trim()}
+                    className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 text-[11px] font-medium rounded bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50 whitespace-nowrap"
+                  >
+                    {localCliBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
+                    Запустить CLI
+                  </button>
+                </form>
+                {localCliOutput && (
+                  <pre className="p-2 rounded bg-slate-950 text-slate-200 border border-slate-800 text-[10px] font-mono max-h-28 overflow-auto whitespace-pre-wrap">
+                    {localCliOutput}
+                  </pre>
+                )}
+              </div>
+
+              <div className="lg:col-span-6 p-3 rounded border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    ACP JSON-RPC 2.0 Шлюз (kodizm/acp)
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={acpBusy}
+                      onClick={() => void handleRunAcpProbe('initialize')}
+                      className="px-2 py-1 text-[10px] font-mono rounded bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-50"
+                    >
+                      initialize
+                    </button>
+                    <button
+                      type="button"
+                      disabled={acpBusy}
+                      onClick={() => void handleRunAcpProbe('session/list')}
+                      className="px-2 py-1 text-[10px] font-mono rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 disabled:opacity-50"
+                    >
+                      session/list
+                    </button>
+                  </div>
+                </div>
+                {acpOutput ? (
+                  <pre className="p-2 rounded bg-slate-950 text-cyan-300 border border-slate-800 text-[10px] font-mono max-h-28 overflow-auto whitespace-pre-wrap">
+                    {acpOutput}
+                  </pre>
+                ) : (
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Проверка протокола <span className="font-mono">/api/acp/rpc</span> (initialize, session/list, session/new, session/prompt, session/cancel).
                   </div>
                 )}
               </div>

@@ -108,6 +108,11 @@ export interface RemoteAgentSession {
   status: 'idle' | 'running' | 'waiting_hitl' | 'online_external';
   model: string;
   workspaceDir: string;
+  worktreeSlug?: string;
+  worktreeBranch?: string;
+  spendCapUsd?: number;
+  subRouterEnabled?: boolean;
+  acpSessionId?: string;
   daemonDeviceId?: string;
   executionBackend?: ExecutionBackend;
   providerId?: string;
@@ -540,6 +545,10 @@ export function useRemoteBridge(options?: {
         persona?: MobilePersona;
         model?: string;
         workspaceDir?: string;
+        worktreeSlug?: string | null;
+        worktreeBranch?: string | null;
+        spendCapUsd?: number | null;
+        subRouterEnabled?: boolean;
         daemonDeviceId?: string | null;
         executionBackend?: ExecutionBackend;
         providerId?: string | null;
@@ -795,6 +804,125 @@ export function useRemoteBridge(options?: {
     [refreshStatus],
   );
 
+  const createSessionWorktree = useCallback(
+    async (
+      sessionId: string,
+      opts?: string | { branchName?: string; slug?: string; autoInitGitIfMissing?: boolean },
+    ) => {
+      const payload =
+        typeof opts === 'string'
+          ? { sessionId, branchName: opts }
+          : { sessionId, ...opts };
+      const res = await apiPost<{
+        ok: boolean;
+        slug: string;
+        branch: string;
+        relPath: string;
+        worktreePath: string;
+        copiedIncludes: string[];
+        message: string;
+        error?: string;
+        worktrees?: unknown[];
+        sessions?: RemoteAgentSession[];
+      }>('/api/worktrees/create', payload);
+      if (res.sessions) setSessions(res.sessions);
+      return res;
+    },
+    [],
+  );
+
+  const getWorktreeDiff = useCallback(async (slug: string) => {
+    return apiGet<{ ok: boolean; slug: string; branch: string; statusShort: string; diff: string }>(
+      `/api/worktrees/${encodeURIComponent(slug)}/diff`,
+    );
+  }, []);
+
+  const mergeSessionWorktree = useCallback(async (slug: string, commitMessage?: string) => {
+    return apiPost<{ ok: boolean; mergedBranch: string; commitHash?: string; output: string }>(
+      `/api/worktrees/${encodeURIComponent(slug)}/merge`,
+      { commitMessage },
+    );
+  }, []);
+
+  const removeSessionWorktree = useCallback(async (slug: string, sessionId?: string) => {
+    const res = await apiDelete<{ ok: boolean; slug: string; sessions?: RemoteAgentSession[] }>(
+      `/api/worktrees/${encodeURIComponent(slug)}${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ''}`,
+    );
+    if (res.sessions) setSessions(res.sessions);
+    return res;
+  }, []);
+
+  const fetchP2PChannels = useCallback(async () => {
+    return apiGet<{
+      ok: boolean;
+      channels: Array<{
+        id: string;
+        pairKey: string;
+        sessionA: string;
+        sessionB: string;
+        maxHops: number;
+        updatedAt: string;
+        messages: Array<{
+          id: string;
+          fromSessionId: string;
+          fromCoder: string;
+          toSessionId: string;
+          toCoder: string;
+          prompt: string;
+          replyExcerpt?: string;
+          hopIndex: number;
+          maxHops: number;
+          loopBlocked: boolean;
+          status: string;
+          createdAt: string;
+          blake3Proof: string;
+        }>;
+      }>;
+    }>('/api/agent-bridge/channels');
+  }, []);
+
+  const sendP2PHandoff = useCallback(
+    async (opts: {
+      fromSessionId: string;
+      toSessionId: string;
+      prompt: string;
+      autoExecute?: boolean;
+      maxHops?: number;
+    }) => {
+      const res = await apiPost<{
+        ok: boolean;
+        channel: unknown;
+        message: {
+          id: string;
+          loopBlocked: boolean;
+          hopIndex: number;
+          maxHops: number;
+          replyExcerpt?: string;
+          status: string;
+        };
+        sessions?: RemoteAgentSession[];
+        error?: string;
+      }>('/api/agent-bridge/handoff', opts);
+      if (res.sessions) setSessions(res.sessions);
+      return res;
+    },
+    [],
+  );
+
+  const runAcpRpc = useCallback(async (method: string, params: Record<string, unknown> = {}) => {
+    return apiPost<{
+      jsonrpc: '2.0';
+      id: string | number | null;
+      result?: Record<string, unknown>;
+      error?: { code: number; message: string };
+    }>('/api/acp/rpc', {
+      jsonrpc: '2.0',
+      id: Date.now(),
+      method,
+      params,
+    });
+  }, []);
+
   return {
     status,
     sessions,
@@ -837,5 +965,12 @@ export function useRemoteBridge(options?: {
     claimByPin,
     rotatePairing,
     revokeDevice,
+    createSessionWorktree,
+    getWorktreeDiff,
+    mergeSessionWorktree,
+    removeSessionWorktree,
+    fetchP2PChannels,
+    sendP2PHandoff,
+    runAcpRpc,
   };
 }

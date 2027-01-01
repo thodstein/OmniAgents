@@ -27,6 +27,17 @@ import type {
   LlmModelEntry,
   LlmProviderProfile,
 } from '../engine/models_and_registry';
+import type {
+  CircuitBreakerStatus,
+  OmniRouteCandidateScore,
+  OmniRouteFrankensteinReport,
+  OmniRoutePersistedState,
+  OmniRouteRouteLogEntry,
+  OmniRouteRuntimeConfig,
+  OmniRouteStrategy,
+  OmniRouteVirtualCombo,
+  ProviderCircuitState,
+} from '../engine/omniroute_gateway';
 
 export type {
   BypassFrankensteinConfig,
@@ -38,6 +49,15 @@ export type {
   CoderModelSlotConfig,
   LlmModelEntry,
   LlmProviderProfile,
+  CircuitBreakerStatus,
+  OmniRouteCandidateScore,
+  OmniRouteFrankensteinReport,
+  OmniRoutePersistedState,
+  OmniRouteRouteLogEntry,
+  OmniRouteRuntimeConfig,
+  OmniRouteStrategy,
+  OmniRouteVirtualCombo,
+  ProviderCircuitState,
 };
 
 export interface SwarmWorker {
@@ -135,6 +155,7 @@ export interface OmniAppState {
   coderSlots: CoderModelSlotConfig[];
   antigravityProxy: AntigravityProxyConfig;
   antigravityProxyRunning: boolean;
+  omniRoute?: OmniRoutePersistedState;
   bypassConfig: BypassFrankensteinConfig;
   bypassProxyStatus?: {
     running: boolean;

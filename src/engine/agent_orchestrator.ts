@@ -322,9 +322,9 @@ export const PRESET_RECIPES: PresetOrchestrationRecipe[] = [
   },
   {
     id: 'donor-patch-release-build',
-    title: 'Release Factory: Аудит 25 доноров и упаковка релиза',
+    title: 'Release Factory: Аудит 28 движков и упаковка релиза',
     category: 'Релизы и Сборка',
-    description: 'Запуск self-test по всем 25 движкам Франкенштейна, проверка 74 донорских утилит и запечатывание CAS снапшота.',
+    description: 'Запуск self-test по всем 28 движкам Франкенштейна, проверка 79 донорских утилит и запечатывание CAS снапшота.',
     prompt: 'Проверить хеши доноров rg, fd, bat, delta, jq, allsports, запустить self-test Франкенштейна и зафиксировать CAS манифест релиза.',
     targetCoder: 'devin',
     recommendedProfile: 'deep_research_audit',

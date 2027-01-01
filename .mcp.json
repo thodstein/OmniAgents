@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "omniagents": {
+      "type": "http",
+      "url": "http://localhost:3000/api/mcp/rpc"
+    }
+  },
+  "omniroute": {
+    "baseUrl": "http://localhost:3000/api/omniroute/v1",
+    "combo": "omniroute/auto",
+    "env": {
+      "ANTHROPIC_BASE_URL": "http://localhost:3000/api/omniroute",
+      "OPENAI_BASE_URL": "http://localhost:3000/api/omniroute/v1",
+      "OMNIROUTE_COMBO": "omniroute/auto"
+    }
+  }
+}

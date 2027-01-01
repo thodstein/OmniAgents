@@ -74,7 +74,7 @@ interface AgentsControlViewProps {
   onConsumeAttachFile?: () => void;
 }
 
-type InspectorTab = 'plan' | 'diff' | 'skills' | 'hitl' | 'pty';
+type InspectorTab = 'plan' | 'diff' | 'skills' | 'mesh' | 'hitl' | 'pty';
 
 const CODERS: Array<{ id: RemoteCoderKind; label: string; defaultModel: string }> = [
   { id: 'antigravity', label: 'Antigravity', defaultModel: 'gemini-3.1-pro' },
@@ -217,6 +217,46 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
   const [filePeekErr, setFilePeekErr] = useState<string | null>(null);
   const [filePeekBusy, setFilePeekBusy] = useState(false);
 
+  // Git Worktree, Task Sub-Router & Spend Cap, Two-Way P2P Handoff (Mesh tab)
+  const [worktreeBranchInput, setWorktreeBranchInput] = useState('');
+  const [worktreeDiffText, setWorktreeDiffText] = useState<string | null>(null);
+  const [worktreeStatusShort, setWorktreeStatusShort] = useState<string>('');
+  const [worktreeNeedsGitInit, setWorktreeNeedsGitInit] = useState(false);
+  const [worktreeBusy, setWorktreeBusy] = useState(false);
+  const [spendCapDraft, setSpendCapDraft] = useState('0');
+  const [budgetBusy, setBudgetBusy] = useState(false);
+  const [p2pTargetId, setP2pTargetId] = useState('');
+  const [p2pPrompt, setP2pPrompt] = useState('');
+  const [p2pMaxHops, setP2pMaxHops] = useState(4);
+  const [p2pAutoExec, setP2pAutoExec] = useState(true);
+  const [p2pBusy, setP2pBusy] = useState(false);
+  const [p2pLoading, setP2pLoading] = useState(false);
+  const [p2pChannels, setP2pChannels] = useState<
+    Array<{
+      id: string;
+      pairKey: string;
+      sessionA: string;
+      sessionB: string;
+      maxHops: number;
+      updatedAt: string;
+      messages: Array<{
+        id: string;
+        fromSessionId: string;
+        fromCoder: string;
+        toSessionId: string;
+        toCoder: string;
+        prompt: string;
+        replyExcerpt?: string;
+        hopIndex: number;
+        maxHops: number;
+        loopBlocked: boolean;
+        status: string;
+        createdAt: string;
+        blake3Proof: string;
+      }>;
+    }>
+  >([]);
+
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [slashFocusIdx, setSlashFocusIdx] = useState(0);
   const [slashDismissed, setSlashDismissed] = useState(false);
@@ -276,12 +316,24 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
       });
   }, [initialAttachFile, activeSession?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Sync customRules draft when switching active session
+  // Sync customRules, spendCapDraft, worktree branch & p2p target when switching active session
   useEffect(() => {
     setRulesDraft(activeSession?.customRules ?? '');
     setRenamingSession(false);
     setRenameDraft(activeSession?.title ?? '');
-  }, [activeSession?.id, activeSession?.customRules, activeSession?.title]);
+    setSpendCapDraft(String(activeSession?.spendCapUsd ?? 0));
+    setWorktreeNeedsGitInit(false);
+    setWorktreeDiffText(null);
+    setWorktreeStatusShort('');
+    if (activeSession?.id) {
+      const slugBase = activeSession.id.replace(/[^a-z0-9-]/gi, '').slice(-8) || 'agent';
+      setWorktreeBranchInput(activeSession.worktreeBranch || `wt/${activeSession.coder}-${slugBase}`);
+    }
+    const otherSession = bridge.sessions.find((s) => s.id !== activeSession?.id);
+    if (otherSession && (!p2pTargetId || p2pTargetId === activeSession?.id)) {
+      setP2pTargetId(otherSession.id);
+    }
+  }, [activeSession?.id, activeSession?.customRules, activeSession?.title, activeSession?.spendCapUsd, activeSession?.worktreeBranch, activeSession?.coder, bridge.sessions, p2pTargetId]);
 
   // Pre-select up to 2 sessions when Broadcast panel opens
   useEffect(() => {
@@ -292,6 +344,27 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
       return bridge.sessions.slice(0, Math.min(2, bridge.sessions.length)).map((s) => s.id);
     });
   }, [broadcastOpen, bridge.sessions]);
+
+  // Load P2P bridge channels when Mesh tab is opened
+  useEffect(() => {
+    if (inspectorTab !== 'mesh') return;
+    let cancelled = false;
+    setP2pLoading(true);
+    void bridge
+      .fetchP2PChannels()
+      .then((res) => {
+        if (!cancelled) setP2pChannels(res.channels ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setP2pChannels([]);
+      })
+      .finally(() => {
+        if (!cancelled) setP2pLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [inspectorTab, bridge.fetchP2PChannels]);
 
   // Load recent workspace files when Diff tab is opened
   useEffect(() => {
@@ -340,6 +413,9 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
     const addOpt = (value: string, label: string) => {
       if (value && !map.has(value)) map.set(value, label);
     };
+    addOpt('omniroute/auto', 'omniroute/auto · Smart 429 Failover');
+    addOpt('omniroute/coding-best', 'omniroute/coding-best · Flagship Coders');
+    addOpt('omniroute/local-first', 'omniroute/local-first · Local Airgap');
     addOpt('gemini-3.1-pro', 'gemini-3.1-pro');
     addOpt('claude-sonnet-4-6', 'claude-sonnet-4-6');
     addOpt('deepseek-r1', 'deepseek-r1');
@@ -942,6 +1018,143 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
     notify('Выполнен VRAM Preempt для приоритетных агентов.');
   };
 
+  const handleCreateWorktree = async (autoInitGitIfMissing = false) => {
+    if (!activeSession || worktreeBusy) return;
+    setWorktreeBusy(true);
+    try {
+      const branch = worktreeBranchInput.trim() || undefined;
+      const res = await bridge.createSessionWorktree(activeSession.id, {
+        branchName: branch,
+        autoInitGitIfMissing,
+      });
+      setWorktreeNeedsGitInit(false);
+      notify(res.message || `Worktree ${res.slug} (${res.branch}) создан.`);
+      await onRefresh();
+    } catch (err) {
+      const msg = (err as Error).message || '';
+      if (msg.includes('NOT_A_GIT_REPO') || msg.toLowerCase().includes('git')) {
+        setWorktreeNeedsGitInit(true);
+      }
+      notify(`Worktree: ${msg}`);
+    } finally {
+      setWorktreeBusy(false);
+    }
+  };
+
+  const handleLoadWorktreeDiff = async () => {
+    if (!activeSession?.worktreeSlug || worktreeBusy) return;
+    setWorktreeBusy(true);
+    try {
+      const res = await bridge.getWorktreeDiff(activeSession.worktreeSlug);
+      setWorktreeStatusShort(res.statusShort || '');
+      setWorktreeDiffText(res.diff || '(изменений в worktree пока нет)');
+    } catch (err) {
+      notify(`Ошибка чтения Worktree Diff: ${(err as Error).message}`);
+    } finally {
+      setWorktreeBusy(false);
+    }
+  };
+
+  const handleMergeWorktree = async () => {
+    if (!activeSession?.worktreeSlug || worktreeBusy) return;
+    setWorktreeBusy(true);
+    try {
+      const res = await bridge.mergeSessionWorktree(
+        activeSession.worktreeSlug,
+        `Merge agent worktree ${activeSession.worktreeSlug}`,
+      );
+      notify(`Ветка ${res.mergedBranch} влита в HEAD (${res.commitHash || 'ok'}).`);
+      await handleLoadWorktreeDiff();
+      await onRefresh();
+    } catch (err) {
+      notify(`Ошибка Merge Worktree: ${(err as Error).message}`);
+    } finally {
+      setWorktreeBusy(false);
+    }
+  };
+
+  const handleRemoveWorktree = async () => {
+    if (!activeSession?.worktreeSlug || worktreeBusy) return;
+    setWorktreeBusy(true);
+    try {
+      const slug = activeSession.worktreeSlug;
+      await bridge.removeSessionWorktree(slug, activeSession.id);
+      setWorktreeDiffText(null);
+      setWorktreeStatusShort('');
+      notify(`Worktree ${slug} удалён, сессия возвращена в корень воркспейса.`);
+      await onRefresh();
+    } catch (err) {
+      notify(`Ошибка удаления Worktree: ${(err as Error).message}`);
+    } finally {
+      setWorktreeBusy(false);
+    }
+  };
+
+  const handleToggleSubRouter = async () => {
+    if (!activeSession || budgetBusy) return;
+    setBudgetBusy(true);
+    try {
+      const next = activeSession.subRouterEnabled === false;
+      await bridge.updateSession(activeSession.id, { subRouterEnabled: next });
+      notify(`Task Sub-Router ${next ? 'включён' : 'выключен'} для сессии.`);
+    } catch (err) {
+      notify(`Ошибка переключения Sub-Router: ${(err as Error).message}`);
+    } finally {
+      setBudgetBusy(false);
+    }
+  };
+
+  const handleSaveSpendCap = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!activeSession || budgetBusy) return;
+    const parsed = Math.max(0, Number(spendCapDraft) || 0);
+    setBudgetBusy(true);
+    try {
+      await bridge.updateSession(activeSession.id, { spendCapUsd: parsed });
+      notify(parsed > 0 ? `Spend Cap установлен: $${parsed.toFixed(2)}.` : 'Лимит бюджета снят ($0 = без лимита).');
+    } catch (err) {
+      notify(`Ошибка сохранения Spend Cap: ${(err as Error).message}`);
+    } finally {
+      setBudgetBusy(false);
+    }
+  };
+
+  const handleRefreshP2PChannels = async () => {
+    setP2pLoading(true);
+    try {
+      const res = await bridge.fetchP2PChannels();
+      setP2pChannels(res.channels ?? []);
+    } finally {
+      setP2pLoading(false);
+    }
+  };
+
+  const handleSendP2PHandoff = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeSession || !p2pTargetId || !p2pPrompt.trim() || p2pBusy) return;
+    setP2pBusy(true);
+    try {
+      const res = await bridge.sendP2PHandoff({
+        fromSessionId: activeSession.id,
+        toSessionId: p2pTargetId,
+        prompt: p2pPrompt.trim(),
+        autoExecute: p2pAutoExec,
+        maxHops: p2pMaxHops,
+      });
+      if (res.message?.loopBlocked) {
+        notify(`Loop Guard заблокировал P2P-цепочку (hop ${res.message.hopIndex}/${res.message.maxHops}).`);
+      } else {
+        setP2pPrompt('');
+        notify(`P2P Handoff отправлен (${res.message?.status || 'ok'}, hop ${res.message?.hopIndex ?? 1}/${p2pMaxHops}).`);
+      }
+      await handleRefreshP2PChannels();
+    } catch (err) {
+      notify(`Ошибка P2P Handoff: ${(err as Error).message}`);
+    } finally {
+      setP2pBusy(false);
+    }
+  };
+
   const toggleToolExpand = (id: string) => {
     setExpandedToolIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
@@ -1469,14 +1682,40 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                   >
                     {activeSession.daemonDeviceId
                       ? 'daemon'
-                      : activeSession.executionBackend === 'custom_provider'
-                        ? 'api-provider'
-                        : activeSession.executionBackend === 'gemini_api'
-                          ? 'gemini-api'
-                          : activeSession.executionBackend === 'local_pipeline'
-                            ? 'local'
-                            : activeSession.lastBackendUsed?.split(':')[0] || 'auto'}
+                      : activeSession.providerId === 'prov-omniroute' || activeSession.model.startsWith('omniroute/')
+                        ? 'omniroute'
+                        : activeSession.executionBackend === 'custom_provider'
+                          ? 'api-provider'
+                          : activeSession.executionBackend === 'gemini_api'
+                            ? 'gemini-api'
+                            : activeSession.executionBackend === 'local_pipeline'
+                              ? 'local'
+                              : activeSession.lastBackendUsed?.split(':')[0] || 'auto'}
                   </button>
+                  {activeSession.worktreeBranch && (
+                    <button
+                      type="button"
+                      onClick={() => setInspectorTab('mesh')}
+                      title={`Изолированный Git Worktree: ${activeSession.worktreeSlug}`}
+                      className="px-1.5 py-0.5 rounded border border-emerald-500/40 text-emerald-600 dark:text-emerald-400 hover:border-emerald-500"
+                    >
+                      wt:{activeSession.worktreeBranch}
+                    </button>
+                  )}
+                  {(activeSession.spendCapUsd ?? 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setInspectorTab('mesh')}
+                      title="Лимит расхода сессии (Spend Cap)"
+                      className={`px-1.5 py-0.5 rounded border ${
+                        (activeSession.metrics?.estimatedCostUsd ?? 0) >= (activeSession.spendCapUsd ?? 0)
+                          ? 'border-amber-500 text-amber-600 dark:text-amber-400'
+                          : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      ${(activeSession.metrics?.estimatedCostUsd ?? 0).toFixed(2)}/${(activeSession.spendCapUsd ?? 0).toFixed(2)}
+                    </button>
+                  )}
                   <span>{activeSession.metrics?.totalToolCalls ?? 0} вызовов</span>
                   <span aria-hidden="true">·</span>
                   <span>{activeSession.metrics?.avgLatencyMs ?? 0} мс</span>
@@ -2036,14 +2275,14 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
           </div>
         </section>
 
-        {/* RIGHT COLUMN (4 cols): 5-Tab Detailed Agent Inspector */}
+        {/* RIGHT COLUMN (4 cols): 6-Tab Detailed Agent Inspector */}
         <aside className="xl:col-span-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col">
-          {/* 5 Inspector Tabs */}
-          <div className="grid grid-cols-5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0E131F] text-[11px] font-medium">
+          {/* 6 Inspector Tabs */}
+          <div className="flex overflow-x-auto sm:grid sm:grid-cols-6 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0E131F] text-[11px] font-medium">
             <button
               type="button"
               onClick={() => setInspectorTab('plan')}
-              className={`py-2.5 px-1 text-center transition-colors border-b-2 whitespace-nowrap ${
+              className={`shrink-0 flex-1 py-2.5 px-2 sm:px-1 text-center transition-colors border-b-2 whitespace-nowrap ${
                 inspectorTab === 'plan'
                   ? 'border-blue-600 text-blue-600 dark:text-blue-400'
                   : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-200'
@@ -2054,7 +2293,7 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
             <button
               type="button"
               onClick={() => setInspectorTab('diff')}
-              className={`py-2.5 px-1 text-center transition-colors border-b-2 whitespace-nowrap ${
+              className={`shrink-0 flex-1 py-2.5 px-2 sm:px-1 text-center transition-colors border-b-2 whitespace-nowrap ${
                 inspectorTab === 'diff'
                   ? 'border-amber-600 text-amber-600 dark:text-amber-400'
                   : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-200'
@@ -2065,7 +2304,7 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
             <button
               type="button"
               onClick={() => setInspectorTab('skills')}
-              className={`py-2.5 px-1 text-center transition-colors border-b-2 whitespace-nowrap ${
+              className={`shrink-0 flex-1 py-2.5 px-2 sm:px-1 text-center transition-colors border-b-2 whitespace-nowrap ${
                 inspectorTab === 'skills'
                   ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
                   : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-200'
@@ -2075,8 +2314,19 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => setInspectorTab('mesh')}
+              className={`shrink-0 flex-1 py-2.5 px-2 sm:px-1 text-center transition-colors border-b-2 whitespace-nowrap ${
+                inspectorTab === 'mesh'
+                  ? 'border-cyan-600 text-cyan-600 dark:text-cyan-400'
+                  : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              Мост
+            </button>
+            <button
+              type="button"
               onClick={() => setInspectorTab('hitl')}
-              className={`py-2.5 px-1 text-center transition-colors border-b-2 whitespace-nowrap ${
+              className={`shrink-0 flex-1 py-2.5 px-2 sm:px-1 text-center transition-colors border-b-2 whitespace-nowrap ${
                 inspectorTab === 'hitl'
                   ? 'border-blue-600 text-blue-600 dark:text-blue-400'
                   : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-200'
@@ -2087,7 +2337,7 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
             <button
               type="button"
               onClick={() => setInspectorTab('pty')}
-              className={`py-2.5 px-1 text-center transition-colors border-b-2 whitespace-nowrap ${
+              className={`shrink-0 flex-1 py-2.5 px-2 sm:px-1 text-center transition-colors border-b-2 whitespace-nowrap ${
                 inspectorTab === 'pty'
                   ? 'border-emerald-600 text-emerald-600 dark:text-emerald-400'
                   : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-200'
@@ -2797,7 +3047,278 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
               </div>
             )}
 
-            {/* TAB 4: HITL APPROVALS + OMNISWITCH ACCOUNTS + VRAM */}
+            {/* TAB 4: GIT WORKTREE ISOLATION + TASK SUB-ROUTER + P2P MULTI-AGENT HANDOFF */}
+            {inspectorTab === 'mesh' && activeSession && (
+              <div className="space-y-4">
+                {/* 1. Git Worktree Isolator */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    <span className="inline-flex items-center gap-1.5">
+                      <GitFork className="w-3.5 h-3.5 text-emerald-500" />
+                      Git Worktree Изоляция
+                    </span>
+                    <span className="font-mono text-[10px] text-slate-500">
+                      {activeSession.worktreeSlug ? activeSession.worktreeSlug : 'основной корень'}
+                    </span>
+                  </div>
+
+                  {activeSession.worktreeSlug ? (
+                    <div className="p-2.5 rounded-md border border-emerald-500/40 bg-emerald-50/40 dark:bg-emerald-950/20 space-y-2">
+                      <div className="text-[11px] font-mono text-emerald-700 dark:text-emerald-300 space-y-0.5">
+                        <div>Ветка: {activeSession.worktreeBranch}</div>
+                        <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                          {activeSession.workspaceDir}
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <button
+                          type="button"
+                          disabled={worktreeBusy}
+                          onClick={() => void handleLoadWorktreeDiff()}
+                          className="py-1.5 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:border-blue-500 disabled:opacity-40"
+                        >
+                          Diff
+                        </button>
+                        <button
+                          type="button"
+                          disabled={worktreeBusy}
+                          onClick={() => void handleMergeWorktree()}
+                          className="py-1.5 px-2 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-medium disabled:opacity-40"
+                        >
+                          Влить HEAD
+                        </button>
+                        <button
+                          type="button"
+                          disabled={worktreeBusy}
+                          onClick={() => void handleRemoveWorktree()}
+                          className="py-1.5 px-2 rounded border border-red-400/60 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 text-[11px] font-medium disabled:opacity-40"
+                        >
+                          Удалить
+                        </button>
+                      </div>
+                      {worktreeStatusShort && (
+                        <pre className="p-2 rounded bg-slate-950 text-amber-300 font-mono text-[10px] overflow-x-auto">
+                          {worktreeStatusShort}
+                        </pre>
+                      )}
+                      {worktreeDiffText !== null && (
+                        <pre className="p-2 rounded bg-slate-950 text-emerald-300 font-mono text-[10px] max-h-40 overflow-y-auto whitespace-pre-wrap break-all">
+                          {worktreeDiffText}
+                        </pre>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          value={worktreeBranchInput}
+                          onChange={(e) => setWorktreeBranchInput(e.target.value)}
+                          placeholder="wt/agent-feature"
+                          className="flex-1 min-w-0 px-2.5 py-1.5 text-xs font-mono rounded-md bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                        />
+                        <button
+                          type="button"
+                          disabled={worktreeBusy}
+                          onClick={() => void handleCreateWorktree(false)}
+                          className="px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium whitespace-nowrap disabled:opacity-40"
+                        >
+                          {worktreeBusy ? '…' : 'Создать WT'}
+                        </button>
+                      </div>
+                      {worktreeNeedsGitInit && (
+                        <button
+                          type="button"
+                          disabled={worktreeBusy}
+                          onClick={() => void handleCreateWorktree(true)}
+                          className="w-full py-1.5 px-2.5 rounded-md border border-amber-500/60 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 text-[11px] font-medium hover:border-amber-500 disabled:opacity-40"
+                        >
+                          Инициализировать git-песочницу и создать Worktree
+                        </button>
+                      )}
+                      <div className="text-[10px] text-slate-500 leading-relaxed">
+                        Копирует файлы из <span className="font-mono">.worktreeinclude</span> и блокирует <span className="font-mono">.env*</span> / приватные ключи.
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* 2. Task Sub-Router & Spend Cap */}
+                <div className="space-y-2.5 pt-3 border-t border-slate-200 dark:border-slate-800">
+                  <div className="flex items-center justify-between text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Zap className="w-3.5 h-3.5 text-cyan-500" />
+                      Task Sub-Router и Spend Cap ($)
+                    </span>
+                    <span className="font-mono text-[10px] tabular-nums text-slate-500">
+                      потрачено ${(activeSession.metrics?.estimatedCostUsd ?? 0).toFixed(3)}
+                    </span>
+                  </div>
+
+                  <label className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 cursor-pointer">
+                    <div>
+                      <div className="text-xs font-medium text-slate-900 dark:text-slate-100">Task-Aware Sub-Router</div>
+                      <div className="text-[10px] text-slate-500">
+                        Автовыбор маршрута (thinking / codeEdit / background / longContext)
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={activeSession.subRouterEnabled !== false}
+                      disabled={budgetBusy}
+                      onChange={() => void handleToggleSubRouter()}
+                      className="rounded border-slate-300 text-cyan-600 focus:ring-cyan-500"
+                    />
+                  </label>
+
+                  <form onSubmit={(e) => void handleSaveSpendCap(e)} className="flex items-center gap-1.5">
+                    <div className="relative flex-1 min-w-0">
+                      <span className="absolute left-2.5 top-1/2 -translate-y-1/2 font-mono text-xs text-slate-400">$</span>
+                      <input
+                        type="number"
+                        step="0.25"
+                        min="0"
+                        value={spendCapDraft}
+                        onChange={(e) => setSpendCapDraft(e.target.value)}
+                        aria-label="Лимит бюджета Spend Cap в USD"
+                        placeholder="0.00"
+                        className="w-full pl-6 pr-2.5 py-1.5 text-xs font-mono tabular-nums rounded-md bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={budgetBusy}
+                      className="px-3 py-1.5 rounded-md bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-medium whitespace-nowrap disabled:opacity-40"
+                    >
+                      Сохранить Cap
+                    </button>
+                  </form>
+                  <div className="text-[10px] text-slate-500">
+                    При превышении Spend Cap запрос принудительно уходит на локальный контур <span className="font-mono">omniroute/local-first</span>.
+                  </div>
+                </div>
+
+                {/* 3. Two-Way P2P Multi-Agent Handoff */}
+                <div className="space-y-2.5 pt-3 border-t border-slate-200 dark:border-slate-800">
+                  <div className="flex items-center justify-between text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Share2 className="w-3.5 h-3.5 text-indigo-500" />
+                      Two-Way P2P Мост (Handoff)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleRefreshP2PChannels()}
+                      disabled={p2pLoading}
+                      aria-label="Обновить P2P каналы"
+                      className="p-1 rounded border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${p2pLoading ? 'animate-spin' : ''}`} />
+                    </button>
+                  </div>
+
+                  {bridge.sessions.filter((s) => s.id !== activeSession.id).length === 0 ? (
+                    <div className="p-2.5 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-[11px] text-slate-500">
+                      Создайте вторую сессию агента (кнопка «+» слева) для двустороннего P2P Handoff.
+                    </div>
+                  ) : (
+                    <form onSubmit={(e) => void handleSendP2PHandoff(e)} className="space-y-2">
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <select
+                          aria-label="Целевая сессия P2P Handoff"
+                          value={p2pTargetId}
+                          onChange={(e) => setP2pTargetId(e.target.value)}
+                          className="col-span-2 px-2 py-1.5 text-xs rounded-md bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                        >
+                          {bridge.sessions
+                            .filter((s) => s.id !== activeSession.id)
+                            .map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.title} ({s.coder})
+                              </option>
+                            ))}
+                        </select>
+                        <input
+                          type="number"
+                          min={1}
+                          max={8}
+                          value={p2pMaxHops}
+                          onChange={(e) => setP2pMaxHops(Math.max(1, Math.min(8, Number(e.target.value) || 4)))}
+                          title="maxHops (Loop Guard)"
+                          aria-label="maxHops Loop Guard"
+                          className="px-2 py-1.5 text-xs font-mono tabular-nums rounded-md bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                        />
+                      </div>
+
+                      <textarea
+                        rows={2}
+                        value={p2pPrompt}
+                        onChange={(e) => setP2pPrompt(e.target.value)}
+                        placeholder="Передать подзадачу целевому агенту..."
+                        className="w-full p-2 text-xs rounded-md bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                      />
+
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={p2pAutoExec}
+                            onChange={(e) => setP2pAutoExec(e.target.checked)}
+                            className="rounded border-slate-300 text-indigo-600"
+                          />
+                          Авто-запуск на целевом агенте
+                        </label>
+                        <button
+                          type="submit"
+                          disabled={p2pBusy || !p2pPrompt.trim() || !p2pTargetId}
+                          className="px-3 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium whitespace-nowrap disabled:opacity-40"
+                        >
+                          {p2pBusy ? 'Отправка…' : 'Отправить Handoff'}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {/* P2P Channel History */}
+                  <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                    {p2pChannels.length === 0 ? (
+                      <div className="text-[11px] text-slate-500">История P2P-мостов пока пуста.</div>
+                    ) : (
+                      p2pChannels
+                        .flatMap((ch) => ch.messages)
+                        .slice(-6)
+                        .reverse()
+                        .map((msg) => (
+                          <div
+                            key={msg.id}
+                            className={`p-2 rounded border text-[11px] space-y-1 ${
+                              msg.loopBlocked
+                                ? 'border-red-500/50 bg-red-50/40 dark:bg-red-950/20'
+                                : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
+                              <span className="truncate text-indigo-600 dark:text-indigo-400">
+                                {msg.fromCoder} → {msg.toCoder}
+                              </span>
+                              <span className={msg.loopBlocked ? 'text-red-500 font-semibold' : 'text-slate-500'}>
+                                hop {msg.hopIndex}/{msg.maxHops} · {msg.loopBlocked ? 'BLOCKED' : msg.status}
+                              </span>
+                            </div>
+                            <div className="text-slate-800 dark:text-slate-200 line-clamp-2">{msg.prompt}</div>
+                            {msg.replyExcerpt && (
+                              <div className="text-[10px] font-mono text-emerald-700 dark:text-emerald-400 line-clamp-2">
+                                ↳ {msg.replyExcerpt}
+                              </div>
+                            )}
+                          </div>
+                        ))
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 5: HITL APPROVALS + OMNISWITCH ACCOUNTS + VRAM */}
             {inspectorTab === 'hitl' && (
               <div className="space-y-4">
                 <div className="space-y-2.5">

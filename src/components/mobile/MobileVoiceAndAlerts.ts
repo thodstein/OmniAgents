@@ -175,9 +175,9 @@ export function useMobileTts() {
 
 export function triggerHaptic(pattern: number[] = [25]) {
   try {
-    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate(pattern);
-    }
+    if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+    if ('userActivation' in navigator && !navigator.userActivation.hasBeenActive) return;
+    navigator.vibrate(pattern);
   } catch {
     // ignore
   }
@@ -185,6 +185,9 @@ export function triggerHaptic(pattern: number[] = [25]) {
 
 export function playAlertChime(kind: 'done' | 'hitl' = 'done') {
   try {
+    if (typeof navigator !== 'undefined' && 'userActivation' in navigator && !navigator.userActivation.hasBeenActive) {
+      return;
+    }
     const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctx) return;
     const ctx = new Ctx();

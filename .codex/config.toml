@@ -1,0 +1,19 @@
+# OmniAgents OS · MCP Connector for OpenAI Codex CLI
+model = "omniroute/auto"
+model_provider = "omniroute"
+
+[model_providers.omniroute]
+name = "OmniRoute Universal Gateway"
+base_url = "http://localhost:3000/api/omniroute/v1"
+env_key = "OMNIROUTE_API_KEY"
+wire_api = "chat"
+
+[mcp_servers.omniagents]
+url = "http://localhost:3000/api/mcp/rpc"
+startup_timeout_sec = 15
+tool_timeout_sec = 60
+
+[mcp_servers.omniagents_stdio]
+command = "node"
+args = ["omni-mcp-stdio-bridge.mjs"]
+env = { OMNI_MCP_URL = "http://localhost:3000/api/mcp/rpc" }

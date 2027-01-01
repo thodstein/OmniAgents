@@ -1843,6 +1843,11 @@ export function MobileFrankensteinApp({
           if (!activeSession) return;
           await bridge.updateSession(activeSession.id, patch);
         }}
+        onCreateWorktree={async () => {
+          if (!activeSession) return;
+          const wt = await bridge.createSessionWorktree(activeSession.id, { autoInitGitIfMissing: true });
+          setMobileNotice(`Создан Worktree: ${wt.branch || wt.slug}.`);
+        }}
         onEnqueuePrompt={async (prompt) => {
           if (!activeSession) return;
           await bridge.enqueuePrompt(activeSession.id, prompt);

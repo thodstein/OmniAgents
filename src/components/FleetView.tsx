@@ -85,6 +85,8 @@ export const FleetView: React.FC<Props> = ({
   const [waveBusy, setWaveBusy] = useState(false);
   const [featureFilter, setFeatureFilter] = useState('Все');
   const [busy, setBusy] = useState(false);
+  const [worktreeBusyId, setWorktreeBusyId] = useState<string | null>(null);
+  const [workerWorktreeDiff, setWorkerWorktreeDiff] = useState<Record<string, { slug: string; branch: string; diff: string; statusShort: string }>>({});
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -503,6 +505,60 @@ export const FleetView: React.FC<Props> = ({
     a.download = `report-${w.id}.md`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleCreateWorkerWorktree = async (w: SwarmWorker) => {
+    const slug = `worker-${w.id.replace(/[^a-z0-9]/gi, '').slice(-8) || 'task'}`;
+    const branchName = w.worktreeBranch || `wt/${w.coder}-${slug}`;
+    setWorktreeBusyId(w.id);
+    setError(null);
+    try {
+      const res = await apiPost<{ ok: boolean; slug: string; branch: string; relPath: string; message: string }>(
+        '/api/worktrees/create',
+        { slug, branchName, autoInitGitIfMissing: true },
+      );
+      setNotice(`Изолированный Worktree для ${w.id}: ${res.relPath} (ветка ${res.branch}).`);
+      const diffRes = await apiGet<{ ok: boolean; slug: string; branch: string; statusShort: string; diff: string }>(
+        `/api/worktrees/${encodeURIComponent(res.slug)}/diff`,
+      );
+      setWorkerWorktreeDiff((prev) => ({
+        ...prev,
+        [w.id]: {
+          slug: diffRes.slug,
+          branch: diffRes.branch,
+          statusShort: diffRes.statusShort || '',
+          diff: diffRes.diff || '(чистый worktree без локальных правок)',
+        },
+      }));
+    } catch (err) {
+      setError(`Worktree воркера ${w.id}: ${(err as Error).message}`);
+    } finally {
+      setWorktreeBusyId(null);
+    }
+  };
+
+  const handleCheckWorkerWorktreeDiff = async (w: SwarmWorker) => {
+    const slug = `worker-${w.id.replace(/[^a-z0-9]/gi, '').slice(-8) || 'task'}`;
+    setWorktreeBusyId(w.id);
+    setError(null);
+    try {
+      const diffRes = await apiGet<{ ok: boolean; slug: string; branch: string; statusShort: string; diff: string }>(
+        `/api/worktrees/${encodeURIComponent(slug)}/diff`,
+      );
+      setWorkerWorktreeDiff((prev) => ({
+        ...prev,
+        [w.id]: {
+          slug: diffRes.slug,
+          branch: diffRes.branch,
+          statusShort: diffRes.statusShort || '',
+          diff: diffRes.diff || '(чистый worktree без локальных правок)',
+        },
+      }));
+    } catch (err) {
+      setError(`Diff worktree (${slug}): ${(err as Error).message}`);
+    } finally {
+      setWorktreeBusyId(null);
+    }
   };
 
   const handleDecision = async (id: string, decision: 'approved' | 'rejected') => {
@@ -1285,8 +1341,54 @@ export const FleetView: React.FC<Props> = ({
                                     <Sparkles className="w-3 h-3" />
                                     В OmniDistill Trace
                                   </button>
+                                  <button
+                                    type="button"
+                                    disabled={worktreeBusyId === w.id}
+                                    onClick={() => void handleCreateWorkerWorktree(w)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-emerald-400/70 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 whitespace-nowrap disabled:opacity-40"
+                                  >
+                                    <GitBranch className="w-3 h-3" />
+                                    {worktreeBusyId === w.id ? 'WT…' : 'Создать Worktree'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={worktreeBusyId === w.id}
+                                    onClick={() => void handleCheckWorkerWorktreeDiff(w)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap disabled:opacity-40"
+                                  >
+                                    Worktree Diff
+                                  </button>
                                 </div>
                               </div>
+
+                              {workerWorktreeDiff[w.id] && (
+                                <div className="p-2.5 rounded bg-slate-950 border border-emerald-700/50 text-[11px] font-mono space-y-1">
+                                  <div className="flex items-center justify-between text-emerald-400">
+                                    <span>
+                                      Worktree {workerWorktreeDiff[w.id].slug} · {workerWorktreeDiff[w.id].branch}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setWorkerWorktreeDiff((prev) => {
+                                          const copy = { ...prev };
+                                          delete copy[w.id];
+                                          return copy;
+                                        })
+                                      }
+                                      className="text-slate-400 hover:text-white"
+                                    >
+                                      ×
+                                    </button>
+                                  </div>
+                                  {workerWorktreeDiff[w.id].statusShort && (
+                                    <pre className="text-amber-300 whitespace-pre-wrap">{workerWorktreeDiff[w.id].statusShort}</pre>
+                                  )}
+                                  <pre className="text-slate-200 max-h-36 overflow-y-auto whitespace-pre-wrap break-all">
+                                    {workerWorktreeDiff[w.id].diff}
+                                  </pre>
+                                </div>
+                              )}
 
                               <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
                                 <div className="p-2.5 rounded bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">

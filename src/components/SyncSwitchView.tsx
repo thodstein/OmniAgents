@@ -19,6 +19,7 @@ import {
   Trash2,
   Upload,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import {
   apiGet,
@@ -26,6 +27,10 @@ import {
   type BypassFrankensteinConfig,
   type LlmModelEntry,
   type OmniAppState,
+  type OmniRouteCandidateScore,
+  type OmniRouteFrankensteinReport,
+  type OmniRoutePersistedState,
+  type OmniRouteStrategy,
   type RoadShieldMode,
   type SwitchAccount,
 } from '../api/client';
@@ -91,10 +96,80 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
   const [selectedSynced, setSelectedSynced] = useState<string>('');
   const [syncedContent, setSyncedContent] = useState<{ path: string; content: string; bytes: number; blake3: string } | null>(null);
 
-  // 2. Models & Providers & Antigravity Proxy Frankenstein state
-  const [modelTab, setModelTab] = useState<'antigravity' | 'providers' | 'models' | 'slots'>('antigravity');
+  // 2. Models & Providers & Antigravity Proxy + OmniRoute Frankenstein state
+  const [modelTab, setModelTab] = useState<'omniroute' | 'antigravity' | 'providers' | 'models' | 'slots'>('omniroute');
   const [modelMsg, setModelMsg] = useState<string | null>(null);
   const [modelErr, setModelErr] = useState<string | null>(null);
+  const [omniRouteData, setOmniRouteData] = useState<{ omniRoute: OmniRoutePersistedState; candidates: OmniRouteCandidateScore[] } | null>(
+    state.omniRoute ? { omniRoute: state.omniRoute, candidates: [] } : null,
+  );
+  const [orCombo, setOrCombo] = useState<string>(state.omniRoute?.config.defaultCombo ?? 'omniroute/auto');
+  const [orStrategy, setOrStrategy] = useState<OmniRouteStrategy>(state.omniRoute?.config.strategy ?? 'auto');
+  const [orExternalUrl, setOrExternalUrl] = useState<string>(state.omniRoute?.config.externalGatewayUrl ?? 'http://127.0.0.1:20128/v1');
+  const [orRtkCompress, setOrRtkCompress] = useState<boolean>(state.omniRoute?.config.rtkPreCompress ?? true);
+  const [orBusy, setOrBusy] = useState(false);
+  const [orDaemonProbe, setOrDaemonProbe] = useState<{ ok: boolean; url: string; latencyMs: number; modelsCount: number; models: string[]; error?: string } | null>(null);
+  const [orSimResult, setOrSimResult] = useState<{ plan: OmniRouteFrankensteinReport; svg: string } | null>(null);
+  const [orFailoverTest, setOrFailoverTest] = useState<{
+    ok: boolean;
+    httpStatus: number;
+    completion: {
+      choices?: Array<{ message?: { content?: string } }>;
+      omniroute?: {
+        routeId?: string;
+        providerName?: string;
+        failoverTriggered?: boolean;
+        rtkSavedPct?: number;
+        stickyOutbound?: string;
+        attempts?: Array<{ providerId: string; modelId: string; ok: boolean; statusCode?: number; latencyMs: number }>;
+      };
+    };
+  } | null>(null);
+  const [orSubPrompt, setOrSubPrompt] = useState('Спроектируй архитектуру распределённого консенсуса, проверь SQL-миграции и security audit');
+  const [orSpendCap, setOrSpendCap] = useState<number>(2.5);
+  const [orSubMode, setOrSubMode] = useState<'agent' | 'plan' | 'chat' | 'swarm'>('agent');
+  const [orSubResult, setOrSubResult] = useState<{
+    taskType: string;
+    recommendedCombo: string;
+    reason: string;
+    estimatedCostUsd: number;
+    capExceeded: boolean;
+    selectedProviderId: string | null;
+    selectedModelId: string | null;
+  } | null>(null);
+  const [orAnthropicResult, setOrAnthropicResult] = useState<{
+    id?: string;
+    model?: string;
+    content?: Array<{ type?: string; text?: string }>;
+    omniroute?: { taskType?: string; combo?: string; providerName?: string; latencyMs?: number };
+    error?: { message?: string };
+  } | null>(null);
+  const [orBenchmarkResult, setOrBenchmarkResult] = useState<{
+    generatedAt: string;
+    privacyScope: string;
+    promptChars: number;
+    estimatedTokens: number;
+    rtkSavedPct: number;
+    recommendedCombo: string;
+    recommendedReason: string;
+    blake3: string;
+    rows: Array<{
+      comboAlias: string;
+      strategy: string;
+      eligibleCount: number;
+      winnerProviderName: string | null;
+      winnerModelId: string | null;
+      winnerDisplayName: string | null;
+      winnerIsLocal: boolean;
+      winnerScore: number;
+      costTier: number;
+      ewmaLatencyMs: number;
+      circuitStatus: string;
+      rtkSavedPct: number;
+      fallbackCount: number;
+      blockedReason: string | null;
+    }>;
+  } | null>(null);
   const [agyPort, setAgyPort] = useState<number>(state.antigravityProxy?.port ?? 50999);
   const [agyEnabled, setAgyEnabled] = useState<boolean>(state.antigravityProxy?.enabled ?? true);
   const [agyDefaultModel, setAgyDefaultModel] = useState<string>(state.antigravityProxy?.defaultModelId ?? 'omni-claude-sonnet-4.6');
@@ -108,7 +183,6 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
   const [provFormat, setProvFormat] = useState<'openai_chat' | 'openai_responses' | 'anthropic_messages' | 'gemini_native' | 'ollama_chat'>('openai_chat');
   const [provBaseUrl, setProvBaseUrl] = useState('http://127.0.0.1:11434');
   const [provEnvKey, setProvEnvKey] = useState('CUSTOM_API_KEY');
-  const [probeKeyInput, setProbeKeyInput] = useState('');
   const [probeAutoImport, setProbeAutoImport] = useState(true);
 
   // New custom LLM model form
@@ -131,7 +205,7 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
   const [newLabel, setNewLabel] = useState('');
   const [newTier, setNewTier] = useState<'Tier0Local' | 'Tier1Fast' | 'Tier2Frontier'>('Tier2Frontier');
   const [newMode, setNewMode] = useState<RoadShieldMode>('sing-box (VLESS/Reality)');
-  const [newSecret, setNewSecret] = useState('');
+  const [newEnvKey, setNewEnvKey] = useState('ANTHROPIC_API_KEY');
   const [editingSlotAccountId, setEditingSlotAccountId] = useState<string | null>(null);
   const [slotPrimary, setSlotPrimary] = useState('');
   const [slotHaiku, setSlotHaiku] = useState('');
@@ -182,8 +256,22 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
     }
   };
 
+  const loadOmniRouteStatus = async () => {
+    try {
+      const res = await apiGet<{ ok: boolean; omniRoute: OmniRoutePersistedState; candidates: OmniRouteCandidateScore[] }>('/api/omniroute/status');
+      setOmniRouteData({ omniRoute: res.omniRoute, candidates: res.candidates });
+      setOrCombo(res.omniRoute.config.defaultCombo);
+      setOrStrategy(res.omniRoute.config.strategy);
+      setOrExternalUrl(res.omniRoute.config.externalGatewayUrl);
+      setOrRtkCompress(res.omniRoute.config.rtkPreCompress);
+    } catch {
+      // ignore initial load error
+    }
+  };
+
   useEffect(() => {
     void loadSyncedFiles();
+    void loadOmniRouteStatus();
   }, []);
 
   useEffect(() => {
@@ -192,6 +280,174 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
       setSplitDomainsText(state.bypassConfig.splitDomains.join(', '));
     }
   }, [state.bypassConfig]);
+
+  const handleOmniRouteConfigAction = async (
+    action?: 'reset_all' | 'reset_provider' | 'trip_provider' | 'probe_external',
+    providerId?: string,
+  ) => {
+    setOrBusy(true);
+    setModelErr(null);
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        omniRoute: OmniRoutePersistedState;
+        candidates: OmniRouteCandidateScore[];
+        probeResult?: { ok: boolean; url: string; latencyMs: number; modelsCount: number; models: string[]; error?: string } | null;
+      }>('/api/omniroute/config', {
+        defaultCombo: orCombo,
+        strategy: orStrategy,
+        externalGatewayUrl: orExternalUrl,
+        rtkPreCompress: orRtkCompress,
+        action,
+        providerId,
+      });
+      setOmniRouteData({ omniRoute: res.omniRoute, candidates: res.candidates });
+      if (res.probeResult) setOrDaemonProbe(res.probeResult);
+      setModelMsg(
+        action === 'probe_external'
+          ? res.probeResult?.ok
+            ? `Внешний демон OmniRoute :20128 онлайн (${res.probeResult.latencyMs} мс · моделей: ${res.probeResult.modelsCount}).`
+            : `Демон OmniRoute (${res.probeResult?.url}): ${res.probeResult?.error || 'не запущен (активен встроенный шлюз)'}.`
+          : action === 'reset_all'
+            ? 'Все 429 Circuit Breaker состояния сброшены (CLOSED).'
+            : action === 'trip_provider'
+              ? `Circuit Breaker переведён в OPEN для ${providerId}.`
+              : action === 'reset_provider'
+                ? `Circuit Breaker сброшен для ${providerId}.`
+                : `Конфигурация OmniRoute сохранена: ${orCombo} (${orStrategy}).`,
+      );
+      await onRefresh();
+    } catch (err) {
+      setModelErr((err as Error).message);
+    } finally {
+      setOrBusy(false);
+    }
+  };
+
+  const handleSimulateOmniRoutePlan = async () => {
+    setOrBusy(true);
+    setModelErr(null);
+    try {
+      const res = await apiPost<{ ok: boolean; plan: OmniRouteFrankensteinReport; svg: string }>('/api/omniroute/simulate-route', {
+        combo: orCombo,
+        strategy: orStrategy,
+        promptText: 'Проанализируй архитектуру и переключи провайдера при 429 с RTK-сжатием и RoadShield Sticky IP.',
+      });
+      setOrSimResult({ plan: res.plan, svg: res.svg });
+      setModelMsg(
+        `Франкенштейн-план собран: primary ${res.plan.primaryCandidate?.providerName ?? 'нет'} → ${res.plan.primaryCandidate?.modelId ?? '—'}, RTK -${res.plan.promptCompression.savedPct}%, Sticky ${res.plan.switchQuotaShield.stickyOutbound}.`,
+      );
+    } catch (err) {
+      setModelErr((err as Error).message);
+    } finally {
+      setOrBusy(false);
+    }
+  };
+
+  const handleTestOmniRoute429Failover = async () => {
+    setOrBusy(true);
+    setModelErr(null);
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        httpStatus: number;
+        completion: NonNullable<typeof orFailoverTest>['completion'];
+        omniRoute: OmniRoutePersistedState;
+        candidates: OmniRouteCandidateScore[];
+      }>('/api/omniroute/chat-test', {
+        model: orCombo,
+        prompt: 'Тест автоматического 429 Failover и RTK-сжатия в OmniRoute Шлюзе',
+        dryRunOnly: true,
+        simulateFirst429: true,
+      });
+      setOrFailoverTest({ ok: res.ok, httpStatus: res.httpStatus, completion: res.completion });
+      setOmniRouteData({ omniRoute: res.omniRoute, candidates: res.candidates });
+      setModelMsg(
+        `Тест 429 Auto-Failover OK: переключено на ${res.completion.omniroute?.providerName ?? 'fallback'} за ${res.completion.omniroute?.attempts?.length ?? 0} попытки.`,
+      );
+      await onRefresh();
+    } catch (err) {
+      setModelErr((err as Error).message);
+    } finally {
+      setOrBusy(false);
+    }
+  };
+
+  const handleOmniRouteSubRoute = async () => {
+    setOrBusy(true);
+    setModelErr(null);
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        resolution: {
+          taskType: string;
+          recommendedCombo: string;
+          reason: string;
+          estimatedCostUsd: number;
+          capExceeded: boolean;
+          selectedProviderId: string | null;
+          selectedModelId: string | null;
+        };
+      }>('/api/omniroute/subroute', {
+        prompt: orSubPrompt,
+        executionMode: orSubMode,
+        spendCapUsd: orSpendCap,
+        sessionSpendUsd: 0.15,
+      });
+      setOrSubResult(res.resolution);
+      setModelMsg(`Sub-Router классифицировал задачу как «${res.resolution.taskType}» → ${res.resolution.recommendedCombo}.`);
+    } catch (err) {
+      setModelErr((err as Error).message);
+    } finally {
+      setOrBusy(false);
+    }
+  };
+
+  const handleOmniRouteAnthropicTest = async () => {
+    setOrBusy(true);
+    setModelErr(null);
+    try {
+      const res = await apiPost<{
+        id?: string;
+        model?: string;
+        content?: Array<{ type?: string; text?: string }>;
+        omniroute?: { taskType?: string; combo?: string; providerName?: string; latencyMs?: number };
+        error?: { message?: string };
+      }>('/api/omniroute/v1/messages', {
+        model: orCombo,
+        max_tokens: 256,
+        dryRunOnly: true,
+        spendCapUsd: orSpendCap,
+        messages: [{ role: 'user', content: orSubPrompt }],
+      });
+      setOrAnthropicResult(res);
+      setModelMsg(`Anthropic /api/omniroute/v1/messages OK · модель: ${res.model ?? orCombo}.`);
+      await loadOmniRouteStatus();
+    } catch (err) {
+      setModelErr((err as Error).message);
+    } finally {
+      setOrBusy(false);
+    }
+  };
+
+  const handleOmniRouteBenchmark = async () => {
+    setOrBusy(true);
+    setModelErr(null);
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        benchmark: NonNullable<typeof orBenchmarkResult>;
+      }>('/api/omniroute/benchmark', {
+        prompt: orSubPrompt,
+      });
+      setOrBenchmarkResult(res.benchmark);
+      setModelMsg(`Arena Benchmark: сравнены ${res.benchmark.rows.length} комбо · лидер ${res.benchmark.recommendedCombo}.`);
+    } catch (err) {
+      setModelErr((err as Error).message);
+    } finally {
+      setOrBusy(false);
+    }
+  };
 
   const handleOpenSyncedFile = async (relPath: string) => {
     if (!relPath) return;
@@ -310,7 +566,6 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
         error?: string;
       }>('/api/models/provider/probe', {
         providerId,
-        apiKey: probeKeyInput || undefined,
         autoImport: probeAutoImport,
       });
       setModelMsg(
@@ -507,10 +762,9 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
         label: newLabel,
         tier: newTier,
         roadShieldMode: newMode,
-        secretToken: newSecret,
+        envKey: newEnvKey,
       });
       setNewLabel('');
-      setNewSecret('');
       setShowAddForm(false);
       setSwitchMsg(
         `Профиль "${res.account.label}" зашифрован (${res.vaultSealed.alg}, превью ${res.vaultSealed.maskedPreview}, keyId ${res.vaultSealed.keyId}) и привязан к ${res.account.stickyIp}.`,
@@ -817,6 +1071,7 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
         {/* Subtabs */}
         <div className="flex flex-wrap gap-1 p-1 bg-slate-100 dark:bg-[#0B0F17] rounded-md w-fit text-xs">
           {[
+            { id: 'omniroute', label: 'OmniRoute Шлюз (429 + Combo)' },
             { id: 'antigravity', label: 'Antigravity Proxy (CLOUD_CODE_URL)' },
             { id: 'providers', label: `Провайдеры (${state.llmProviders.length})` },
             { id: 'models', label: `Модели LLM (${state.llmModels.length})` },
@@ -845,6 +1100,472 @@ export const SyncSwitchView: React.FC<Props> = ({ state, onRefresh }) => {
         {modelErr && (
           <div role="alert" className="px-3.5 py-2.5 rounded-md bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-800 dark:text-red-200">
             {modelErr}
+          </div>
+        )}
+
+        {modelTab === 'omniroute' && (
+          <div className="space-y-4">
+            <ExplainDisclosure
+              compact
+              title="OmniRoute × OmniAgents Франкенштейн (429 Failover + RTK + PrivacyGate + Sticky IP)"
+              what="Встроенный OpenAI-совместимый шлюз (/api/omniroute/v1) и интеграция с внешним OmniRoute (:20128): виртуальные комбо (omniroute/auto, coding-best, cost-saver, latency-fast, local-first), RTK-сжатие промпта и Circuit Breaker 429."
+              why="Автоматически переключает кодеры (Claude Code, Codex, OpenCode, Cursor, Antigravity) на резервного провайдера при 429/таймауте, изолируя облако в Airgap и сохраняя Sticky IP."
+            />
+
+            <div className="p-4 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-12 gap-3 text-xs items-end">
+              <div className="md:col-span-3">
+                <label className="block text-[11px] text-slate-500 mb-1">Виртуальное комбо по умолчанию</label>
+                <select
+                  aria-label="Виртуальное комбо OmniRoute"
+                  value={orCombo}
+                  onChange={(e) => setOrCombo(e.target.value)}
+                  className="w-full px-2.5 py-1.5 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700"
+                >
+                  {(omniRouteData?.omniRoute.combos ?? state.omniRoute?.combos ?? []).map((c) => (
+                    <option key={c.id} value={c.alias}>
+                      {c.alias} ({c.strategy})
+                    </option>
+                  ))}
+                  {!omniRouteData?.omniRoute.combos?.length && !state.omniRoute?.combos?.length && (
+                    <option value="omniroute/auto">omniroute/auto</option>
+                  )}
+                </select>
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-[11px] text-slate-500 mb-1">Стратегия</label>
+                <select
+                  aria-label="Стратегия OmniRoute"
+                  value={orStrategy}
+                  onChange={(e) => setOrStrategy(e.target.value as OmniRouteStrategy)}
+                  className="w-full px-2.5 py-1.5 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700"
+                >
+                  <option value="auto">auto</option>
+                  <option value="balanced">balanced</option>
+                  <option value="cost_first">cost_first</option>
+                  <option value="latency_first">latency_first</option>
+                  <option value="local_first">local_first</option>
+                </select>
+              </div>
+              <div className="md:col-span-4">
+                <label className="block text-[11px] text-slate-500 mb-1">Внешний OmniRoute Daemon URL</label>
+                <input
+                  type="url"
+                  value={orExternalUrl}
+                  onChange={(e) => setOrExternalUrl(e.target.value)}
+                  placeholder="http://127.0.0.1:20128/v1"
+                  className="w-full px-2.5 py-1.5 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700"
+                />
+              </div>
+              <div className="md:col-span-3 flex items-center">
+                <label className="inline-flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={orRtkCompress}
+                    onChange={(e) => setOrRtkCompress(e.target.checked)}
+                    className="rounded"
+                  />
+                  RTK Pre-Compress
+                </label>
+              </div>
+              <div className="md:col-span-12 flex flex-wrap gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={orBusy}
+                  onClick={() => void handleOmniRouteConfigAction()}
+                  className="px-3 py-1.5 rounded bg-blue-600 hover:bg-blue-700 text-white font-medium disabled:opacity-50 whitespace-nowrap"
+                >
+                  Сохранить конфиг
+                </button>
+                <button
+                  type="button"
+                  disabled={orBusy}
+                  onClick={() => void handleOmniRouteConfigAction('probe_external')}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827] text-slate-800 dark:text-slate-200 hover:border-blue-500 whitespace-nowrap"
+                >
+                  <Activity className="w-3.5 h-3.5" />
+                  Проверить :20128
+                </button>
+                <button
+                  type="button"
+                  disabled={orBusy}
+                  onClick={() => void handleTestOmniRoute429Failover()}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-medium disabled:opacity-50 whitespace-nowrap"
+                >
+                  <Zap className="w-3.5 h-3.5" />
+                  Тест 429 Auto-Failover
+                </button>
+                <button
+                  type="button"
+                  disabled={orBusy}
+                  onClick={() => void handleSimulateOmniRoutePlan()}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-indigo-400/60 bg-indigo-50/70 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-200 font-medium whitespace-nowrap"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  Симулировать Франкенштейн-план
+                </button>
+                <button
+                  type="button"
+                  disabled={orBusy}
+                  onClick={() => void handleOmniRouteConfigAction('reset_all')}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-amber-500 whitespace-nowrap"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Сбросить Breaker'ы
+                </button>
+              </div>
+            </div>
+
+            <div className="p-3 rounded bg-slate-950 text-emerald-300 font-mono text-xs flex flex-wrap items-center justify-between gap-2">
+              <div className="truncate">
+                OPENAI_BASE_URL=http://127.0.0.1:3000/api/omniroute/v1 · Локальный прокси-мост: node scripts/omniroute-local-gateway.mjs
+              </div>
+              {orDaemonProbe && (
+                <span className={orDaemonProbe.ok ? 'text-emerald-400 shrink-0' : 'text-amber-400 shrink-0'}>
+                  {orDaemonProbe.ok
+                    ? `:20128 ONLINE (${orDaemonProbe.modelsCount} моделей)`
+                    : `:20128 offline (${orDaemonProbe.error || 'embedded active'})`}
+                </span>
+              )}
+            </div>
+
+            {orFailoverTest && (
+              <div className="p-3.5 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-emerald-500/40 space-y-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 font-mono">
+                  <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                    {orFailoverTest.completion.omniroute?.failoverTriggered
+                      ? `429 FAILOVER SUCCESS → ${orFailoverTest.completion.omniroute.providerName}`
+                      : `ROUTE OK → ${orFailoverTest.completion.omniroute?.providerName ?? 'embedded'}`}
+                  </span>
+                  <span className="text-slate-500 tabular-nums">
+                    RTK -{orFailoverTest.completion.omniroute?.rtkSavedPct ?? 0}% · Sticky {orFailoverTest.completion.omniroute?.stickyOutbound ?? '—'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 font-mono text-[11px]">
+                  {(orFailoverTest.completion.omniroute?.attempts ?? []).map((att, idx) => (
+                    <div
+                      key={`${att.providerId}-${idx}`}
+                      className={`px-2.5 py-1.5 rounded border flex items-center justify-between gap-2 ${
+                        att.ok
+                          ? 'border-emerald-400/50 bg-emerald-50/40 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300'
+                          : 'border-amber-400/50 bg-amber-50/40 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300'
+                      }`}
+                    >
+                      <span className="truncate">
+                        #{idx + 1} {att.providerId} ({att.modelId})
+                      </span>
+                      <span className="shrink-0 tabular-nums">
+                        {att.ok ? `OK 200 · ${att.latencyMs}мс` : `FAIL ${att.statusCode ?? 429}`}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                {orFailoverTest.completion.choices?.[0]?.message?.content && (
+                  <div className="text-[11px] font-mono text-slate-700 dark:text-slate-300">
+                    {orFailoverTest.completion.choices[0].message.content}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {orSimResult && (
+              <div className="p-3.5 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-indigo-400/40 grid grid-cols-1 lg:grid-cols-12 gap-3 text-xs">
+                <div className="lg:col-span-6 space-y-1.5 font-mono">
+                  <div className="font-semibold text-indigo-700 dark:text-indigo-300">
+                    Франкенштейн-маршрут: {orSimResult.plan.requestedCombo} ({orSimResult.plan.effectiveStrategy})
+                  </div>
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                    Primary: {orSimResult.plan.primaryCandidate ? `${orSimResult.plan.primaryCandidate.providerName} → ${orSimResult.plan.primaryCandidate.modelId} (score ${orSimResult.plan.primaryCandidate.score})` : 'нет доступных'}
+                  </div>
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                    OmniSwitch Quota: {orSimResult.plan.switchQuotaShield.activeAccountLabel} ({orSimResult.plan.switchQuotaShield.quota5hPct}%) · Outbound: {orSimResult.plan.switchQuotaShield.stickyOutbound}
+                  </div>
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                    RTK сжатие: {orSimResult.plan.promptCompression.originalChars} → {orSimResult.plan.promptCompression.compressedChars} симв. (-{orSimResult.plan.promptCompression.savedPct}%)
+                  </div>
+                  <div className="text-[10px] text-slate-400">
+                    BLAKE3: {orSimResult.plan.blake3.slice(0, 20)}…
+                  </div>
+                </div>
+                <div className="lg:col-span-6 rounded border border-slate-200 dark:border-slate-800 bg-white p-2 flex items-center justify-center min-h-[140px]">
+                  {orSimResult.svg ? (
+                    <img
+                      src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(orSimResult.svg)}`}
+                      alt="D2 граф маршрута OmniRoute Франкенштейн"
+                      className="max-h-48 w-auto"
+                    />
+                  ) : (
+                    <pre className="text-[10px] font-mono text-slate-700 whitespace-pre-wrap">{orSimResult.plan.d2GraphSource}</pre>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Stateful Circuit Breaker & Candidate Scoring Table */}
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                    <th className="py-2 pr-3 font-medium">Провайдер / Модель</th>
+                    <th className="py-2 px-3 font-medium">Circuit Breaker</th>
+                    <th className="py-2 px-3 font-medium text-right">Score</th>
+                    <th className="py-2 px-3 font-medium text-right">Запросов / 429</th>
+                    <th className="py-2 px-3 font-medium text-right">EWMA</th>
+                    <th className="py-2 pl-3 font-medium text-right">Управление</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {(Array.isArray(omniRouteData?.candidates) ? omniRouteData.candidates : []).slice(0, 8).map((c) => {
+                    const br = omniRouteData?.omniRoute.breakers[c.providerId];
+                    const statusText = (br?.status ?? c.circuitStatus).toUpperCase();
+                    const isOpen = statusText === 'OPEN';
+                    const isHalf = statusText === 'HALF_OPEN';
+                    return (
+                      <tr key={`${c.providerId}-${c.modelId}`} className="hover:bg-slate-50 dark:hover:bg-slate-900/40">
+                        <td className="py-2 pr-3">
+                          <div className="font-medium text-slate-900 dark:text-slate-100">{c.providerName}</div>
+                          <div className="font-mono text-[10px] text-slate-500">
+                            {c.modelId} · {c.eligible ? c.scoreBreakdown : c.exclusionReason || 'недоступен'}
+                          </div>
+                        </td>
+                        <td className="py-2 px-3 font-mono">
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] ${
+                              isOpen
+                                ? 'border-red-400/60 bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-300'
+                                : isHalf
+                                  ? 'border-amber-400/60 bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300'
+                                  : 'border-emerald-400/60 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300'
+                            }`}
+                          >
+                            {isOpen ? <AlertTriangle className="w-3 h-3" /> : <CheckCircle2 className="w-3 h-3" />}
+                            {statusText}
+                          </span>
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums">
+                          {c.eligible ? c.score : '—'}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums">
+                          {br?.totalRequests ?? 0} / {br?.rateLimit429Count ?? 0}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums">
+                          {Math.round(br?.ewmaLatencyMs ?? c.ewmaLatencyMs)} мс
+                        </td>
+                        <td className="py-2 pl-3 text-right space-x-1 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => void handleOmniRouteConfigAction('trip_provider', c.providerId)}
+                            className="px-2 py-0.5 rounded border border-amber-400/60 text-amber-700 dark:text-amber-300 text-[10px]"
+                          >
+                            Trip 429
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleOmniRouteConfigAction('reset_provider', c.providerId)}
+                            className="px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 text-[10px]"
+                          >
+                            Reset
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Task Sub-Router · Anthropic /v1/messages · Multi-Combo Arena Benchmark */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pt-2 border-t border-slate-200 dark:border-slate-800">
+              <div className="lg:col-span-5 p-3.5 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="font-semibold text-slate-900 dark:text-slate-100">
+                    Task Sub-Router & Anthropic /v1/messages
+                  </h4>
+                  <span className="font-mono text-[10px] text-slate-500">Claude Code proxy</span>
+                </div>
+                <textarea
+                  rows={2}
+                  value={orSubPrompt}
+                  onChange={(e) => setOrSubPrompt(e.target.value)}
+                  aria-label="Промпт для классификации Sub-Router и бенчмарка комбо"
+                  className="w-full px-2.5 py-1.5 text-xs rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-slate-500">Режим агента</span>
+                    <select
+                      value={orSubMode}
+                      onChange={(e) => setOrSubMode(e.target.value as 'agent' | 'plan' | 'chat' | 'swarm')}
+                      className="w-full px-2 py-1 text-xs font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700"
+                    >
+                      <option value="agent">agent</option>
+                      <option value="plan">plan</option>
+                      <option value="chat">chat</option>
+                      <option value="swarm">swarm</option>
+                    </select>
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-slate-500">Лимит бюджета ($)</span>
+                    <input
+                      type="number"
+                      step="0.25"
+                      min="0"
+                      value={orSpendCap}
+                      onChange={(e) => setOrSpendCap(Math.max(0, Number(e.target.value)))}
+                      className="w-full px-2 py-1 text-xs font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700"
+                    />
+                  </label>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    disabled={orBusy}
+                    onClick={() => void handleOmniRouteSubRoute()}
+                    className="px-2.5 py-1.5 rounded bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-medium disabled:opacity-50"
+                  >
+                    Классифицировать (Sub-Router)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={orBusy}
+                    onClick={() => void handleOmniRouteAnthropicTest()}
+                    className="px-2.5 py-1.5 rounded border border-indigo-400/60 bg-indigo-50/70 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-300 text-[11px] font-medium disabled:opacity-50"
+                  >
+                    Тест Anthropic /v1/messages
+                  </button>
+                </div>
+
+                {orSubResult && (
+                  <div className="p-2.5 rounded bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-1 font-mono text-[11px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-blue-600 dark:text-blue-400">
+                        Тип: {orSubResult.taskType} → {orSubResult.recommendedCombo}
+                      </span>
+                      <span className={orSubResult.capExceeded ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}>
+                        {orSubResult.capExceeded ? 'CAP → local' : 'в бюджете'}
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-slate-600 dark:text-slate-400">
+                      Модель: {orSubResult.selectedModelId ?? '—'} · Причина: {orSubResult.reason}
+                    </div>
+                  </div>
+                )}
+
+                {orAnthropicResult && (
+                  <pre className="p-2 rounded bg-slate-950 text-emerald-300 border border-slate-800 text-[10px] font-mono max-h-28 overflow-auto whitespace-pre-wrap">
+                    {JSON.stringify(
+                      {
+                        id: orAnthropicResult.id,
+                        model: orAnthropicResult.model,
+                        omniroute: orAnthropicResult.omniroute,
+                        preview: orAnthropicResult.content?.[0]?.text?.slice(0, 180) ?? orAnthropicResult.error?.message,
+                      },
+                      null,
+                      2,
+                    )}
+                  </pre>
+                )}
+              </div>
+
+              <div className="lg:col-span-7 p-3.5 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="font-semibold text-slate-900 dark:text-slate-100">
+                      Arena Benchmark: сравнение всех комбо OmniRoute
+                    </h4>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Параллельная оценка auto, coding-best, cost-saver, latency-fast и local-first по текущим ENV, квотам и Breaker.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={orBusy}
+                    onClick={() => void handleOmniRouteBenchmark()}
+                    className="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-medium disabled:opacity-50 whitespace-nowrap"
+                  >
+                    Сравнить все комбо (Benchmark)
+                  </button>
+                </div>
+
+                {orBenchmarkResult ? (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-500/40 font-mono text-[11px]">
+                      <span className="font-semibold text-emerald-800 dark:text-emerald-300">
+                        Рекомендуемое комбо: {orBenchmarkResult.recommendedCombo}
+                      </span>
+                      <span className="text-[10px] text-slate-600 dark:text-slate-300">
+                        {orBenchmarkResult.recommendedReason} · RTK -{orBenchmarkResult.rtkSavedPct}% · #{orBenchmarkResult.blake3.slice(0, 8)}
+                      </span>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-[11px]">
+                        <thead>
+                          <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                            <th className="py-1.5 pr-2 font-medium">Комбо</th>
+                            <th className="py-1.5 px-2 font-medium">Победитель</th>
+                            <th className="py-1.5 px-2 font-medium text-right">Score</th>
+                            <th className="py-1.5 px-2 font-medium text-right">EWMA</th>
+                            <th className="py-1.5 pl-2 font-medium text-right">Резерв</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200 dark:divide-slate-800 font-mono">
+                          {orBenchmarkResult.rows.map((row) => {
+                            const isRec = row.comboAlias === orBenchmarkResult.recommendedCombo;
+                            return (
+                              <tr key={row.comboAlias} className={isRec ? 'bg-emerald-50/40 dark:bg-emerald-950/20' : ''}>
+                                <td className="py-1.5 pr-2 font-semibold text-slate-800 dark:text-slate-100 whitespace-nowrap">
+                                  {row.comboAlias}
+                                </td>
+                                <td className="py-1.5 px-2 text-slate-700 dark:text-slate-300">
+                                  {row.winnerModelId ? (
+                                    <span>
+                                      {row.winnerModelId}{' '}
+                                      <span className="text-[10px] text-slate-500">({row.winnerProviderName})</span>
+                                    </span>
+                                  ) : (
+                                    <span className="text-amber-600 dark:text-amber-400">{row.blockedReason}</span>
+                                  )}
+                                </td>
+                                <td className="py-1.5 px-2 text-right tabular-nums whitespace-nowrap">
+                                  {row.winnerModelId ? row.winnerScore : '—'}
+                                </td>
+                                <td className="py-1.5 px-2 text-right tabular-nums whitespace-nowrap">
+                                  {row.winnerModelId ? `${Math.round(row.ewmaLatencyMs)} мс` : '—'}
+                                </td>
+                                <td className="py-1.5 pl-2 text-right tabular-nums whitespace-nowrap">
+                                  +{row.fallbackCount}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-3 rounded border border-dashed border-slate-300 dark:border-slate-700 text-[11px] text-slate-500 dark:text-slate-400">
+                    Нажмите «Сравнить все комбо (Benchmark)», чтобы увидеть победителя, скоринг, задержку EWMA и глубину фолбэк-цепочки для каждого виртуального комбо OmniRoute.
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {(omniRouteData?.omniRoute.recentLogs?.length ?? 0) > 0 && (
+              <div className="p-3 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-1.5 text-[11px] font-mono">
+                <div className="font-semibold text-slate-700 dark:text-slate-300">
+                  Последние маршруты шлюза ({omniRouteData?.omniRoute.recentLogs.length})
+                </div>
+                {(omniRouteData?.omniRoute.recentLogs ?? []).slice(0, 4).map((log) => (
+                  <div key={log.id} className="flex flex-wrap items-center justify-between gap-2 text-slate-600 dark:text-slate-400 border-t border-slate-200/70 dark:border-slate-800/70 pt-1">
+                    <span className="truncate">
+                      {log.requestedModel} → {log.selectedProviderId}/{log.selectedModelId} ({log.strategy})
+                    </span>
+                    <span className="shrink-0 tabular-nums">
+                      {log.failoverTriggered ? '429 failover · ' : ''}RTK -{log.rtkSavedPct}% · {log.latencyMs} мс
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -948,14 +1669,10 @@ ${agyChatResult.responsePreview || agyChatResult.error || ''}`}
         {modelTab === 'providers' && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  type="password"
-                  value={probeKeyInput}
-                  onChange={(e) => setProbeKeyInput(e.target.value)}
-                  placeholder="Опционально: API-ключ для живого probe /models"
-                  className="px-2.5 py-1.5 w-64 font-mono rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700"
-                />
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                  API-ключи провайдеров подставляются безопасно на сервере из ENV (<span className="text-slate-700 dark:text-slate-200">envKey</span>)
+                </span>
                 <label className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-400">
                   <input type="checkbox" checked={probeAutoImport} onChange={(e) => setProbeAutoImport(e.target.checked)} className="rounded" />
                   Автоимпорт найденных моделей
@@ -1331,8 +2048,8 @@ ${agyChatResult.responsePreview || agyChatResult.error || ''}`}
               </select>
             </div>
             <div className="md:col-span-3">
-              <label className="block text-[11px] text-slate-500 mb-1">API / OAuth ключ (AES-256-GCM)</label>
-              <input type="password" value={newSecret} onChange={(e) => setNewSecret(e.target.value)} placeholder="sk-ant-... или AIza..." className="w-full px-2.5 py-1.5 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700" />
+              <label className="block text-[11px] text-slate-500 mb-1">ENV-переменная ключа (сервер ENV)</label>
+              <input type="text" value={newEnvKey} onChange={(e) => setNewEnvKey(e.target.value)} placeholder="ANTHROPIC_API_KEY / GEMINI_API_KEY" className="w-full px-2.5 py-1.5 font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700" />
             </div>
             <div className="md:col-span-2 flex items-end">
               <button type="submit" className="w-full inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded bg-blue-600 text-white font-medium hover:bg-blue-700">

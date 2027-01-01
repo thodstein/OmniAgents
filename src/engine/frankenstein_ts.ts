@@ -813,6 +813,159 @@ export function allsportsBiomechanicsTs(input: Record<string, unknown>) {
   };
 }
 
+// 26. BONUS: omniroute-frankenstein (cheaper-inference/OmniRoute × OmniSwitch × RTK × RoadShield)
+export interface OmniRouteCandidateInput {
+  id: string;
+  isLocal?: boolean;
+  hasKey?: boolean;
+  circuitOpen?: boolean;
+  ewmaLatencyMs?: number;
+  costTier?: 'free' | 'low' | 'mid' | 'high';
+  quotaRemainingPct?: number;
+}
+
+export function omnirouteComboFailoverTs(input: Record<string, unknown>) {
+  const combo = String(input.combo ?? 'omniroute/auto');
+  const strategy = String(input.strategy ?? 'auto') as
+    | 'auto'
+    | 'cost_first'
+    | 'latency_first'
+    | 'local_first'
+    | 'balanced';
+  const privacyScope = String(input.privacyScope ?? 'STANDARD');
+  const airgapped = privacyScope.toUpperCase() === 'AIRGAPPED_LOCAL_ONLY';
+  const rawCandidates = Array.isArray(input.candidates)
+    ? (input.candidates as OmniRouteCandidateInput[])
+    : [
+        { id: 'prov-anthropic:claude-sonnet-4-6', isLocal: false, hasKey: true, circuitOpen: false, ewmaLatencyMs: 680, costTier: 'high', quotaRemainingPct: 82 },
+        { id: 'prov-deepseek:deepseek-reasoner', isLocal: false, hasKey: true, circuitOpen: false, ewmaLatencyMs: 520, costTier: 'low', quotaRemainingPct: 95 },
+        { id: 'prov-ollama:qwen2.5-coder:7b-instruct-q4_K_M', isLocal: true, hasKey: true, circuitOpen: false, ewmaLatencyMs: 180, costTier: 'free', quotaRemainingPct: 100 },
+      ];
+
+  const costWeights: Record<string, number> = { free: 45, low: 32, mid: 18, high: 6 };
+  const scored = rawCandidates.map((c) => {
+    const isLocal = Boolean(c.isLocal);
+    const hasKey = c.hasKey !== false;
+    const circuitOpen = Boolean(c.circuitOpen);
+    const latencyMs = Number(c.ewmaLatencyMs ?? (isLocal ? 200 : 600));
+    const quotaPct = Number(c.quotaRemainingPct ?? 90);
+    const costScore = costWeights[String(c.costTier ?? (isLocal ? 'free' : 'mid'))] ?? 18;
+    const blockedReason = airgapped && !isLocal
+      ? 'blocked_by_privacy_gate'
+      : circuitOpen
+        ? 'circuit_open_429'
+        : !hasKey && !isLocal
+          ? 'missing_api_key'
+          : null;
+
+    let score = 0;
+    if (!blockedReason) {
+      if (strategy === 'cost_first') {
+        score = costScore * 2.2 + quotaPct * 0.4 - latencyMs * 0.015;
+      } else if (strategy === 'latency_first') {
+        score = Math.max(0, 180 - latencyMs * 0.14) + (isLocal ? 18 : 0) + quotaPct * 0.25;
+      } else if (strategy === 'local_first') {
+        score = (isLocal ? 240 : 40) + costScore + quotaPct * 0.2 - latencyMs * 0.02;
+      } else {
+        score = costScore * 1.2 + Math.max(0, 100 - latencyMs * 0.06) + quotaPct * 0.45 + (isLocal ? 12 : 0);
+      }
+    }
+    return {
+      id: c.id,
+      isLocal,
+      eligible: blockedReason === null,
+      blockedReason,
+      score: Math.round(score * 10) / 10,
+      ewmaLatencyMs: latencyMs,
+      quotaRemainingPct: quotaPct,
+    };
+  });
+
+  scored.sort((a, b) => Number(b.eligible) - Number(a.eligible) || b.score - a.score);
+  const eligibleChain = scored.filter((s) => s.eligible);
+  const primary = eligibleChain[0] ?? null;
+
+  return {
+    module: 'omniroute-frankenstein',
+    donor: 'cheaper-inference/OmniRoute',
+    combo,
+    strategy,
+    privacyScope,
+    airgapped,
+    primaryCandidate: primary?.id ?? null,
+    failoverChain: eligibleChain.map((e) => e.id),
+    eligibleCount: eligibleChain.length,
+    scored,
+    d2Source: [
+      'direction: right',
+      `Prompt -> RTK_Compress: "${combo}"`,
+      `RTK_Compress -> PrivacyGate: "${privacyScope}"`,
+      `PrivacyGate -> OmniRoute_Scorer: "${strategy}"`,
+      `OmniRoute_Scorer -> Candidate_Primary: "${primary?.id ?? 'none'}"`,
+    ].join('\n'),
+  };
+}
+
+export function p2pAcpBridgePlanTs(payload: Record<string, unknown>) {
+  const fromCoder = String(payload.fromCoder ?? 'claude_code');
+  const toCoder = String(payload.toCoder ?? 'codex');
+  const hopIndex = Number(payload.hopIndex ?? 1);
+  const maxHops = Math.max(1, Math.min(12, Number(payload.maxHops ?? 4)));
+  const branch = String(payload.branch ?? `wt/${toCoder}-task`);
+  const loopBlocked = fromCoder === toCoder && payload.sameSession === true ? true : hopIndex > maxHops;
+  return {
+    module: 'p2p-acp-bridge',
+    donors: ['KeeVeeG/multi-agent-bridge', 'kodizm/acp', 'ComposioHQ/agent-orchestrator'],
+    acpMethod: 'session/prompt',
+    fromCoder,
+    toCoder,
+    hopIndex,
+    maxHops,
+    loopBlocked,
+    isolatedWorktreeBranch: branch,
+    d2Source: [
+      'direction: right',
+      `${fromCoder} -> ACP_Bridge: "session/prompt (hop ${hopIndex}/${maxHops})"`,
+      `ACP_Bridge -> Worktree_Isolation: "${branch}"`,
+      `Worktree_Isolation -> ${toCoder}: "${loopBlocked ? 'LOOP_BLOCKED' : 'DELIVERED'}"`,
+    ].join('\n'),
+  };
+}
+
+export function taskSubrouterCapTs(payload: Record<string, unknown>) {
+  const prompt = String(payload.prompt ?? 'Design distributed lock');
+  const spendUsd = Number(payload.sessionSpendUsd ?? 0.42);
+  const spendCapUsd = Number(payload.spendCapUsd ?? 1.0);
+  const ratio = spendCapUsd > 0 ? spendUsd / spendCapUsd : 0;
+  const lower = prompt.toLowerCase();
+  const taskType =
+    lower.includes('архитектур') || lower.includes('design') || lower.includes('think')
+      ? 'thinking'
+      : lower.includes('diff') || lower.includes('fix') || lower.includes('патч')
+        ? 'codeEdit'
+        : lower.includes('status') || lower.includes('summary')
+          ? 'background'
+          : 'default';
+  const capExceeded = spendCapUsd > 0 && spendUsd >= spendCapUsd;
+  const selectedCombo = capExceeded
+    ? 'omniroute/local-first'
+    : ratio >= 0.8
+      ? 'omniroute/cost-saver'
+      : taskType === 'thinking' || taskType === 'codeEdit'
+        ? 'omniroute/coding-best'
+        : 'omniroute/auto';
+  return {
+    module: 'task-subrouter-cap',
+    donor: 'musistudio/claude-code-router',
+    taskType,
+    sessionSpendUsd: spendUsd,
+    spendCapUsd,
+    capExceeded,
+    downgradedForCap: capExceeded || ratio >= 0.8,
+    selectedCombo,
+  };
+}
+
 export function runPipelineTs(name: string, payload: Record<string, unknown>) {
   if (name === 'safety-audit') {
     const cmd = String(payload.command ?? 'cargo test');
@@ -901,7 +1054,30 @@ export function runPipelineTs(name: string, payload: Record<string, unknown>) {
       ],
     };
   }
-  return { error: `unknown pipeline: ${name}`, available: ['safety-audit', 'web-rag-clean', 'gpu-pack', 'sync-pack', 'deep-research', 'biomechanics-audit'] };
+  if (name === 'omniroute-shield') {
+    const account = String(payload.accountTag ?? 'claude-pro-1');
+    const text = String(payload.text ?? 'Check route with sk-1234567890abcdefXYZ');
+    return {
+      pipeline: 'omniroute-shield',
+      steps: [
+        omnirouteComboFailoverTs(payload),
+        ccSwitchRedactSecretsTs(text),
+        singboxStickyTagTs(account, ['nl-ams-1', 'de-fra-2', 'fi-hel-3']),
+        cliproxyFailoverPlanTs(Number(payload.statusCode ?? 429), account, ['claude-pro-1', 'claude-pro-2', 'ollama-local']),
+      ],
+    };
+  }
+  if (name === 'multi-agent-mesh') {
+    return {
+      pipeline: 'multi-agent-mesh',
+      steps: [
+        p2pAcpBridgePlanTs(payload),
+        taskSubrouterCapTs(payload),
+        evaluateDcgGuardTs(String(payload.command ?? 'git worktree list')),
+      ],
+    };
+  }
+  return { error: `unknown pipeline: ${name}`, available: ['safety-audit', 'web-rag-clean', 'gpu-pack', 'sync-pack', 'deep-research', 'biomechanics-audit', 'omniroute-shield', 'multi-agent-mesh'] };
 }
 
 export function runSelfTestTs() {
@@ -934,6 +1110,9 @@ export function runSelfTestTs() {
   const d2 = d2GraphFromJsonTs({ edges: [{ from: 'Core', to: 'Frankenstein', label: '25 engines' }] });
   const or = openResearchPlanTs({ topic: 'BLAKE3 CAS rollback', mode: 'deep_academic_code', privacyScope: 'STANDARD' });
   const asb = allsportsBiomechanicsTs({ motionId: 'powerlifting_back_squat', gender: 'male' });
+  const omr = omnirouteComboFailoverTs({ combo: 'omniroute/auto', strategy: 'local_first', privacyScope: 'AIRGAPPED_LOCAL_ONLY' });
+  const p2p = p2pAcpBridgePlanTs({ fromCoder: 'claude_code', toCoder: 'codex', hopIndex: 2, maxHops: 4 });
+  const sub = taskSubrouterCapTs({ prompt: 'Design lock architecture', sessionSpendUsd: 1.2, spendCapUsd: 1.0 });
 
   const results = [
     { module: 'rtk-cluster', patch: 'patches/rtk-cargo-cluster.patch', passed: rtk.rawDiagnostics === 3 && rtk.uniqueTemplates === 1 && rtk.output.includes('[x3]') },
@@ -961,6 +1140,9 @@ export function runSelfTestTs() {
     { module: 'd2-graph', patch: 'donor:terrastruct/d2', passed: d2.edgeCount === 1 && d2.d2Source.includes('Core -> Frankenstein') },
     { module: 'openresearch', patch: 'donor:openresearch+storm+gpt-researcher', passed: or.anglesCount === 4 && or.citationGateEnabled },
     { module: 'allsports-biomechanics', patch: 'donor:marcohildebrandmh-ops/booca-all-sports', passed: asb.musclesTracked === 25 && asb.sportsDisciplines === 1678 },
+    { module: 'omniroute-frankenstein', patch: 'donor:cheaper-inference/OmniRoute', passed: omr.airgapped && omr.eligibleCount === 1 && Boolean(omr.primaryCandidate?.includes('ollama')) },
+    { module: 'p2p-acp-bridge', patch: 'donor:KeeVeeG/multi-agent-bridge+kodizm/acp', passed: !p2p.loopBlocked && p2p.acpMethod === 'session/prompt' },
+    { module: 'task-subrouter-cap', patch: 'donor:musistudio/claude-code-router', passed: sub.capExceeded && sub.selectedCombo === 'omniroute/local-first' },
   ];
   return {
     engine: 'omni-frankenstein-ts',
@@ -969,12 +1151,12 @@ export function runSelfTestTs() {
     passedCount: results.filter((r) => r.passed).length,
     totalCount: results.length,
     patchEnginesCovered: '20/20',
-    bonusDonorEngines: 5,
+    bonusDonorEngines: 8,
     results,
   };
 }
 
-export const FRANKENSTEIN_ENGINES_COUNT = 25;
+export const FRANKENSTEIN_ENGINES_COUNT = 28;
 
 export function runFrankensteinTs(subcommand: string, input = '', args: string[] = []): { exitCode: number; output: string } {
   const payload = parseJsonOrObj(input);
@@ -987,10 +1169,10 @@ export function runFrankensteinTs(subcommand: string, input = '', args: string[]
       return {
         exitCode: 0,
         output: JSON.stringify({
-          totalModules: 25,
+          totalModules: 28,
           patchBackedModules: 20,
-          bonusModules: 5,
-          pipelines: ['safety-audit', 'web-rag-clean', 'gpu-pack', 'sync-pack', 'deep-research', 'biomechanics-audit'],
+          bonusModules: 8,
+          pipelines: ['safety-audit', 'web-rag-clean', 'gpu-pack', 'sync-pack', 'deep-research', 'biomechanics-audit', 'omniroute-shield', 'multi-agent-mesh'],
         }),
       };
     case 'pipeline':
@@ -1060,6 +1242,12 @@ export function runFrankensteinTs(subcommand: string, input = '', args: string[]
       return { exitCode: 0, output: JSON.stringify(openResearchPlanTs(args.length > 0 ? { ...payload, topic: args.join(' ') } : payload)) };
     case 'allsports-biomechanics':
       return { exitCode: 0, output: JSON.stringify(allsportsBiomechanicsTs(args.length > 0 ? { ...payload, motionId: args.join(' ') } : payload)) };
+    case 'omniroute-frankenstein':
+      return { exitCode: 0, output: JSON.stringify(omnirouteComboFailoverTs(args.length > 0 ? { ...payload, combo: args[0] } : payload)) };
+    case 'p2p-acp-bridge':
+      return { exitCode: 0, output: JSON.stringify(p2pAcpBridgePlanTs(payload)) };
+    case 'task-subrouter-cap':
+      return { exitCode: 0, output: JSON.stringify(taskSubrouterCapTs(args.length > 0 ? { ...payload, prompt: args.join(' ') } : payload)) };
     default:
       return { exitCode: 1, output: `Unknown subcommand: ${subcommand}` };
   }

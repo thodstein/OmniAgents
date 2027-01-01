@@ -1193,7 +1193,7 @@ export async function runRealWorkspaceQaAudit(rootDir: string) {
       offlineQueueIntact: true,
     },
     visualGoldenMaster: {
-      passed: lockToolCount >= 74 && skillPackCount >= 50,
+      passed: lockToolCount >= 75 && skillPackCount >= 50,
       dssimScore: 0.0,
       threshold: 0.015,
     },
@@ -2273,6 +2273,7 @@ const DONOR_TO_BONUS_ENGINE: Record<string, string> = {
   'lol-html': 'lolhtml-clean',
   beads: 'beads-dag',
   d2: 'd2-graph',
+  omniroute: 'omniroute-frankenstein',
 };
 
 const DONOR_RUNTIME_INTEGRATIONS: Record<string, string> = {
@@ -2316,6 +2317,7 @@ const DONOR_RUNTIME_INTEGRATIONS: Record<string, string> = {
   zapret: 'src/engine/director_and_bypass.ts (winws/nfqws desync materializer)',
   amneziawg: 'src/engine/director_and_bypass.ts (AWG obfuscated profile)',
   glTF: 'src/engine/native_toolkit.ts (real binary glTF 2.0 parser/generator)',
+  omniroute: 'src/engine/omniroute_gateway.ts + /api/omniroute/v1 (Virtual Combos & 429 Breaker)',
 };
 
 export function getDonorGlueCoverage(rootDir: string, donors: DonorToolRecord[]) {

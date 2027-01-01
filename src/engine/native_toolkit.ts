@@ -1313,7 +1313,7 @@ export async function runSystemAutonomyAudit(
     durationMs: Date.now() - t1,
   });
 
-  // 2. Frankenstein 24/24 self-test & Rust workspace crates (+ native donor binaries if present)
+  // 2. Frankenstein 28/28 self-test & Rust workspace crates (+ native donor binaries if present)
   const t2 = Date.now();
   const frankSelfTest = runFrankensteinTs('self-test', '', []);
   const cratesDir = path.join(workspaceRoot, 'crates');
@@ -1324,9 +1324,9 @@ export async function runSystemAutonomyAudit(
   const presentBins = bins.filter((b) => fs.existsSync(path.join(workspaceRoot, '.omni/donors/bin', b)));
   checks.push({
     group: 'Конвейер',
-    probe: 'Frankenstein 24/24 + Workspace Crates',
+    probe: 'Frankenstein 28/28 + Workspace Crates',
     ok: frankSelfTest.exitCode === 0 && crateCount >= 10,
-    detail: `self-test=${frankSelfTest.exitCode === 0 ? '24/24 OK' : 'FAIL'}, ${crateCount} Rust crates, native bins=${presentBins.length}/${bins.length}`,
+    detail: `self-test=${frankSelfTest.exitCode === 0 ? '28/28 OK' : 'FAIL'}, ${crateCount} Rust crates, native bins=${presentBins.length}/${bins.length}`,
     durationMs: Date.now() - t2,
   });
 

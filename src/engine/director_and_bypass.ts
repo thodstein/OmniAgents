@@ -53,7 +53,7 @@ export interface PluginBundleItem {
 export const AVAILABLE_PLUGINS: PluginBundleItem[] = [
   {
     id: 'omni-frankenstein',
-    name: 'omni-frankenstein (23 Rust движка)',
+    name: 'omni-frankenstein (28 движков)',
     kind: 'frankenstein-engine',
     summary: 'Единый Pure-Rust бинарь: rtk-cluster, dcg-guard, ruskel-digest, gemini-sanitize, codex-mcp-toml, cc-switch-redact и др.',
     commandHint: '.omni/donors/bin/omni-frankenstein',

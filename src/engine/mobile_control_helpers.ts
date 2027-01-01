@@ -151,6 +151,9 @@ export const MOBILE_TERMINAL_KEYBAR: TerminalKeyDef[] = [
 ];
 
 export const MOBILE_MODEL_PRESETS: Array<{ id: string; label: string; tag: string }> = [
+  { id: 'omniroute/auto', label: 'OmniRoute Auto (Smart)', tag: 'Router 429' },
+  { id: 'omniroute/coding-best', label: 'OmniRoute Coding Best', tag: 'Router' },
+  { id: 'omniroute/local-first', label: 'OmniRoute Local First', tag: '0 ₽' },
   { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite', tag: 'Быстро (~0.6с)' },
   { id: 'gemini-helium', label: 'Gemini Helium', tag: 'Глубоко' },
   { id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6', tag: 'Код' },
@@ -235,15 +238,17 @@ export interface SlashCommandSpec {
 export const SLASH_COMMAND_CATALOG: SlashCommandSpec[] = [
   { cmd: '/git', template: '/git', label: '/git', description: 'Статус Git: ветка, staged/unstaged файлы и последние коммиты', category: 'git' },
   { cmd: '/branch', template: '/branch ', label: '/branch [имя]', description: 'Список веток или переключение / создание новой Git-ветки', category: 'git' },
+  { cmd: '/worktree', template: '/worktree ', label: '/worktree [ветка]', description: 'Создать или показать изолированный Git worktree для текущей сессии', category: 'git' },
   { cmd: '/diff', template: '/diff ', label: '/diff <файл> [цель]', description: 'AI Code Review и генерация реального Diff-патча (Unified Diff)', category: 'git' },
   { cmd: '/typecheck', template: '/typecheck', label: '/typecheck', description: 'Реальная проверка типов TypeScript (tsc --noEmit)', category: 'code' },
   { cmd: '/test', template: '/test', label: '/test [файл]', description: 'Запуск автотестов проекта через node --test (tsx)', category: 'code' },
   { cmd: '/rg', template: '/rg ', label: '/rg <текст>', description: 'Быстрый полнотекстовый поиск по коду репозитория', category: 'code' },
   { cmd: '/fd', template: '/fd ', label: '/fd <маска>', description: 'Поиск файлов проекта по имени или расширению', category: 'code' },
   { cmd: '/gitleaks', template: '/gitleaks src', label: '/gitleaks [папка]', description: 'Сканирование утечек токенов и секретов в коде', category: 'code' },
-  { cmd: '/mcp', template: '/mcp', label: '/mcp [запрос]', description: 'Список встроенных и внешних Streamable HTTP MCP-серверов', category: 'mcp' },
+  { cmd: '/mcp', template: '/mcp', label: '/mcp [запрос]', description: 'Список встроенных и внешних HTTP/stdio MCP-серверов', category: 'mcp' },
   { cmd: '/mcp run', template: '/mcp run ', label: '/mcp run <tool> [json]', description: 'Вызвать любой встроенный MCP-инструмент (omni_ast_skeleton, omni_rg_search, omni_d2_render...)', category: 'mcp' },
   { cmd: '/skill', template: '/skill ', label: '/skill <id|запрос>', description: 'Чтение реального SKILL.md с диска или поиск по 52 навыкам', category: 'mcp' },
+  { cmd: '/handoff', template: '/handoff ', label: '/handoff <sessionId> <задача>', description: 'P2P передача задачи и контекста в другую агентную сессию (Loop Guard)', category: 'agent' },
   { cmd: '/coders', template: '/coders', label: '/coders', description: 'Скан CLI-кодеров в PATH, Ollama, WS-демонов и конфигов проекта', category: 'agent' },
   { cmd: '/dag', template: '/dag ', label: '/dag <задача>', description: 'Запуск 5-фазного автономного DAG-конвейера с Merkle-корнем', category: 'agent' },
   { cmd: '/research', template: '/research ', label: '/research <тема>', description: 'Deep Research по коду и научным базам (arXiv, Crossref, PubMed)', category: 'agent' },

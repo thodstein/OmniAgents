@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "omniagents": {
+      "httpUrl": "http://localhost:3000/api/mcp/rpc",
+      "trust": true,
+      "timeout": 30000
+    }
+  },
+  "omniroute": {
+    "baseUrl": "http://localhost:3000/api/omniroute/v1",
+    "combo": "omniroute/auto"
+  }
+}

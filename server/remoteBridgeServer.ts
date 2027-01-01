@@ -92,10 +92,11 @@ import { readSkillFilesFromDisk, resolveSafeWorkspacePath } from '../src/engine/
 import { blake3Hex, type PrivacyScope } from '../src/engine/core_engine';
 import { runOpenResearchFrankenstein } from '../src/engine/open_research';
 import type { McpServerDefinition, SkillDefinition } from '../src/engine/catalog';
-import { callRemoteMcpTool } from '../src/engine/mcp_client';
+import { callRemoteMcpTool, callStdioMcpTool } from '../src/engine/mcp_client';
 import {
   buildCoderIntegrationBundle,
   detectLocalCoderEnvironment,
+  execLocalCoderCliPrompt,
   generateMcpStdioBridgeScript,
   probeProviderEndpoint,
   resolveSessionProviderTarget,
@@ -103,6 +104,24 @@ import {
   writeCoderConfigToWorkspace,
 } from '../src/engine/coder_connector';
 import type { LlmModelEntry, LlmProviderProfile } from '../src/engine/models_and_registry';
+import {
+  recordOmniRouteOutcome,
+  scoreOmniRouteCandidates,
+  type OmniRoutePersistedState,
+} from '../src/engine/omniroute_gateway';
+import {
+  createAgentWorktree,
+  getWorktreeDiff,
+  handleAcpJsonRpc,
+  listAgentWorktrees,
+  loadP2PBridgeChannels,
+  mergeAgentWorktree,
+  recordP2PHandoff,
+  removeAgentWorktree,
+  resolveTaskSubRoute,
+  type AcpRpcRequest,
+  type TaskSubRouteResolution,
+} from '../src/engine/agent_worktree_acp';
 
 export interface RemoteBridgeServerContext {
   workspaceRoot: string;
@@ -126,6 +145,7 @@ export interface RemoteBridgeServerContext {
     llmModels?: LlmModelEntry[];
     slashCommands?: Array<{ command: string; title?: string; description?: string }>;
   };
+  getOmniRouteState?: () => OmniRoutePersistedState;
   saveAppState: () => void;
   broadcastFleetEvent: (ev: { level: 'info' | 'ok' | 'warn'; step: string; message: string; workerId?: string }) => void;
   decideApproval: (id: string, decision: 'approved' | 'rejected') => { ok: boolean; item?: unknown };
@@ -164,6 +184,23 @@ function resolveRequestBaseUrl(req: express.Request): string {
   return `${proto}://${host}`;
 }
 
+function resolveSessionRoot(workspaceRoot: string, sessionWorkspaceDir?: string): string {
+  const rootAbs = path.resolve(workspaceRoot);
+  if (!sessionWorkspaceDir || !sessionWorkspaceDir.trim()) return rootAbs;
+  const candidate = path.resolve(rootAbs, sessionWorkspaceDir);
+  if (candidate !== rootAbs && !candidate.startsWith(rootAbs + path.sep)) {
+    return rootAbs;
+  }
+  try {
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) {
+      return candidate;
+    }
+  } catch {
+    return rootAbs;
+  }
+  return rootAbs;
+}
+
 function mkToolCall(
   tool: string,
   args: string,
@@ -187,10 +224,7 @@ export function attachRemoteBridgeServer(
   app: express.Express,
   httpServer: http.Server,
   ctx: RemoteBridgeServerContext,
-): {
-  bridgeState: RemoteBridgeState;
-  broadcastToClients: (payload: Record<string, unknown>) => void;
-} {
+) {
   const bridgeState = loadRemoteBridgeState();
   const clients = new Set<LiveSocketClient>();
   const cancelledSessions = new Set<string>();
@@ -409,6 +443,7 @@ export function attachRemoteBridgeServer(
           coder: session.coder,
           mode: session.executionMode,
           effort: session.reasoningEffort,
+          cwd: resolveSessionRoot(ctx.workspaceRoot, session.workspaceDir),
           contextFiles: session.contextFiles.map((f) => f.path),
           fromDevice: params.deviceName,
         }),
@@ -433,6 +468,7 @@ export function attachRemoteBridgeServer(
       return { forwardedToDaemon: false, session, message: offlineMsg };
     }
 
+    const sessionRoot = resolveSessionRoot(ctx.workspaceRoot, session.workspaceDir);
     const t0 = Date.now();
     const appState = ctx.getAppState();
     const toolCalls: SessionToolCallTrace[] = [];
@@ -448,7 +484,7 @@ export function attachRemoteBridgeServer(
       for (const cf of session.contextFiles.slice(0, 4)) {
         const readT0 = Date.now();
         try {
-          const bat = batReadFile(ctx.workspaceRoot, cf.path, 1, session.reasoningEffort === 'high' ? 85 : 45);
+          const bat = batReadFile(sessionRoot, cf.path, 1, session.reasoningEffort === 'high' ? 85 : 45);
           attachedSnippets.push(`--- @${cf.path} (${bat.totalLines} строк) ---\n${bat.numberedPreview}`);
           toolCalls.push(
             mkToolCall(
@@ -486,9 +522,14 @@ export function attachRemoteBridgeServer(
       }
     }
 
-    // Collect connected External Streamable HTTP MCP servers (session-pinned first)
+    // Collect connected External Streamable HTTP & Local stdio MCP servers (session-pinned first)
     const externalMcpServers = appState.mcpServers
-      .filter((m) => m.isExternal && typeof m.endpointUrl === 'string' && m.endpointUrl.trim().length > 0)
+      .filter(
+        (m) =>
+          m.isExternal &&
+          ((typeof m.endpointUrl === 'string' && m.endpointUrl.trim().length > 0) ||
+            (m.transport === 'stdio' && typeof m.command === 'string' && m.command.trim().length > 0)),
+      )
       .sort((a, b) => {
         const aPin = session.pinnedMcps.includes(a.id) ? 0 : 1;
         const bPin = session.pinnedMcps.includes(b.id) ? 0 : 1;
@@ -496,7 +537,7 @@ export function attachRemoteBridgeServer(
       });
     const externalMcpSummaries = externalMcpServers.map((m) => ({
       id: m.id,
-      url: m.endpointUrl!,
+      url: m.endpointUrl || (m.command ? `stdio://${m.command}` : 'external-mcp'),
       tools: m.tools,
     }));
 
@@ -508,24 +549,33 @@ export function attachRemoteBridgeServer(
       const targetSrv =
         externalMcpServers.find((m) => m.id === serverId || m.id.toLowerCase().includes(serverId.toLowerCase())) ??
         (externalMcpServers.length === 1 ? externalMcpServers[0] : undefined);
-      if (!targetSrv || !targetSrv.endpointUrl) {
+      if (!targetSrv || (!targetSrv.endpointUrl && !targetSrv.command)) {
         return {
           ok: false,
           status: 'error',
           output: `Внешний MCP-сервер «${serverId}» не найден среди подключённых (${externalMcpServers.map((m) => m.id).join(', ') || 'нет'}).`,
         };
       }
-      const res = await callRemoteMcpTool({
-        url: targetSrv.endpointUrl,
-        toolName: mcpToolName,
-        args: mcpArgs,
-        privacyScope: appState.privacyScope,
-        authEnvKey: targetSrv.authEnvKey,
-      });
+      const res =
+        targetSrv.transport === 'stdio' && targetSrv.command
+          ? await callStdioMcpTool({
+              command: targetSrv.command,
+              args: targetSrv.args ?? [],
+              cwd: targetSrv.cwd ? resolveSessionRoot(ctx.workspaceRoot, targetSrv.cwd) : sessionRoot,
+              toolName: mcpToolName,
+              toolArgs: mcpArgs,
+            })
+          : await callRemoteMcpTool({
+              url: targetSrv.endpointUrl!,
+              toolName: mcpToolName,
+              args: mcpArgs,
+              privacyScope: appState.privacyScope,
+              authEnvKey: targetSrv.authEnvKey,
+            });
       if (!res.ok) {
         return {
           ok: false,
-          status: res.error?.includes('PrivacyGate') ? 'blocked' : 'error',
+          status: res.error?.includes('PrivacyGate') || res.error?.includes('DCG') ? 'blocked' : 'error',
           output: res.error || res.contentText || 'Ошибка вызова внешнего MCP',
         };
       }
@@ -567,7 +617,7 @@ export function attachRemoteBridgeServer(
     ): Promise<{ ok: boolean; status: 'ok' | 'error' | 'blocked'; output: string; files?: string[] }> => {
       try {
         if (name === 'list_files') {
-          const fd = fdFindFiles(ctx.workspaceRoot, String(args.pattern ?? args.query ?? ''), {
+          const fd = fdFindFiles(sessionRoot, String(args.pattern ?? args.query ?? ''), {
             ext: typeof args.ext === 'string' ? args.ext : undefined,
             subDir: typeof args.subDir === 'string' && args.subDir.trim() ? args.subDir.trim() : undefined,
             maxResults: 30,
@@ -580,11 +630,11 @@ export function attachRemoteBridgeServer(
           };
         }
         if (name === 'read_file') {
-          const bat = batReadFile(ctx.workspaceRoot, String(args.path ?? ''), Number(args.startLine ?? 1), Number(args.endLine ?? 90));
+          const bat = batReadFile(sessionRoot, String(args.path ?? ''), Number(args.startLine ?? 1), Number(args.endLine ?? 90));
           return { ok: true, status: 'ok', output: bat.numberedPreview, files: [bat.file] };
         }
         if (name === 'search_code') {
-          const rg = rgSearchWorkspace(ctx.workspaceRoot, String(args.query ?? ''), {
+          const rg = rgSearchWorkspace(sessionRoot, String(args.query ?? ''), {
             subDir: typeof args.subDir === 'string' ? args.subDir : '.',
             maxMatches: 20,
           });
@@ -596,7 +646,7 @@ export function attachRemoteBridgeServer(
           };
         }
         if (name === 'git_status') {
-          const gs = await getIdeGitStatus(ctx.workspaceRoot);
+          const gs = await getIdeGitStatus(sessionRoot);
           return {
             ok: true,
             status: 'ok',
@@ -611,7 +661,7 @@ export function attachRemoteBridgeServer(
         if (name === 'git_diff') {
           const relPath = typeof args.path === 'string' && args.path.trim() ? args.path.trim() : undefined;
           const staged = Boolean(args.staged);
-          const diff = await getIdeGitDiff(ctx.workspaceRoot, relPath, staged);
+          const diff = await getIdeGitDiff(sessionRoot, relPath, staged);
           return {
             ok: true,
             status: 'ok',
@@ -620,7 +670,7 @@ export function attachRemoteBridgeServer(
           };
         }
         if (name === 'typecheck') {
-          const tc = await runWorkspaceTypecheck(ctx.workspaceRoot);
+          const tc = await runWorkspaceTypecheck(sessionRoot);
           return {
             ok: tc.ok,
             status: tc.ok ? 'ok' : 'error',
@@ -628,7 +678,7 @@ export function attachRemoteBridgeServer(
           };
         }
         if (name === 'test_run') {
-          const tr = await runWorkspaceTests(ctx.workspaceRoot, typeof args.testPath === 'string' ? args.testPath.trim() : undefined);
+          const tr = await runWorkspaceTests(sessionRoot, typeof args.testPath === 'string' ? args.testPath.trim() : undefined);
           return {
             ok: tr.ok,
             status: tr.ok ? 'ok' : 'error',
@@ -678,7 +728,7 @@ export function attachRemoteBridgeServer(
           return { ok: false, status: 'blocked', output: 'Политика сессии read_only запрещает создание правок и запуск команд.' };
         }
         if (name === 'propose_edit') {
-          const doc = readIdeFile(ctx.workspaceRoot, String(args.path ?? '').trim());
+          const doc = readIdeFile(sessionRoot, String(args.path ?? '').trim());
           const editOld = String(args.oldText ?? args.searchText ?? '');
           const editNew = String(args.newText ?? args.replaceText ?? '');
           const editTitle = String(args.summary ?? args.title ?? `Правка от ${providerName}`);
@@ -702,7 +752,7 @@ export function attachRemoteBridgeServer(
           const rel = String(args.path ?? '').trim();
           const content = String(args.content ?? '');
           const createTitle = String(args.summary ?? args.title ?? `Новый файл от ${providerName}`);
-          const safe = resolveSafeWorkspacePath(ctx.workspaceRoot, rel);
+          const safe = resolveSafeWorkspacePath(sessionRoot, rel);
           if (safe.rel.startsWith('.omni/') || safe.rel.startsWith('.playwright-cli/')) {
             return { ok: false, status: 'blocked', output: `Служебный путь ${safe.rel} запрещён.` };
           }
@@ -842,12 +892,81 @@ export function attachRemoteBridgeServer(
           '• /mcp run <tool> [json] — прямой запуск встроенного или внешнего MCP-инструмента',
           '• /skill <id|слово> — чтение реального SKILL.md с диска или поиск навыков',
           '• /coders — скан локальных CLI-бинарников, Ollama, конфигов и WS-демонов',
+          '• /worktree [ветка] — список git worktree или изоляция сессии в отдельный worktree',
+          '• /handoff <sessionId> <запрос> — P2P передача задачи другой агентной сессии',
           '• /dag <цель> — запуск 5-фазного автономного DAG-оркестратора',
           '• /research <тема> — OpenResearch по академическим источникам и коду',
           '• /compact — сжать контекст диалога с сохранением чекпоинта',
           '• !<команда> — выполнить shell-команду через DCG Guard (в Agent/Auto)',
         ].join('\n');
         toolCalls.push(mkToolCall('help_commands', 'list', 'ok', 1, finalReply));
+      } else if (cleanPrompt === '/worktree' || cleanPrompt.startsWith('/worktree ')) {
+        const argBranch = cleanPrompt.slice(9).trim();
+        toolName = 'git-worktree-isolator';
+        const wt0 = Date.now();
+        if (!argBranch) {
+          const listed = await listAgentWorktrees(ctx.workspaceRoot);
+          finalReply = listed.gitAvailable
+            ? [
+                `Git Worktrees (активный корень сессии: ${session.worktreeSlug || 'main'}):`,
+                ...listed.worktrees.map((w) => `• ${w.slug} [${w.branch}] -> ${w.relPath} (грязных: ${w.dirtyCount})`),
+                'Совет: /worktree wt/feat-name создаст изолированный worktree и привяжет к сессии.',
+              ].join('\n')
+            : 'Git-репозиторий не инициализирован. Запустите `/worktree wt/sandbox` или нажмите «Создать Worktree» в панели сессии.';
+          toolCalls.push(mkToolCall('worktree_list', 'git', listed.gitAvailable ? 'ok' : 'error', Date.now() - wt0, finalReply));
+        } else {
+          const created = await createAgentWorktree({
+            workspaceRoot: ctx.workspaceRoot,
+            branchName: argBranch,
+            autoInitGitIfMissing: true,
+          });
+          if (created.ok) {
+            session.workspaceDir = created.worktreePath;
+            session.worktreeSlug = created.slug;
+            session.worktreeBranch = created.branch;
+            broadcastSessions();
+          }
+          finalReply = created.message;
+          toolCalls.push(mkToolCall('worktree_create', argBranch, created.ok ? 'ok' : 'error', Date.now() - wt0, created.message));
+        }
+      } else if (cleanPrompt.startsWith('/handoff ')) {
+        const rest = cleanPrompt.slice(9).trim();
+        const spIdx = rest.indexOf(' ');
+        const toSessionId = spIdx > 0 ? rest.slice(0, spIdx).trim() : '';
+        const handoffPrompt = spIdx > 0 ? rest.slice(spIdx + 1).trim() : '';
+        toolName = 'p2p-agent-handoff';
+        const ht0 = Date.now();
+        if (!toSessionId || !handoffPrompt) {
+          throw new Error('Формат: /handoff <sessionId> <запрос>');
+        }
+        const targetSess = bridgeState.sessions.find((s) => s.id === toSessionId);
+        if (!targetSess) {
+          throw new Error(`Целевая сессия "${toSessionId}" не найдена`);
+        }
+        const p2p = recordP2PHandoff({
+          workspaceRoot: ctx.workspaceRoot,
+          fromSessionId: session.id,
+          fromCoder: session.coder,
+          toSessionId: targetSess.id,
+          toCoder: targetSess.coder,
+          prompt: handoffPrompt,
+          contextExcerpt: session.messages.slice(-2).map((m) => `${m.role}: ${m.content.slice(0, 180)}`).join('\n'),
+        });
+        if (p2p.message.loopBlocked) {
+          finalReply = `P2P Loop Guard заблокировал handoff (hop ${p2p.message.hopIndex}/${p2p.message.maxHops}).`;
+          toolCalls.push(mkToolCall('p2p_handoff', `${session.id} -> ${targetSess.id}`, 'blocked', Date.now() - ht0, finalReply));
+        } else {
+          const execRes = await executeRemoteSessionPrompt({
+            sessionId: targetSess.id,
+            prompt: `[P2P Handoff от ${session.coder}/${session.id}] ${handoffPrompt}`,
+            deviceName: `P2P Bridge (${session.coder})`,
+          });
+          finalReply = [
+            `P2P Handoff доставлен: ${session.coder} (${session.id}) -> ${targetSess.coder} (${targetSess.id}) [hop ${p2p.message.hopIndex}/${p2p.message.maxHops}]`,
+            execRes.message?.content ? `Ответ целевого агента:\n${execRes.message.content.slice(0, 900)}` : 'Задача поставлена в очередь целевой сессии.',
+          ].join('\n\n');
+          toolCalls.push(mkToolCall('p2p_handoff', `${session.id} -> ${targetSess.id}`, 'ok', Date.now() - ht0, finalReply));
+        }
       } else if (cleanPrompt === '/git') {
         toolName = 'git-status-inspector';
         const gt0 = Date.now();
@@ -1052,7 +1171,89 @@ export function attachRemoteBridgeServer(
         // PLAN MODE: Honor custom_provider autonomous read-only planner first, then Gemini loop, then local DAG planner
         toolName = 'plan-architect';
         let aiPlanned = false;
+        // 1) OmniRoute Virtual Combo or explicit/matched custom LLM provider
+        const isOmniRoutePlan =
+          Boolean(ctx.getOmniRouteState) &&
+          (session.providerId === 'prov-omniroute' || session.model.startsWith('omniroute/'));
+
+        if (isOmniRoutePlan && ctx.getOmniRouteState && !cancelledSessions.has(session.id)) {
+          const omniState = ctx.getOmniRouteState();
+          const scored = scoreOmniRouteCandidates({
+            omniState,
+            providers: appState.llmProviders ?? [],
+            models: appState.llmModels ?? [],
+            requestedModel: session.model || omniState.config.defaultCombo,
+            privacyScope: appState.privacyScope,
+          })
+            .candidates
+            .filter((c) => c.eligible && c.providerId !== 'prov-omniroute')
+            .slice(0, omniState.config.maxFallbackAttempts);
+
+          for (let ci = 0; ci < scored.length && !aiPlanned && !cancelledSessions.has(session.id); ci++) {
+            const cand = scored[ci];
+            const candTarget = resolveSessionProviderTarget({
+              providers: appState.llmProviders ?? [],
+              models: appState.llmModels ?? [],
+              preferredProviderId: cand.providerId,
+              sessionModelId: cand.modelId,
+            });
+            if (!candTarget || !candTarget.hasKeyOrLocal) continue;
+            const cStart = Date.now();
+            const pLoop = await runProviderAutonomousLoop({
+              target: candTarget,
+              privacyScope: appState.privacyScope,
+              coder: session.coder,
+              executionMode: 'plan',
+              permissionPolicy: 'read_only',
+              reasoningEffort: session.reasoningEffort,
+              customRules: session.customRules,
+              pinnedSkillGuides,
+              externalMcpSummaries,
+              attachedSnippets,
+              recentHistory: session.messages
+                .filter((m) => m.role === 'user' || m.role === 'agent')
+                .slice(-4)
+                .map((m) => ({ role: m.role === 'user' ? 'user' : 'agent', content: m.content })),
+              userPrompt: `${cleanPrompt}\n\nПроанализируй реальные файлы через инструменты и вызови set_plan с конкретными шагами (без правок на диске).`,
+              isCancelled: () => cancelledSessions.has(session.id),
+              onToolStep: (st) => {
+                const tr = mkToolCall(st.tool, st.argsSummary, st.status, st.durationMs, st.output, st.files);
+                toolCalls.push(tr);
+                broadcastToClients({ type: 'session:tool_step', sessionId: session.id, step: tr });
+              },
+              executeTool: (name, args) =>
+                runCustomLoopTool('plan', candTarget.provider.name, () => undefined, name, args),
+            });
+            const cLat = Date.now() - cStart;
+            const is429 = /\b429\b|rate.?limit/i.test(pLoop.error || '');
+            recordOmniRouteOutcome(omniState, cand.providerId, {
+              ok: pLoop.ok,
+              statusCode: pLoop.ok ? 200 : is429 ? 429 : 502,
+              latencyMs: cLat,
+              error: pLoop.error,
+            });
+            ctx.saveAppState();
+
+            if (pLoop.ok) {
+              aiPlanned = true;
+              session.lastBackendUsed = `omniroute:${candTarget.provider.name}/${pLoop.modelUsed}`;
+              finalReply = `Режим PLAN (OmniRoute → ${candTarget.provider.name} · ${pLoop.modelUsed} · попытка ${ci + 1}/${scored.length} · ${pLoop.roundsUsed} раунд.):\n\n${pLoop.reply}`;
+            } else {
+              const failTrace = mkToolCall(
+                'omniroute_failover',
+                `${candTarget.provider.name} (${cand.modelId})`,
+                'error',
+                cLat,
+                pLoop.error || 'Candidate failed',
+              );
+              toolCalls.push(failTrace);
+              broadcastToClients({ type: 'session:tool_step', sessionId: session.id, step: failTrace });
+            }
+          }
+        }
+
         const planProvTarget =
+          !isOmniRoutePlan &&
           (requestedBackend === 'custom_provider' || requestedBackend === 'auto') &&
           (appState.llmProviders?.length ?? 0) > 0
             ? resolveSessionProviderTarget({
@@ -1062,7 +1263,7 @@ export function attachRemoteBridgeServer(
                 sessionModelId: session.model,
               })
             : null;
-        if (planProvTarget && (requestedBackend === 'custom_provider' || (requestedBackend === 'auto' && planProvTarget.hasKeyOrLocal))) {
+        if (!aiPlanned && planProvTarget && (requestedBackend === 'custom_provider' || (requestedBackend === 'auto' && planProvTarget.hasKeyOrLocal))) {
           const pLoop = await runProviderAutonomousLoop({
             target: planProvTarget,
             privacyScope: appState.privacyScope,
@@ -1390,8 +1591,148 @@ export function attachRemoteBridgeServer(
         let usedCustomProvider = false;
         let tokensSavedEst = 0;
 
-        // 1) Explicit or matched custom LLM provider (OpenAI-compatible / Anthropic / Ollama)
+        // Task-Aware Sub-Router + Spend Cap ($) resolution (claude-code-router + OmniRoute)
+        let subRoute: TaskSubRouteResolution | null = null;
+        if ((session.subRouterEnabled || typeof session.spendCapUsd === 'number') && ctx.getOmniRouteState) {
+          subRoute = resolveTaskSubRoute({
+            prompt: cleanPrompt,
+            executionMode: session.executionMode,
+            contextTokens: session.contextUsedTokens,
+            sessionSpendUsd: session.metrics.estimatedCostUsd,
+            spendCapUsd: session.spendCapUsd,
+            omniState: ctx.getOmniRouteState(),
+            providers: appState.llmProviders ?? [],
+            models: appState.llmModels ?? [],
+            privacyScope: appState.privacyScope,
+          });
+          const subTrace = mkToolCall(
+            'task_subrouter',
+            `${subRoute.taskType} -> ${subRoute.recommendedCombo}`,
+            subRoute.capExceeded ? 'blocked' : 'ok',
+            3,
+            subRoute.reason,
+          );
+          toolCalls.push(subTrace);
+          broadcastToClients({ type: 'session:tool_step', sessionId: session.id, step: subTrace });
+        }
+
+        // 1) OmniRoute Universal Gateway Multi-Candidate Auto-Failover OR Single Custom LLM Provider
+        const isOmniRouteAgent =
+          Boolean(ctx.getOmniRouteState) &&
+          (session.providerId === 'prov-omniroute' || session.model.startsWith('omniroute/') || Boolean(session.subRouterEnabled));
+
+        if (isOmniRouteAgent && ctx.getOmniRouteState && !cancelledSessions.has(session.id)) {
+          const omniState = ctx.getOmniRouteState();
+          const routedCombo = subRoute?.recommendedCombo || session.model || omniState.config.defaultCombo;
+          const scored = scoreOmniRouteCandidates({
+            omniState,
+            providers: appState.llmProviders ?? [],
+            models: appState.llmModels ?? [],
+            requestedModel: routedCombo,
+            privacyScope: subRoute?.capExceeded ? ('LOCAL_ONLY_PREFER' as PrivacyScope) : appState.privacyScope,
+          })
+            .candidates
+            .filter((c) => c.eligible && c.providerId !== 'prov-omniroute' && (!subRoute?.capExceeded || c.isLocal))
+            .slice(0, omniState.config.maxFallbackAttempts);
+
+          const attemptSummaries: string[] = [];
+          for (let ci = 0; ci < scored.length && !usedCustomProvider && !cancelledSessions.has(session.id); ci++) {
+            const cand = scored[ci];
+            const candTarget = resolveSessionProviderTarget({
+              providers: appState.llmProviders ?? [],
+              models: appState.llmModels ?? [],
+              preferredProviderId: cand.providerId,
+              sessionModelId: cand.modelId,
+            });
+            if (!candTarget || !candTarget.hasKeyOrLocal) continue;
+
+            let customDiffsCreated = 0;
+            const cStart = Date.now();
+            const provRes = await runProviderAutonomousLoop({
+              target: candTarget,
+              privacyScope: appState.privacyScope,
+              coder: session.coder,
+              executionMode: session.executionMode,
+              permissionPolicy: session.permissionPolicy,
+              reasoningEffort: session.reasoningEffort,
+              customRules: session.customRules,
+              pinnedSkillGuides,
+              externalMcpSummaries,
+              attachedSnippets,
+              recentHistory: session.messages
+                .filter((m) => m.role === 'user' || m.role === 'agent')
+                .slice(-6)
+                .map((m) => ({ role: m.role === 'user' ? 'user' : 'agent', content: m.content })),
+              userPrompt: cleanPrompt,
+              isCancelled: () => cancelledSessions.has(session.id),
+              onToolStep: (st) => {
+                const tr = mkToolCall(st.tool, st.argsSummary, st.status, st.durationMs, st.output, st.files);
+                toolCalls.push(tr);
+                broadcastToClients({ type: 'session:tool_step', sessionId: session.id, step: tr });
+              },
+              executeTool: (name, args) =>
+                runCustomLoopTool(
+                  'mutate',
+                  candTarget.provider.name,
+                  () => {
+                    customDiffsCreated += 1;
+                  },
+                  name,
+                  args,
+                ),
+            });
+
+            const cLat = Date.now() - cStart;
+            const is429 = /\b429\b|rate.?limit/i.test(provRes.error || '');
+            recordOmniRouteOutcome(omniState, cand.providerId, {
+              ok: provRes.ok,
+              statusCode: provRes.ok ? 200 : is429 ? 429 : 502,
+              latencyMs: cLat,
+              error: provRes.error,
+            });
+            ctx.saveAppState();
+
+            if (provRes.ok) {
+              usedCustomProvider = true;
+              session.lastBackendUsed = `omniroute:${candTarget.provider.name}/${provRes.modelUsed}`;
+              tokensSavedEst = provRes.toolCallsCount * 160 + customDiffsCreated * 300;
+              const diffBadge =
+                customDiffsCreated > 0
+                  ? `\n\nСоздано Diff-патчей для проверки: ${customDiffsCreated}. Откройте вкладку «Diff».`
+                  : '';
+              const failoverNote = ci > 0 ? ` · failover после ${ci} сбоя` : '';
+              finalReply =
+                `Агент ${session.coder} [${session.executionMode.toUpperCase()} · OmniRoute → ${candTarget.provider.name} · ${provRes.modelUsed}${failoverNote} · ${provRes.roundsUsed} раунд. · ${provRes.durationMs} мс]:\n\n` +
+                provRes.reply +
+                diffBadge;
+            } else {
+              attemptSummaries.push(`${candTarget.provider.name} (${cand.modelId}): ${provRes.error || 'error'}`);
+              const failTrace = mkToolCall(
+                'omniroute_failover',
+                `${candTarget.provider.name} -> next`,
+                'error',
+                cLat,
+                provRes.error || 'Upstream error',
+              );
+              toolCalls.push(failTrace);
+              broadcastToClients({ type: 'session:tool_step', sessionId: session.id, step: failTrace });
+            }
+          }
+
+          if (!usedCustomProvider && requestedBackend === 'custom_provider') {
+            usedCustomProvider = true;
+            session.lastBackendUsed = 'omniroute:all_failed';
+            finalReply =
+              `OmniRoute не смог получить ответ ни от одного активного кандидата (${scored.length} пров.):\n` +
+              (attemptSummaries.length > 0
+                ? attemptSummaries.map((s) => `• ${s}`).join('\n')
+                : '• Нет доступных кандидатов с ключом окружения или запущенным локальным сервером Ollama/llama.cpp.') +
+              `\n\nОткройте «Sync/Switch → OmniRoute Шлюз» для диагностики Circuit Breaker и провайдеров.`;
+          }
+        }
+
         const providerTarget =
+          !isOmniRouteAgent &&
           (requestedBackend === 'custom_provider' || requestedBackend === 'auto') &&
           (appState.llmProviders?.length ?? 0) > 0
             ? resolveSessionProviderTarget({
@@ -1403,6 +1744,7 @@ export function attachRemoteBridgeServer(
             : null;
 
         if (
+          !usedCustomProvider &&
           providerTarget &&
           (requestedBackend === 'custom_provider' || (requestedBackend === 'auto' && providerTarget.hasKeyOrLocal)) &&
           !cancelledSessions.has(session.id)
@@ -1461,24 +1803,25 @@ export function attachRemoteBridgeServer(
               `Ошибка обращения к выбранному провайдеру «${providerTarget.provider.name}» (${providerTarget.endpointUrl}):\n` +
               `${provRes.error}\n\nПроверьте API-ключ, базовый URL или доступность локального сервера во вкладке «Подключить кодер».`;
           }
-        } else if (requestedBackend === 'custom_provider' && !providerTarget) {
+        } else if (!usedCustomProvider && requestedBackend === 'custom_provider' && !providerTarget && !isOmniRouteAgent) {
           usedCustomProvider = true;
           session.lastBackendUsed = 'provider_missing';
           finalReply =
             `Для сессии выбран режим «Свой API-провайдер», но провайдер не выбран или отключён.\n` +
-            `Откройте «Подключить кодер», выберите провайдер (Ollama / OpenRouter / DeepSeek / OpenAI / Anthropic) и привяжите его к сессии.`;
+            `Откройте «Подключить кодер», выберите провайдер (OmniRoute / Ollama / OpenRouter / DeepSeek / OpenAI / Anthropic) и привяжите его к сессии.`;
         }
 
         // 2) Built-in autonomous Gemini tool-calling loop
         if (
           !usedCustomProvider &&
+          !subRoute?.capExceeded &&
           (requestedBackend === 'auto' || requestedBackend === 'gemini_api') &&
           process.env.GEMINI_API_KEY &&
           appState.privacyScope === 'STANDARD_CLOUD_ALLOWED' &&
           !cancelledSessions.has(session.id)
         ) {
           const loop = await runAutonomousAgentLoop({
-            workspaceRoot: ctx.workspaceRoot,
+            workspaceRoot: sessionRoot,
             coder: session.coder,
             executionMode: session.executionMode,
             reasoningEffort: session.reasoningEffort,
@@ -1557,7 +1900,7 @@ export function attachRemoteBridgeServer(
 
           const project = appState.projects[0];
           const report = await executeRealWorkerPipeline({
-            workspaceRoot: ctx.workspaceRoot,
+            workspaceRoot: sessionRoot,
             title: cleanPrompt,
             project: project as never,
             coder: session.coder,
@@ -1608,7 +1951,7 @@ export function attachRemoteBridgeServer(
           toolCalls: toolCalls.length,
           durationMs: Date.now() - t0,
           tokensSavedEst,
-          usedCloudLlm: usedAutonomousLoop,
+          usedCloudLlm: usedAutonomousLoop || (usedCustomProvider && Boolean(subRoute?.estimatedCostUsd && subRoute.estimatedCostUsd > 0)),
         });
       }
     } catch (err) {
@@ -2191,6 +2534,25 @@ export function attachRemoteBridgeServer(
           ? req.body.providerId
           : undefined;
 
+    const worktreeSlugPatch =
+      req.body?.worktreeSlug === null
+        ? undefined
+        : typeof req.body?.worktreeSlug === 'string'
+          ? req.body.worktreeSlug
+          : undefined;
+    const worktreeBranchPatch =
+      req.body?.worktreeBranch === null
+        ? undefined
+        : typeof req.body?.worktreeBranch === 'string'
+          ? req.body.worktreeBranch
+          : undefined;
+    const spendCapUsdPatch =
+      req.body?.spendCapUsd === null
+        ? undefined
+        : typeof req.body?.spendCapUsd === 'number' && Number.isFinite(req.body.spendCapUsd)
+          ? Math.max(0, req.body.spendCapUsd)
+          : undefined;
+
     const updated = updateRemoteSession(bridgeState, String(req.params.id || ''), {
       title: typeof req.body?.title === 'string' ? req.body.title : undefined,
       coder,
@@ -2207,6 +2569,10 @@ export function attachRemoteBridgeServer(
       customRules: typeof req.body?.customRules === 'string' ? req.body.customRules : undefined,
       pinnedSkills: Array.isArray(req.body?.pinnedSkills) ? req.body.pinnedSkills : undefined,
       pinnedMcps: Array.isArray(req.body?.pinnedMcps) ? req.body.pinnedMcps : undefined,
+      worktreeSlug: worktreeSlugPatch,
+      worktreeBranch: worktreeBranchPatch,
+      spendCapUsd: spendCapUsdPatch,
+      subRouterEnabled: typeof req.body?.subRouterEnabled === 'boolean' ? req.body.subRouterEnabled : undefined,
     });
     if (!updated) {
       res.status(404).json({ error: 'Сессия агента не найдена' });
@@ -2957,7 +3323,10 @@ export function attachRemoteBridgeServer(
         .filter((m) => m.isExternal)
         .map((m) => ({
           id: m.id,
+          transport: m.transport || 'streamable-http',
           endpointUrl: m.endpointUrl ?? '',
+          command: m.command,
+          args: m.args,
           tools: m.tools,
           lastProbeOk: Boolean(m.lastProbeOk),
           lastLatencyMs: m.lastLatencyMs,
@@ -3005,6 +3374,8 @@ export function attachRemoteBridgeServer(
     const coder: RemoteCoderKind = ALLOWED_CODERS.includes(rawCoder) ? rawCoder : 'claude_code';
     const providerId = typeof req.query.providerId === 'string' ? req.query.providerId.trim() : '';
     const modelId = typeof req.query.modelId === 'string' ? req.query.modelId.trim() : '';
+    const useOmniRoute = req.query.useOmniRoute === '1' || req.query.useOmniRoute === 'true';
+    const omniRouteCombo = typeof req.query.omniRouteCombo === 'string' ? req.query.omniRouteCombo.trim() : '';
     const provider = providerId
       ? (appState.llmProviders ?? []).find((p) => p.id === providerId) ?? null
       : (appState.llmProviders ?? []).find((p) => p.enabled) ?? null;
@@ -3015,6 +3386,8 @@ export function attachRemoteBridgeServer(
       workspaceRoot: ctx.workspaceRoot,
       provider,
       modelId: modelId || undefined,
+      useOmniRoute,
+      omniRouteCombo: omniRouteCombo || undefined,
     });
 
     if (req.query.raw === '1') {
@@ -3033,6 +3406,8 @@ export function attachRemoteBridgeServer(
       const coder: RemoteCoderKind = ALLOWED_CODERS.includes(rawCoder) ? rawCoder : 'claude_code';
       const providerId = typeof req.body?.providerId === 'string' ? req.body.providerId.trim() : '';
       const modelId = typeof req.body?.modelId === 'string' ? req.body.modelId.trim() : '';
+      const useOmniRoute = Boolean(req.body?.useOmniRoute);
+      const omniRouteCombo = typeof req.body?.omniRouteCombo === 'string' ? req.body.omniRouteCombo.trim() : '';
       const provider = providerId
         ? (appState.llmProviders ?? []).find((p) => p.id === providerId) ?? null
         : (appState.llmProviders ?? []).find((p) => p.enabled) ?? null;
@@ -3043,6 +3418,8 @@ export function attachRemoteBridgeServer(
         workspaceRoot: ctx.workspaceRoot,
         provider,
         modelId: modelId || undefined,
+        useOmniRoute,
+        omniRouteCombo: omniRouteCombo || undefined,
       });
       const written = writeCoderConfigToWorkspace(ctx.workspaceRoot, bundle);
       ctx.broadcastFleetEvent({
@@ -3051,6 +3428,83 @@ export function attachRemoteBridgeServer(
         message: `Записан конфиг ${written.relPath} для ${bundle.label} (${written.bytes} Б, ${written.merged ? 'объединён' : 'создан'})`,
       });
       res.json({ ...written, bundle });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/coders/sync-all', (req, res) => {
+    try {
+      const baseUrl = resolveRequestBaseUrl(req);
+      const appState = ctx.getAppState();
+      const providerId = typeof req.body?.providerId === 'string' ? req.body.providerId.trim() : '';
+      const modelId = typeof req.body?.modelId === 'string' ? req.body.modelId.trim() : '';
+      const useOmniRoute = Boolean(req.body?.useOmniRoute);
+      const omniRouteCombo = typeof req.body?.omniRouteCombo === 'string' ? req.body.omniRouteCombo.trim() : '';
+      const provider = providerId
+        ? (appState.llmProviders ?? []).find((p) => p.id === providerId) ?? null
+        : (appState.llmProviders ?? []).find((p) => p.enabled) ?? null;
+
+      const results: Array<{
+        coder: RemoteCoderKind;
+        label: string;
+        relPath: string;
+        bytes: number;
+        merged: boolean;
+        blake3: string;
+        ok: boolean;
+        error?: string;
+      }> = [];
+
+      for (const coder of ALLOWED_CODERS) {
+        try {
+          const bundle = buildCoderIntegrationBundle({
+            coder,
+            baseUrl,
+            workspaceRoot: ctx.workspaceRoot,
+            provider,
+            modelId: modelId || undefined,
+            useOmniRoute,
+            omniRouteCombo: omniRouteCombo || undefined,
+          });
+          const written = writeCoderConfigToWorkspace(ctx.workspaceRoot, bundle);
+          results.push({
+            coder,
+            label: bundle.label,
+            relPath: written.relPath,
+            bytes: written.bytes,
+            merged: written.merged,
+            blake3: written.blake3,
+            ok: true,
+          });
+        } catch (err) {
+          results.push({
+            coder,
+            label: coder,
+            relPath: '',
+            bytes: 0,
+            merged: false,
+            blake3: '',
+            ok: false,
+            error: (err as Error).message,
+          });
+        }
+      }
+
+      const syncedCount = results.filter((r) => r.ok).length;
+      ctx.broadcastFleetEvent({
+        level: syncedCount === ALLOWED_CODERS.length ? 'ok' : 'warn',
+        step: 'coder-sync-all',
+        message: `Пакетная синхронизация кодеров: записано ${syncedCount}/${ALLOWED_CODERS.length} конфигов${useOmniRoute ? ` (OmniRoute ${omniRouteCombo || 'auto'})` : ''}`,
+      });
+      res.json({
+        ok: syncedCount > 0,
+        syncedCount,
+        totalCoders: ALLOWED_CODERS.length,
+        useOmniRoute,
+        omniRouteCombo: omniRouteCombo || 'omniroute/auto',
+        results,
+      });
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
     }
@@ -3168,5 +3622,305 @@ export function attachRemoteBridgeServer(
     res.status(400).json({ ok: false, error: `Неизвестная цель проверки: ${target}` });
   });
 
-  return { bridgeState, broadcastToClients };
+  // --- ACP JSON-RPC 2.0 Helpers & Endpoints (kodizm/acp) ---
+  const createAcpSession = (opts: { coder: string; title?: string; cwd?: string }) => {
+    const coderKind: RemoteCoderKind = ALLOWED_CODERS.includes(opts.coder as RemoteCoderKind)
+      ? (opts.coder as RemoteCoderKind)
+      : 'claude_code';
+    const session = createRemoteSession(bridgeState, {
+      title: opts.title || `ACP ${coderKind}`,
+      coder: coderKind,
+      workspaceDir: opts.cwd ? resolveSessionRoot(ctx.workspaceRoot, opts.cwd) : ctx.workspaceRoot,
+      executionMode: 'agent',
+    });
+    session.acpSessionId = `acp-${session.id}`;
+    broadcastSessions();
+    return {
+      id: session.id,
+      title: session.title,
+      coder: session.coder,
+      model: session.model,
+      workspaceDir: session.workspaceDir,
+    };
+  };
+
+  const promptAcpSession = async (opts: { sessionId: string; prompt: string; coder?: string }) => {
+    const res = await executeRemoteSessionPrompt({
+      sessionId: opts.sessionId,
+      prompt: opts.prompt,
+      deviceName: 'ACP JSON-RPC Client',
+      overrideCoder: ALLOWED_CODERS.includes(opts.coder as RemoteCoderKind)
+        ? (opts.coder as RemoteCoderKind)
+        : undefined,
+    });
+    return {
+      reply: res.message?.content || 'Задача поставлена в очередь ACP сессии',
+      toolCallsCount: res.message?.toolCalls?.length ?? 0,
+      backendUsed: res.session.lastBackendUsed,
+    };
+  };
+
+  const cancelAcpSession = (sid: string) => {
+    const sess = bridgeState.sessions.find((s) => s.id === sid);
+    if (!sess) return false;
+    cancelledSessions.add(sid);
+    sess.status = 'idle';
+    broadcastSessions();
+    return true;
+  };
+
+  app.get('/api/acp/status', (_req, res) => {
+    res.json({
+      ok: true,
+      protocolVersion: '2026-01-acp',
+      rpcEndpoint: '/api/acp/rpc',
+      sessionsCount: bridgeState.sessions.length,
+      supportedMethods: ['initialize', 'session/list', 'session/new', 'session/prompt', 'session/cancel'],
+    });
+  });
+
+  app.post('/api/acp/rpc', async (req, res) => {
+    try {
+      const rpcReq = (req.body ?? {}) as AcpRpcRequest;
+      const rpcResp = await handleAcpJsonRpc(rpcReq, {
+        listSessions: () =>
+          bridgeState.sessions.map((s) => ({
+            id: s.id,
+            title: s.title,
+            coder: s.coder,
+            model: s.model,
+            status: s.status,
+            workspaceDir: s.workspaceDir,
+            updatedAt: s.updatedAt,
+          })),
+        createSession: createAcpSession,
+        promptSession: promptAcpSession,
+        cancelSession: cancelAcpSession,
+      });
+      res.status(rpcResp.error ? 400 : 200).json(rpcResp);
+    } catch (err) {
+      res.status(500).json({ jsonrpc: '2.0', id: req.body?.id ?? null, error: { code: -32000, message: (err as Error).message } });
+    }
+  });
+
+  // --- Real Git Worktree Isolation Endpoints (ComposioHQ/agent-orchestrator) ---
+  app.get('/api/worktrees', async (_req, res) => {
+    try {
+      const listed = await listAgentWorktrees(ctx.workspaceRoot);
+      res.json({ ok: true, ...listed });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/worktrees/create', async (req, res) => {
+    try {
+      const slug = typeof req.body?.slug === 'string' ? req.body.slug : undefined;
+      const branchName = typeof req.body?.branchName === 'string' ? req.body.branchName : undefined;
+      const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim() : '';
+      const autoInitGitIfMissing = Boolean(req.body?.autoInitGitIfMissing);
+
+      const created = await createAgentWorktree({
+        workspaceRoot: ctx.workspaceRoot,
+        slug,
+        branchName,
+        autoInitGitIfMissing,
+      });
+      if (!created.ok) {
+        res.status(created.error === 'NOT_A_GIT_REPO' ? 409 : 400).json(created);
+        return;
+      }
+
+      if (sessionId) {
+        const sess = bridgeState.sessions.find((s) => s.id === sessionId);
+        if (sess) {
+          sess.workspaceDir = created.worktreePath;
+          sess.worktreeSlug = created.slug;
+          sess.worktreeBranch = created.branch;
+          broadcastSessions();
+        }
+      }
+
+      ctx.broadcastFleetEvent({
+        level: 'ok',
+        step: 'git-worktree-create',
+        message: `Изолированный Git Worktree: ${created.relPath} (ветка ${created.branch})`,
+      });
+      const listed = await listAgentWorktrees(ctx.workspaceRoot);
+      res.json({ ...created, worktrees: listed.worktrees, sessions: bridgeState.sessions });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: (err as Error).message });
+    }
+  });
+
+  app.get('/api/worktrees/:slug/diff', async (req, res) => {
+    try {
+      const diff = await getWorktreeDiff(ctx.workspaceRoot, String(req.params.slug || ''));
+      res.json(diff);
+    } catch (err) {
+      res.status(400).json({ ok: false, error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/worktrees/:slug/merge', async (req, res) => {
+    try {
+      const slug = String(req.params.slug || '');
+      const merged = await mergeAgentWorktree({
+        workspaceRoot: ctx.workspaceRoot,
+        slug,
+        commitMessage: typeof req.body?.commitMessage === 'string' ? req.body.commitMessage : undefined,
+      });
+      ctx.broadcastFleetEvent({
+        level: 'ok',
+        step: 'git-worktree-merge',
+        message: `Worktree ${slug} (${merged.mergedBranch}) влит в HEAD (${merged.commitHash || 'ok'})`,
+      });
+      const listed = await listAgentWorktrees(ctx.workspaceRoot);
+      res.json({ ...merged, worktrees: listed.worktrees });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: (err as Error).message });
+    }
+  });
+
+  app.delete('/api/worktrees/:slug', async (req, res) => {
+    try {
+      const slug = String(req.params.slug || '');
+      const deleteBranch = req.query.deleteBranch === '1' || Boolean(req.body?.deleteBranch);
+      const removed = await removeAgentWorktree(ctx.workspaceRoot, slug, deleteBranch);
+      let updatedAny = false;
+      for (const s of bridgeState.sessions) {
+        if (s.worktreeSlug === removed.slug) {
+          s.workspaceDir = ctx.workspaceRoot;
+          s.worktreeSlug = undefined;
+          s.worktreeBranch = undefined;
+          updatedAny = true;
+        }
+      }
+      if (updatedAny) broadcastSessions();
+      const listed = await listAgentWorktrees(ctx.workspaceRoot);
+      res.json({ ...removed, worktrees: listed.worktrees, sessions: bridgeState.sessions });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: (err as Error).message });
+    }
+  });
+
+  // --- Two-Way P2P Multi-Agent Bridge Endpoints (KeeVeeG/multi-agent-bridge) ---
+  app.get('/api/agent-bridge/channels', (_req, res) => {
+    res.json({
+      ok: true,
+      channels: loadP2PBridgeChannels(ctx.workspaceRoot),
+    });
+  });
+
+  app.post('/api/agent-bridge/handoff', async (req, res) => {
+    try {
+      const fromSessionId = String(req.body?.fromSessionId || '').trim();
+      const toSessionId = String(req.body?.toSessionId || '').trim();
+      const prompt = String(req.body?.prompt || '').trim();
+      const maxHops = Number(req.body?.maxHops ?? 4);
+      const autoExecute = req.body?.autoExecute !== false;
+
+      if (!fromSessionId || !toSessionId || !prompt) {
+        res.status(400).json({ error: 'Передайте fromSessionId, toSessionId и prompt' });
+        return;
+      }
+      const fromSess = bridgeState.sessions.find((s) => s.id === fromSessionId);
+      const toSess = bridgeState.sessions.find((s) => s.id === toSessionId);
+      if (!fromSess || !toSess) {
+        res.status(404).json({ error: 'Одна из указанных сессий не найдена' });
+        return;
+      }
+
+      const contextExcerpt = fromSess.messages
+        .slice(-2)
+        .map((m) => `${m.role}: ${m.content.slice(0, 220)}`)
+        .join('\n');
+
+      const p2p = recordP2PHandoff({
+        workspaceRoot: ctx.workspaceRoot,
+        fromSessionId: fromSess.id,
+        fromCoder: fromSess.coder,
+        toSessionId: toSess.id,
+        toCoder: toSess.coder,
+        prompt,
+        contextExcerpt,
+        maxHops,
+      });
+
+      if (p2p.message.loopBlocked) {
+        res.status(429).json({
+          ok: false,
+          loopBlocked: true,
+          ...p2p,
+          error: `P2P Loop Guard: достигнут лимит переходов (${p2p.message.hopIndex} > ${p2p.message.maxHops})`,
+        });
+        return;
+      }
+
+      if (autoExecute) {
+        const execOut = await executeRemoteSessionPrompt({
+          sessionId: toSess.id,
+          prompt: `[P2P Handoff от ${fromSess.coder} · hop ${p2p.message.hopIndex}/${p2p.message.maxHops}] ${prompt}`,
+          deviceName: `P2P Bridge (${fromSess.coder})`,
+        });
+        if (execOut.message?.content) {
+          p2p.message.status = 'executed';
+          p2p.message.replyExcerpt = execOut.message.content.slice(0, 800);
+        }
+      }
+
+      ctx.broadcastFleetEvent({
+        level: 'ok',
+        step: 'p2p-handoff',
+        message: `P2P Handoff ${fromSess.coder} -> ${toSess.coder} (hop ${p2p.message.hopIndex}/${p2p.message.maxHops})`,
+      });
+      res.json({ ok: true, ...p2p, sessions: bridgeState.sessions });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // --- Direct Local CLI Coder Execution (/api/coders/exec-local) ---
+  app.post('/api/coders/exec-local', async (req, res) => {
+    try {
+      const appState = ctx.getAppState();
+      const rawCoder = String(req.body?.coder || 'claude_code') as RemoteCoderKind;
+      const coder: RemoteCoderKind = ALLOWED_CODERS.includes(rawCoder) ? rawCoder : 'claude_code';
+      const prompt = String(req.body?.prompt || '').trim();
+      const useOmniRoute = Boolean(req.body?.useOmniRoute);
+      const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim() : '';
+
+      if (appState.privacyScope === 'AIRGAPPED_LOCAL_ONLY' && coder !== 'omnicoder') {
+        res.status(403).json({
+          ok: false,
+          error: `PrivacyGate (AIRGAPPED_LOCAL_ONLY) блокирует запуск облачного CLI-кодера ${coder}.`,
+        });
+        return;
+      }
+
+      const sess = sessionId ? bridgeState.sessions.find((s) => s.id === sessionId) : undefined;
+      const cwd = resolveSessionRoot(ctx.workspaceRoot, sess?.workspaceDir);
+      const baseUrl = resolveRequestBaseUrl(req);
+      const result = await execLocalCoderCliPrompt({
+        coder,
+        prompt,
+        cwd,
+        baseUrl,
+        useOmniRoute,
+      });
+
+      res.status(result.ok ? 200 : 422).json(result);
+    } catch (err) {
+      res.status(400).json({ ok: false, error: (err as Error).message });
+    }
+  });
+
+  return {
+    bridgeState,
+    broadcastToClients,
+    executeRemoteSessionPrompt,
+    createAcpSession,
+    promptAcpSession,
+    cancelAcpSession,
+  };
 }

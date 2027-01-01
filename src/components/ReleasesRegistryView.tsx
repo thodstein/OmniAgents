@@ -404,7 +404,7 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
                     onClick={() => handleRunFrankenstein('self-test')}
                     className="px-2.5 py-1.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium"
                   >
-                    Запустить self-test (25/25)
+                    Запустить self-test (28/28)
                   </button>
                   <button
                     type="button"
@@ -467,7 +467,7 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
         </section>
       )}
 
-      {/* Interactive Frankenstein 20/20+3 Workbench, Live Native Donor Tools & 74-Donor Audit */}
+      {/* Interactive Frankenstein 20/20+8 Workbench, Live Native Donor Tools & 79-Donor Audit */}
       <FrankensteinWorkbench />
 
       {/* 1. One-Click GitHub Release Factory & App Self-Updater */}
@@ -679,7 +679,7 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <input
-              aria-label="Поиск среди 74 доноров"
+              aria-label={`Поиск среди ${state.donors.length} доноров`}
               type="text"
               value={donorSearch}
               onChange={(e) => setDonorSearch(e.target.value)}
@@ -720,7 +720,7 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
         <div className="px-5 pt-3">
           <ExplainDisclosure
             compact
-            title="Как устроена матрица 74 open-source доноров?"
+            title={`Как устроена матрица ${state.donors.length} open-source доноров?`}
             what="Сверяет версии pinned в canonical/tools.lock.toml с живым GitHub Releases API, архивирует предыдущую версию, накатывает патчи из patches/*.patch и откатывается при сбое Canary."
             why="Обеспечивает контролируемое обновление open-source инструментов с возможностью «Теста отката» без поломки рабочей среды."
           />

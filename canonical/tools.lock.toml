@@ -1046,3 +1046,74 @@ blake3 = "681c6dba8ff31e12b744da4ebf079eb3c55a166ca4d48603096655a4d016a613"
 custom_patches = ["patches/llama-lora-hotswap-vram-cap.patch"]
 smoke_test = "llama-cli --version"
 what_we_take = "Инференс, convert_lora_to_gguf, --lora hot-swap, llama-quantize Q4_K_M"
+
+[[tools]]
+id = "omniroute"
+domain = "14.3"
+domain_label = "14.3 Правила, Навыки, Свитчер"
+upstream_repo = "cheaper-inference/OmniRoute"
+contour = 1
+integration = "Node/TS Gateway + Proxy"
+pinned_version = "1.8.0"
+upstream_latest = "1.8.0"
+blake3 = "9c41a0d7f4b28e63d5c89e14a70c51f23b6e8a9047d213f4b50e6712c89d401a"
+custom_patches = []
+smoke_test = "omniroute --health"
+what_we_take = "Universal AI Gateway (:20128), Virtual Combos (auto/coding-best/cost-saver/local-first), stateful 429 Circuit Breaker и авто-фоллбэк"
+
+[[tools]]
+id = "multi-agent-bridge"
+domain = "14.4"
+domain_label = "14.4 Агенты, Оркестратор, Worktree"
+upstream_repo = "KeeVeeG/multi-agent-bridge"
+contour = 1
+integration = "P2P MCP Bridge"
+pinned_version = "1.3.0"
+upstream_latest = "1.3.0"
+blake3 = "4d2a19c7e6f03b8190d2a5c3f8491b72e6053d81c47a290f6b18e3d94c2710af"
+custom_patches = []
+smoke_test = "omni-p2p-bridge --check"
+what_we_take = "Двусторонний P2P обмен задачами и контекстом между сессиями Claude/Codex/Gemini с maxHops Loop Guard"
+
+[[tools]]
+id = "acp-ts-sdk"
+domain = "14.3"
+domain_label = "14.3 Правила, Навыки, Свитчер"
+upstream_repo = "kodizm/acp"
+contour = 1
+integration = "ACP JSON-RPC 2.0"
+pinned_version = "0.9.4"
+upstream_latest = "0.9.4"
+blake3 = "7e13b4d29a08c6f51e43a8c9b71d52f6083a4e19c5d702f8b4a193e6d058c712"
+custom_patches = []
+smoke_test = "omni-acp --version"
+what_we_take = "Единый протокол Agent Client Protocol (initialize, session/new, session/prompt, session/cancel) для CLI-кодеров"
+
+[[tools]]
+id = "claude-code-router"
+domain = "14.3"
+domain_label = "14.3 Правила, Навыки, Свитчер"
+upstream_repo = "musistudio/claude-code-router"
+contour = 1
+integration = "Sub-Router + Messages Proxy"
+pinned_version = "1.4.2"
+upstream_latest = "1.4.2"
+blake3 = "a819f4e2b370d912c5674e8a9103f4d82b71c69e5f0483a2d6e91c7b3054f821"
+custom_patches = []
+smoke_test = "ccr --version"
+what_we_take = "Anthropic /v1/messages прокси и динамический суб-роутинг thinking/background/longContext с лимитом бюджета сессии"
+
+[[tools]]
+id = "git-worktree-harness"
+domain = "14.4"
+domain_label = "14.4 Агенты, Оркестратор, Worktree"
+upstream_repo = "ComposioHQ/agent-orchestrator"
+contour = 1
+integration = "Git Worktree + .worktreeinclude"
+pinned_version = "0.6.1"
+upstream_latest = "0.6.1"
+blake3 = "c3f928b1d47e06a951c83b2e749a01f683d25e49a7c108f2e4b96d3a5178c034"
+custom_patches = []
+smoke_test = "git worktree list"
+what_we_take = "Изолированные ветки git worktree на каждого агента с безопасным переносом файлов по .worktreeinclude и авто-слиянием"
+

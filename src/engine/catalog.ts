@@ -38,6 +38,9 @@ export interface McpServerDefinition {
   tools: string[];
   transport?: 'builtin' | 'streamable-http' | 'stdio';
   endpointUrl?: string;
+  command?: string;
+  args?: string[];
+  cwd?: string;
   authEnvKey?: string;
   isExternal?: boolean;
   lastProbeOk?: boolean;
@@ -187,6 +190,7 @@ export const MCP_SERVERS_72: McpServerDefinition[] = [
   // Domain 2: FS, Git, GitHub, CI/Releases (5)
   { id: 'omni-fs-mcp', domainId: 2, domainName: 'ФС, Git, GitHub, CI/Releases', contour: 1, stack: 'Rust (К1)', capabilities: 'Песочница ФС + атомарные патчи + Diff-Only чтение', tools: ['read_file_diff', 'atomic_batch_write', 'read_slice'] },
   { id: 'omni-git-mcp', domainId: 2, domainName: 'ФС, Git, GitHub, CI/Releases', contour: 1, stack: 'Rust (К1)', capabilities: 'gitoxide: git worktree, automated bisect Hunter', tools: ['git_worktree_create', 'git_bisect_run', 'git_diff_names'] },
+  { id: 'omni-worktree-mcp', domainId: 2, domainName: 'ФС, Git, GitHub, CI/Releases', contour: 1, stack: 'Node/Git (К1)', capabilities: 'Изолированные ветки git worktree per-agent, .worktreeinclude без секретов, live diff и слияние', tools: ['omni_worktree_create', 'omni_worktree_diff', 'omni_worktree_merge'] },
   { id: 'omni-github-mcp', domainId: 2, domainName: 'ФС, Git, GitHub, CI/Releases', contour: 1, stack: 'Rust (К1)', capabilities: 'octocrab: PR, Issues, Releases и Actions', tools: ['gh_list_releases', 'gh_create_pr', 'gh_trigger_workflow'] },
   { id: 'omni-ci-local-mcp', domainId: 2, domainName: 'ФС, Git, GitHub, CI/Releases', contour: 1, stack: 'Rust (К1)', capabilities: 'Локальный прогон CI Stop-Gates до push', tools: ['ci_run_gates', 'ci_validate_yaml'] },
   { id: 'omni-release-factory-mcp', domainId: 2, domainName: 'ФС, Git, GitHub, CI/Releases', contour: 1, stack: 'Rust (К1)', capabilities: 'Сборка и публикация релизов по кнопке (workflow_dispatch, latest.json, BLAKE3)', tools: ['build_release_manifest', 'dispatch_release', 'verify_checksums'] },
@@ -256,6 +260,8 @@ export const MCP_SERVERS_72: McpServerDefinition[] = [
   { id: 'omni-workspace-bridge-mcp', domainId: 10, domainName: 'Экосистема, Апдейтер и Дистилляция', contour: 1, stack: 'Rust (К1)', capabilities: 'Мост с OmniOffice/DocRadar, VaultCore, Live Notch и BodyBuildHealth', tools: ['bridge_sync_hub', 'live_notch_notify'] },
   { id: 'omni-promptlab-mcp', domainId: 10, domainName: 'Экосистема, Апдейтер и Дистилляция', contour: 1, stack: 'Rust (К1)', capabilities: 'Бенчмарки системных промптов и token budget inspector', tools: ['prompt_bench', 'token_budget_check'] },
   { id: 'omni-switch-mcp', domainId: 10, domainName: 'Экосистема, Апдейтер и Дистилляция', contour: 1, stack: 'Rust (К1)', capabilities: 'OmniSwitch: пул аккаунтов, 5h/7d квоты, Round-Robin, Auto-Failover 429', tools: ['switch_select_account', 'switch_failover_429'] },
+  { id: 'omni-route-mcp', domainId: 10, domainName: 'Экосистема, Апдейтер и Дистилляция', contour: 1, stack: 'Node/TS (К1)', capabilities: 'OmniRoute Universal AI Gateway: Virtual Combos, 429 Circuit Breaker, RTK-сжатие и Франкенштейн-роутинг', tools: ['omni_route_select', 'omni_route_status', 'omni_route_frankenstein'] },
+  { id: 'omni-acp-p2p-mcp', domainId: 10, domainName: 'Экосистема, Апдейтер и Дистилляция', contour: 1, stack: 'ACP + P2P (К1)', capabilities: 'Единая шина ACP JSON-RPC 2.0 (session/new, session/prompt) и двусторонний P2P Multi-Agent Handoff с Loop Guard', tools: ['omni_acp_dispatch', 'omni_p2p_handoff', 'omni_task_subroute'] },
   { id: 'omni-triggers-mcp', domainId: 10, domainName: 'Экосистема, Апдейтер и Дистилляция', contour: 1, stack: 'Rust (К1)', capabilities: 'Event-Driven OS Triggers, Clipboard Watch и перехват стектрейсов', tools: ['trigger_register', 'clipboard_parse_stacktrace'] },
   { id: 'omni-voice-pair-mcp', domainId: 10, domainName: 'Экосистема, Апдейтер и Дистилляция', contour: 1, stack: 'Rust (К1)', capabilities: 'Дуплексный Voice-First Pair Programming (Hands-Free + биометрия)', tools: ['voice_session_start', 'voice_command_dispatch'] },
   { id: 'omni-updater-mcp', domainId: 10, domainName: 'Экосистема, Апдейтер и Дистилляция', contour: 1, stack: 'Rust (К1)', capabilities: 'One-Click App Self-Updater (latest.json) и Selective Upstream Donor Sync', tools: ['check_app_update', 'sync_donor_tool', 'rollback_donor_tool'] },
@@ -373,8 +379,13 @@ const RAW_DONORS_74: RawDonorTuple[] = [
   ['cc-switch', '14.3', '14.3 Правила, Навыки, Свитчер', 'farion1231/cc-switch', 1, 'Rust Бинарь', 'Нативный атомарный свитчер CLI-профилей под VaultCore E2EE', '2.1.0', '2.1.3', ['patches/cc-switch-vaultcore-e2ee.patch'], 'cc-switch status --json'],
   ['ccs', '14.3', '14.3 Правила, Навыки, Свитчер', 'kaitranntt/ccs', 1, 'Паттерн CLI Switch', 'Мгновенная подмена конфигураций и контекстных профилей', '0.7.1', '0.7.1', [], 'ccs --version'],
   ['tensorzero', '14.3', '14.3 Правила, Навыки, Свитчер', 'tensorzero/tensorzero', 1, 'Rust Роутер', 'Детерминированный роутинг Tier 0/1/2 <1 мс и Auto-Failover 429', '2026.2', '2026.3', [], 'tz-gateway --health'],
+  ['omniroute', '14.3', '14.3 Правила, Навыки, Свитчер', 'cheaper-inference/OmniRoute', 1, 'Node/TS Gateway + Proxy', 'Universal AI Gateway (:20128), Virtual Combos (auto/coding-best/cost-saver), 429 Circuit Breaker и авто-фоллбэк', '1.8.0', '1.8.0', [], 'omniroute --health'],
+  ['acp-ts-sdk', '14.3', '14.3 Правила, Навыки, Свитчер', 'kodizm/acp', 1, 'ACP JSON-RPC 2.0', 'Единый протокол Agent Client Protocol (initialize, session/new, session/prompt, session/cancel) для CLI-кодеров', '0.9.4', '0.9.4', [], 'omni-acp --version'],
+  ['claude-code-router', '14.3', '14.3 Правила, Навыки, Свитчер', 'musistudio/claude-code-router', 1, 'Sub-Router + Messages Proxy', 'Anthropic /v1/messages прокси и динамический суб-роутинг thinking/background/longContext с лимитом бюджета сессии', '1.4.2', '1.4.2', [], 'ccr --version'],
 
-  // 14.4 MCP, Memory, Security, GC (14)
+  // 14.4 MCP, Memory, Security, GC (16)
+  ['multi-agent-bridge', '14.4', '14.4 MCP, Память, Безопасность, GC', 'KeeVeeG/multi-agent-bridge', 1, 'P2P MCP Bridge', 'Двусторонний P2P обмен задачами и контекстом между сессиями Claude/Codex/Gemini с maxHops Loop Guard', '1.3.0', '1.3.0', [], 'omni-p2p-bridge --check'],
+  ['git-worktree-harness', '14.4', '14.4 MCP, Память, Безопасность, GC', 'ComposioHQ/agent-orchestrator', 1, 'Git Worktree + .worktreeinclude', 'Изолированные ветки git worktree на каждого агента с безопасным переносом файлов по .worktreeinclude и авто-слиянием', '0.6.1', '0.6.1', [], 'git worktree list'],
   ['rust-mcp-sdk', '14.4', '14.4 MCP, Память, Безопасность, GC', 'rust-mcp-stack/rust-mcp-sdk', 1, 'Rust Крейт', 'Нативный MCP-протокол 2026-07-28 (stdio + HTTP/SSE Bearer)', '0.6.0', '0.6.2', [], 'mcp-gateway --health'],
   ['rtk', '14.4', '14.4 MCP, Память, Безопасность, GC', 'rtk-ai/rtk', 1, 'Rust Бинарь', 'Сжатие CLI-вывода (-60..90%) 100+ команд за <25 мс', '1.4.2', '1.5.0', ['patches/rtk-cargo-cluster.patch'], 'rtk --version'],
   ['claude-mem', '14.4', '14.4 MCP, Память, Безопасность, GC', 'thedotmack/claude-mem', 1, 'Паттерн Хуков', 'Автозахват эпизодических решений через Pre/PostToolUse хуки', '1.3.0', '1.3.1', [], 'memory --check'],

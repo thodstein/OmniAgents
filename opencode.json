@@ -1,0 +1,24 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "omniagents": {
+      "type": "remote",
+      "url": "http://localhost:3000/api/mcp/rpc",
+      "enabled": true
+    }
+  },
+  "provider": {
+    "omniagents": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "OmniRoute Universal AI Gateway",
+      "options": {
+        "baseURL": "http://localhost:3000/api/omniroute/v1"
+      },
+      "models": {
+        "omniroute/auto": {
+          "name": "omniroute/auto"
+        }
+      }
+    }
+  }
+}

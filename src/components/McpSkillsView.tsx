@@ -118,6 +118,15 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
   // Agent Knowledge Write (omni-knowledge-write-mcp)
   const [newSkillId, setNewSkillId] = useState('');
   const [newSkillTitle, setNewSkillTitle] = useState('');
+
+  // Remote GitHub / HTTPS or Offline Markdown SKILL.md Importer
+  const [urlImportMode, setUrlImportMode] = useState<'url' | 'markdown'>('url');
+  const [importSkillUrl, setImportSkillUrl] = useState('');
+  const [importSkillSlug, setImportSkillSlug] = useState('');
+  const [importSkillMd, setImportSkillMd] = useState('');
+  const [urlImportBusy, setUrlImportBusy] = useState(false);
+  const [urlImportErr, setUrlImportErr] = useState<string | null>(null);
+  const [urlImportOk, setUrlImportOk] = useState<string | null>(null);
   const [newSkillKeywords, setNewSkillKeywords] = useState('');
   const [newSkillBody, setNewSkillBody] = useState('');
   const [skillNotice, setSkillNotice] = useState<string | null>(null);
@@ -238,6 +247,9 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
     omni_skill_route: { intent: 'безопасный аудит Rust и TypeScript' },
     omni_skill_read: { skillId: 'rust-systems-strict' },
     omni_exec_guarded: { command: 'node -v' },
+    omni_route_select: { combo: 'omniroute/auto', strategy: 'auto' },
+    omni_route_status: {},
+    omni_route_frankenstein: { combo: 'omniroute/auto', strategy: 'balanced', promptText: 'Анализ маршрутов с 429 failover' },
   };
 
   useEffect(() => {
@@ -443,6 +455,40 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
       await onRefresh();
     } catch (err) {
       setInvokeError((err as Error).message);
+    }
+  };
+
+  const handleImportRemoteSkill = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setUrlImportBusy(true);
+    setUrlImportErr(null);
+    setUrlImportOk(null);
+    try {
+      const payload =
+        urlImportMode === 'url'
+          ? { url: importSkillUrl.trim(), skillId: importSkillSlug.trim() || undefined }
+          : { rawMarkdown: importSkillMd, skillId: importSkillSlug.trim() || undefined };
+      const res = await apiPost<{
+        ok: boolean;
+        skill: { id: string; title: string };
+        dirRel: string;
+        bytes: number;
+        blake3: string;
+        redactedSecrets: number;
+        updatedExisting: boolean;
+        totalSkills: number;
+      }>('/api/skills/import-url', payload);
+      setUrlImportOk(
+        `${res.updatedExisting ? 'Обновлён' : 'Импортирован'} навык «${res.skill.id}» в ${res.dirRel} (${res.bytes} Б · очищено секретов: ${res.redactedSecrets} · BLAKE3 ${res.blake3.slice(0, 10)}).`,
+      );
+      setImportSkillUrl('');
+      setImportSkillSlug('');
+      setImportSkillMd('');
+      await onRefresh();
+    } catch (err) {
+      setUrlImportErr((err as Error).message);
+    } finally {
+      setUrlImportBusy(false);
     }
   };
 
@@ -1026,7 +1072,7 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">
-              JSON-RPC 2.0 (/api/mcp/rpc · {rpcTools.length || 37} инструментов):
+              JSON-RPC 2.0 (/api/mcp/rpc · {rpcTools.length || 40} инструментов):
             </span>
             <button
               type="button"
@@ -1148,7 +1194,7 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
         <ExplainDisclosure
           compact
           title="Что такое JSON-RPC 2.0 (/api/mcp/rpc) и вызов инструментов?"
-          what="Прямой стандартный протокол MCP (Model Context Protocol), по которому агенты инициализируют сессию (initialize), запрашивают схемы инструментов (tools/list) и выполняют любой из 23 живых серверных инструментов (tools/call)."
+          what="Прямой стандартный протокол MCP (Model Context Protocol), по которому агенты инициализируют сессию (initialize), запрашивают схемы инструментов (tools/list) и выполняют любой из 40 живых серверных инструментов (tools/call)."
           why="Позволяет прямо в браузере передать произвольные JSON-аргументы любому MCP-инструменту и убедиться, что сервер реально отвечает, а не является макетом."
           how="POST /api/mcp/rpc в server.ts + локальный stdio мост scripts/omni-mcp-stdio.mjs для запуска из внешних CLI-агентов."
         />
@@ -1329,6 +1375,87 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
                 placeholder="Компактная инструкция (compact.md <= 1200 токенов) для Tier 0/1..."
                 className="md:col-span-12 px-3 py-2 text-xs rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
               />
+            </form>
+          </section>
+
+          {/* Remote GitHub / HTTPS & Airgap Markdown SKILL.md Importer */}
+          <section className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Импорт SKILL.md с GitHub / URL или офлайн Markdown
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Ссылки <span className="font-mono">github.com/.../blob/.../SKILL.md</span> автоматически преобразуются в raw, проходят сетевой фильтр, очистку секретов и бюджет 24 КБ.
+                </p>
+              </div>
+              <div className="inline-flex p-0.5 rounded bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setUrlImportMode('url')}
+                  className={`px-2.5 py-1 rounded font-medium ${urlImportMode === 'url' ? 'bg-blue-600 text-white' : 'text-slate-600 dark:text-slate-300'}`}
+                >
+                  GitHub / HTTPS URL
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setUrlImportMode('markdown')}
+                  className={`px-2.5 py-1 rounded font-medium ${urlImportMode === 'markdown' ? 'bg-emerald-600 text-white' : 'text-slate-600 dark:text-slate-300'}`}
+                >
+                  Вставить Markdown (Airgap)
+                </button>
+              </div>
+            </div>
+
+            {urlImportOk && (
+              <div role="status" className="p-2.5 text-xs rounded-md bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-300">
+                {urlImportOk}
+              </div>
+            )}
+            {urlImportErr && (
+              <div role="alert" className="p-2.5 text-xs rounded-md bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300">
+                {urlImportErr}
+              </div>
+            )}
+
+            <form onSubmit={(e) => void handleImportRemoteSkill(e)} className="grid grid-cols-1 md:grid-cols-12 gap-2">
+              {urlImportMode === 'url' ? (
+                <input
+                  aria-label="Публичный URL файла SKILL.md"
+                  type="url"
+                  required
+                  value={importSkillUrl}
+                  onChange={(e) => setImportSkillUrl(e.target.value)}
+                  placeholder="https://github.com/owner/repo/blob/main/skills/my-skill/SKILL.md"
+                  className="md:col-span-7 px-3 py-2 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                />
+              ) : (
+                <textarea
+                  aria-label="Содержимое SKILL.md для офлайн-импорта"
+                  rows={3}
+                  required
+                  value={importSkillMd}
+                  onChange={(e) => setImportSkillMd(e.target.value)}
+                  placeholder="---\nname: my-custom-skill\ndescription: Короткое описание\n---\n# Правила навыка..."
+                  className="md:col-span-7 px-3 py-2 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                />
+              )}
+              <input
+                aria-label="Слаг навыка (необязательно)"
+                type="text"
+                value={importSkillSlug}
+                onChange={(e) => setImportSkillSlug(e.target.value)}
+                placeholder="slug (опц., напр. prisma-audit)"
+                className="md:col-span-3 px-3 py-2 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 self-start"
+              />
+              <button
+                type="submit"
+                disabled={urlImportBusy}
+                className="md:col-span-2 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 whitespace-nowrap self-start"
+              >
+                <Import className="w-3.5 h-3.5" />
+                {urlImportBusy ? 'Импорт…' : 'Импортировать'}
+              </button>
             </form>
           </section>
 

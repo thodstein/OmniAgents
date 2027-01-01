@@ -1,8 +1,8 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { blake3Hex, type PrivacyScope } from './core_engine';
+import { blake3Hex, evaluateDestructiveCommand, type PrivacyScope } from './core_engine';
 import type { LlmModelEntry, LlmProviderProfile } from './models_and_registry';
 import type { RemoteCoderKind } from './remote_agent_bridge';
 
@@ -74,6 +74,8 @@ export interface CoderIntegrationBundle {
   supportsDirectHttpMcp: boolean;
   existsInWorkspace: boolean;
   alreadyConfigured: boolean;
+  omniRouteBaseUrl?: string;
+  omniRouteEnvSnippet?: string;
 }
 
 export interface WriteCoderConfigResult {
@@ -214,15 +216,32 @@ export function buildCoderIntegrationBundle(params: {
   workspaceRoot: string;
   provider?: LlmProviderProfile | null;
   modelId?: string;
+  useOmniRoute?: boolean;
+  omniRouteCombo?: string;
 }): CoderIntegrationBundle {
   const cleanBase = normalizeBaseUrl(params.baseUrl || 'http://localhost:3000');
   const mcpHttpUrl = `${cleanBase}/api/mcp/rpc`;
+  const omniRouteBaseUrl = `${cleanBase}/api/omniroute/v1`;
+  const omniRouteCombo = (params.omniRouteCombo || 'omniroute/auto').trim();
+  const useOmniRoute = Boolean(params.useOmniRoute || params.provider?.id === 'prov-omniroute' || (params.modelId || '').startsWith('omniroute/'));
   const bridgeScriptUrl = `${cleanBase}/api/coders/mcp-bridge-script`;
   const stdioBridgeOneLiner = `curl -fsSL "${bridgeScriptUrl}" -o omni-mcp-stdio-bridge.mjs && node omni-mcp-stdio-bridge.mjs`;
   const daemonOneLiner = `curl -fsSL "${cleanBase}/api/remote/daemon-script?coder=${params.coder}" -o omni-remote-agent-daemon.mjs && node omni-remote-agent-daemon.mjs`;
 
-  const providerUrl = params.provider?.baseUrl ? normalizeBaseUrl(params.provider.baseUrl) : `${cleanBase}/v1`;
-  const modelId = params.modelId || 'qwen2.5-coder:7b';
+  const providerUrl = useOmniRoute
+    ? omniRouteBaseUrl
+    : params.provider?.baseUrl
+      ? normalizeBaseUrl(params.provider.baseUrl)
+      : omniRouteBaseUrl;
+  const modelId = useOmniRoute && !(params.modelId || '').startsWith('omniroute/')
+    ? omniRouteCombo
+    : params.modelId || 'omniroute/auto';
+  const omniRouteEnvSnippet = [
+    `export OPENAI_BASE_URL="${omniRouteBaseUrl}"`,
+    `export OPENAI_API_KEY="omniroute-local"`,
+    `export ANTHROPIC_BASE_URL="${cleanBase}/api/omniroute"`,
+    `export OMNIROUTE_COMBO="${omniRouteCombo}"`,
+  ].join('\n');
 
   let label = 'Claude Code';
   let description = 'Нативный HTTP MCP-сервер (.mcp.json) и удалённый мост CLI для claude -p.';
@@ -248,12 +267,27 @@ export function buildCoderIntegrationBundle(params: {
               url: mcpHttpUrl,
             },
           },
+          ...(useOmniRoute
+            ? {
+                omniroute: {
+                  baseUrl: omniRouteBaseUrl,
+                  combo: omniRouteCombo,
+                  env: {
+                    ANTHROPIC_BASE_URL: `${cleanBase}/api/omniroute`,
+                    OPENAI_BASE_URL: omniRouteBaseUrl,
+                    OMNIROUTE_COMBO: omniRouteCombo,
+                  },
+                },
+              }
+            : {}),
         },
         null,
         2,
       );
       cliInstallCommand = `claude mcp add --transport http omniagents "${mcpHttpUrl}"`;
-      cliRunCommand = 'claude -p "Проверь проект через инструменты omniagents MCP"';
+      cliRunCommand = useOmniRoute
+        ? `OPENAI_BASE_URL="${omniRouteBaseUrl}" claude -p "Проверь проект через инструменты omniagents MCP"`
+        : 'claude -p "Проверь проект через инструменты omniagents MCP"';
       defaultAgentCmd = 'claude -p';
       break;
     }
@@ -264,6 +298,19 @@ export function buildCoderIntegrationBundle(params: {
       configFormat = 'toml';
       configContent = [
         '# OmniAgents OS · MCP Connector for OpenAI Codex CLI',
+        ...(useOmniRoute
+          ? [
+              `model = "${modelId}"`,
+              'model_provider = "omniroute"',
+              '',
+              '[model_providers.omniroute]',
+              'name = "OmniRoute Universal Gateway"',
+              `base_url = "${omniRouteBaseUrl}"`,
+              'env_key = "OMNIROUTE_API_KEY"',
+              'wire_api = "chat"',
+              '',
+            ]
+          : []),
         '[mcp_servers.omniagents]',
         `url = "${mcpHttpUrl}"`,
         'startup_timeout_sec = 15',
@@ -275,7 +322,9 @@ export function buildCoderIntegrationBundle(params: {
         `env = { OMNI_MCP_URL = "${mcpHttpUrl}" }`,
       ].join('\n');
       cliInstallCommand = `codex mcp add omniagents --url "${mcpHttpUrl}"`;
-      cliRunCommand = 'codex exec "Проверь репозиторий через omniagents MCP"';
+      cliRunCommand = useOmniRoute
+        ? `OPENAI_BASE_URL="${omniRouteBaseUrl}" codex exec -m "${modelId}" "Проверь репозиторий через omniagents MCP"`
+        : 'codex exec "Проверь репозиторий через omniagents MCP"';
       defaultAgentCmd = 'codex exec';
       break;
     }
@@ -284,6 +333,7 @@ export function buildCoderIntegrationBundle(params: {
       description = 'Конфигурация opencode.json с удалённым MCP и провайдером OpenAI-compatible.';
       configRelPath = 'opencode.json';
       configFormat = 'json';
+      const activeProvName = useOmniRoute ? 'OmniRoute Universal AI Gateway' : params.provider?.name;
       configContent = JSON.stringify(
         {
           $schema: 'https://opencode.ai/config.json',
@@ -294,26 +344,29 @@ export function buildCoderIntegrationBundle(params: {
               enabled: true,
             },
           },
-          provider: params.provider
-            ? {
-                omniagents: {
-                  npm: '@ai-sdk/openai-compatible',
-                  name: params.provider.name,
-                  options: {
-                    baseURL: providerUrl,
+          provider:
+            useOmniRoute || params.provider
+              ? {
+                  omniagents: {
+                    npm: '@ai-sdk/openai-compatible',
+                    name: activeProvName ?? 'OmniRoute',
+                    options: {
+                      baseURL: providerUrl,
+                    },
+                    models: {
+                      [modelId]: { name: modelId },
+                    },
                   },
-                  models: {
-                    [modelId]: { name: modelId },
-                  },
-                },
-              }
-            : undefined,
+                }
+              : undefined,
         },
         null,
         2,
       );
       cliInstallCommand = `opencode mcp list && curl -fsSL "${bridgeScriptUrl}" -o omni-mcp-stdio-bridge.mjs`;
-      cliRunCommand = 'opencode run "Проведи аудит через omniagents MCP"';
+      cliRunCommand = useOmniRoute
+        ? `OPENAI_BASE_URL="${omniRouteBaseUrl}" opencode run "Проведи аудит через omniagents MCP"`
+        : 'opencode run "Проведи аудит через omniagents MCP"';
       defaultAgentCmd = 'opencode run';
       break;
     }
@@ -329,6 +382,14 @@ export function buildCoderIntegrationBundle(params: {
               url: mcpHttpUrl,
             },
           },
+          ...(useOmniRoute
+            ? {
+                omniroute: {
+                  openaiBaseUrl: omniRouteBaseUrl,
+                  model: omniRouteCombo,
+                },
+              }
+            : {}),
         },
         null,
         2,
@@ -352,6 +413,14 @@ export function buildCoderIntegrationBundle(params: {
               timeout: 30000,
             },
           },
+          ...(useOmniRoute
+            ? {
+                omniroute: {
+                  baseUrl: omniRouteBaseUrl,
+                  combo: omniRouteCombo,
+                },
+              }
+            : {}),
         },
         null,
         2,
@@ -379,15 +448,28 @@ export function buildCoderIntegrationBundle(params: {
             wsUrl: cleanBase.replace(/^https:/i, 'wss:').replace(/^http:/i, 'ws:') + '/ws/remote',
             daemonScript: `${cleanBase}/api/remote/daemon-script?coder=omnicoder`,
           },
-          provider: params.provider
+          omniroute: {
+            enabled: useOmniRoute,
+            baseUrl: omniRouteBaseUrl,
+            combo: omniRouteCombo,
+          },
+          provider: useOmniRoute
             ? {
-                id: params.provider.id,
-                name: params.provider.name,
-                format: params.provider.format,
-                baseUrl: providerUrl,
-                modelId,
+                id: 'prov-omniroute',
+                name: 'OmniRoute Universal AI Gateway',
+                format: 'openai_chat',
+                baseUrl: omniRouteBaseUrl,
+                modelId: omniRouteCombo,
               }
-            : null,
+            : params.provider
+              ? {
+                  id: params.provider.id,
+                  name: params.provider.name,
+                  format: params.provider.format,
+                  baseUrl: providerUrl,
+                  modelId,
+                }
+              : null,
         },
         null,
         2,
@@ -429,6 +511,8 @@ export function buildCoderIntegrationBundle(params: {
     supportsDirectHttpMcp,
     existsInWorkspace,
     alreadyConfigured,
+    omniRouteBaseUrl,
+    omniRouteEnvSnippet,
   };
 }
 
@@ -1227,21 +1311,6 @@ export async function runProviderAutonomousLoop(params: {
     };
   }
 
-  // Anthropic Messages API falls back cleanly to single-turn right now
-  if (target.provider.format === 'anthropic_messages') {
-    const single = await executeProviderAgentTurn({
-      target,
-      privacyScope: params.privacyScope,
-      coder: params.coder,
-      executionMode: params.executionMode,
-      customRules: params.customRules,
-      attachedSnippets: params.attachedSnippets,
-      recentHistory: params.recentHistory,
-      userPrompt: params.userPrompt,
-    });
-    return { ...single, roundsUsed: single.ok ? 1 : 0, toolCallsCount: 0 };
-  }
-
   const readOnly =
     params.executionMode === 'ask' ||
     params.executionMode === 'plan' ||
@@ -1298,6 +1367,181 @@ export async function runProviderAutonomousLoop(params: {
     })),
     { role: 'user', content: params.userPrompt },
   ];
+
+  const isAnthropic = target.provider.format === 'anthropic_messages';
+  if (isAnthropic) {
+    const anthropicTools = availableTools.map((t) => ({
+      name: t.function.name,
+      description: t.function.description,
+      input_schema: t.function.parameters,
+    }));
+    const anthropicHeaders: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'anthropic-version': '2023-06-01',
+    };
+    if (target.apiKey) anthropicHeaders['x-api-key'] = target.apiKey;
+
+    const anthropicMessages: Array<Record<string, unknown>> = [
+      ...params.recentHistory.slice(-6).map((h) => ({
+        role: h.role === 'user' ? 'user' : 'assistant',
+        content: h.content,
+      })),
+      { role: 'user', content: params.userPrompt },
+    ];
+
+    let aRounds = 0;
+    let aToolCalls = 0;
+    let aTokens = 0;
+    let aModelUsed = target.modelId;
+
+    for (let round = 0; round < maxRounds; round += 1) {
+      if (params.isCancelled?.()) {
+        return {
+          ok: false,
+          reply: '',
+          durationMs: Date.now() - t0,
+          modelUsed: aModelUsed,
+          roundsUsed: aRounds,
+          toolCallsCount: aToolCalls,
+          error: 'Остановлено пользователем',
+        };
+      }
+      aRounds += 1;
+      try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 35000);
+        const resp = await fetch(target.endpointUrl, {
+          method: 'POST',
+          headers: anthropicHeaders,
+          body: JSON.stringify({
+            model: target.modelId,
+            max_tokens: 1800,
+            system: systemParts.join('\n\n'),
+            messages: anthropicMessages,
+            tools: anthropicTools,
+          }),
+          signal: ctrl.signal,
+        });
+        clearTimeout(timer);
+
+        if (!resp.ok) {
+          const errBody = await resp.text().catch(() => '');
+          if (round === 0 && (resp.status === 400 || resp.status === 422) && /tool/i.test(errBody)) {
+            const single = await executeProviderAgentTurn({
+              target,
+              privacyScope: params.privacyScope,
+              coder: params.coder,
+              executionMode: params.executionMode,
+              customRules: params.customRules,
+              attachedSnippets: params.attachedSnippets,
+              recentHistory: params.recentHistory,
+              userPrompt: params.userPrompt,
+            });
+            return { ...single, roundsUsed: single.ok ? 1 : 0, toolCallsCount: 0 };
+          }
+          return {
+            ok: false,
+            reply: '',
+            durationMs: Date.now() - t0,
+            modelUsed: aModelUsed,
+            roundsUsed: aRounds,
+            toolCallsCount: aToolCalls,
+            error: `${target.provider.name} HTTP ${resp.status}: ${errBody.slice(0, 220)}`,
+          };
+        }
+
+        const json = (await resp.json()) as {
+          model?: string;
+          content?: Array<{
+            type?: string;
+            text?: string;
+            id?: string;
+            name?: string;
+            input?: Record<string, unknown>;
+          }>;
+          usage?: { input_tokens?: number; output_tokens?: number };
+        };
+        if (json.model) aModelUsed = json.model;
+        aTokens += (json.usage?.input_tokens ?? 0) + (json.usage?.output_tokens ?? 0);
+
+        const blocks = Array.isArray(json.content) ? json.content : [];
+        const toolUses = blocks.filter((b) => b.type === 'tool_use' && b.name);
+        if (toolUses.length === 0) {
+          const replyText = blocks
+            .filter((b) => b.type === 'text' && typeof b.text === 'string')
+            .map((b) => b.text || '')
+            .join('\n')
+            .trim();
+          if (!replyText) {
+            return {
+              ok: false,
+              reply: '',
+              durationMs: Date.now() - t0,
+              modelUsed: aModelUsed,
+              roundsUsed: aRounds,
+              toolCallsCount: aToolCalls,
+              error: `${target.provider.name} вернул пустой ответ`,
+            };
+          }
+          return {
+            ok: true,
+            reply: replyText,
+            durationMs: Date.now() - t0,
+            modelUsed: aModelUsed,
+            roundsUsed: aRounds,
+            toolCallsCount: aToolCalls,
+            tokensUsed: aTokens > 0 ? aTokens : undefined,
+          };
+        }
+
+        anthropicMessages.push({ role: 'assistant', content: blocks });
+        const resultBlocks: Array<Record<string, unknown>> = [];
+        for (const tu of toolUses.slice(0, 6)) {
+          const fnName = String(tu.name || '').trim();
+          const fnArgs = tu.input && typeof tu.input === 'object' ? tu.input : {};
+          const stepT0 = Date.now();
+          const res = await params.executeTool(fnName, fnArgs);
+          const stepMs = Date.now() - stepT0;
+          aToolCalls += 1;
+          params.onToolStep?.({
+            tool: fnName,
+            argsSummary: JSON.stringify(fnArgs).slice(0, 140),
+            status: res.status,
+            durationMs: stepMs,
+            output: res.output.slice(0, 900),
+            files: res.files,
+          });
+          resultBlocks.push({
+            type: 'tool_result',
+            tool_use_id: tu.id || `toolu_${aToolCalls}`,
+            content: res.output.slice(0, 3500),
+            is_error: !res.ok,
+          });
+        }
+        anthropicMessages.push({ role: 'user', content: resultBlocks });
+      } catch (err) {
+        return {
+          ok: false,
+          reply: '',
+          durationMs: Date.now() - t0,
+          modelUsed: aModelUsed,
+          roundsUsed: aRounds,
+          toolCallsCount: aToolCalls,
+          error: (err as Error).name === 'AbortError' ? `Таймаут ответа от ${target.provider.name}` : (err as Error).message,
+        };
+      }
+    }
+
+    return {
+      ok: true,
+      reply: `Достигнут лимит раундов инструментов (${maxRounds}). Выполненных вызовов: ${aToolCalls}.`,
+      durationMs: Date.now() - t0,
+      modelUsed: aModelUsed,
+      roundsUsed: aRounds,
+      toolCallsCount: aToolCalls,
+      tokensUsed: aTokens > 0 ? aTokens : undefined,
+    };
+  }
 
   const isOllama = target.provider.format === 'ollama_chat';
   let roundsUsed = 0;
@@ -1456,5 +1700,201 @@ export async function runProviderAutonomousLoop(params: {
     toolCallsCount,
     tokensUsed: totalTokens > 0 ? totalTokens : undefined,
   };
+}
+
+export interface LocalCoderExecResult {
+  ok: boolean;
+  coder: RemoteCoderKind;
+  bin: string;
+  argsPreview: string;
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+  durationMs: number;
+  error?: string;
+}
+
+const LOCAL_CODER_CLI_SPECS: Record<
+  RemoteCoderKind,
+  { bin: string; buildArgs: (prompt: string) => string[]; requiresExternalNetwork: boolean }
+> = {
+  claude_code: {
+    bin: 'claude',
+    buildArgs: (prompt) => ['-p', prompt, '--output-format', 'text'],
+    requiresExternalNetwork: true,
+  },
+  codex: {
+    bin: 'codex',
+    buildArgs: (prompt) => ['exec', prompt],
+    requiresExternalNetwork: true,
+  },
+  opencode: {
+    bin: 'opencode',
+    buildArgs: (prompt) => ['run', prompt],
+    requiresExternalNetwork: true,
+  },
+  antigravity: {
+    bin: 'gemini',
+    buildArgs: (prompt) => ['-p', prompt],
+    requiresExternalNetwork: true,
+  },
+  cursor: {
+    bin: 'cursor',
+    buildArgs: (prompt) => ['agent', '-p', prompt],
+    requiresExternalNetwork: true,
+  },
+  omnicoder: {
+    bin: 'node',
+    buildArgs: () => ['-e', 'console.log("OmniCoder local runtime ready")'],
+    requiresExternalNetwork: false,
+  },
+};
+
+/**
+ * Safely invokes an installed local coder CLI binary (non-interactive, shell: false, DCG guarded)
+ * and injects OmniRoute gateway URLs into the child environment when enabled.
+ */
+export async function execLocalCoderCliPrompt(opts: {
+  coder: RemoteCoderKind;
+  prompt: string;
+  cwd: string;
+  baseUrl?: string;
+  useOmniRoute?: boolean;
+  timeoutMs?: number;
+}): Promise<LocalCoderExecResult> {
+  const t0 = Date.now();
+  const spec = LOCAL_CODER_CLI_SPECS[opts.coder] ?? LOCAL_CODER_CLI_SPECS.claude_code;
+  const cleanPrompt = String(opts.prompt || '').trim();
+  if (!cleanPrompt) {
+    return {
+      ok: false,
+      coder: opts.coder,
+      bin: spec.bin,
+      argsPreview: '',
+      exitCode: null,
+      stdout: '',
+      stderr: '',
+      durationMs: 0,
+      error: 'Промпт для локального CLI-кодера не может быть пустым.',
+    };
+  }
+
+  const dcg = evaluateDestructiveCommand(`${spec.bin} ${cleanPrompt.slice(0, 120)}`);
+  if (dcg.verdict !== 'ALLOW') {
+    return {
+      ok: false,
+      coder: opts.coder,
+      bin: spec.bin,
+      argsPreview: spec.bin,
+      exitCode: null,
+      stdout: '',
+      stderr: '',
+      durationMs: Date.now() - t0,
+      error: `DCG Guard (${dcg.verdict}): ${dcg.reason}`,
+    };
+  }
+
+  const args = spec.buildArgs(cleanPrompt);
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  if (opts.useOmniRoute && opts.baseUrl) {
+    const cleanBase = opts.baseUrl.replace(/\/+$/, '');
+    env.ANTHROPIC_BASE_URL = `${cleanBase}/api/omniroute`;
+    env.OPENAI_BASE_URL = `${cleanBase}/api/omniroute/v1`;
+    env.OMNI_SUBROUTER = '1';
+  }
+
+  const timeoutMs = Math.min(45_000, Math.max(2_000, Number(opts.timeoutMs ?? 20_000)));
+
+  return await new Promise<LocalCoderExecResult>((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(spec.bin, args, {
+        cwd: opts.cwd,
+        env,
+        shell: false,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch (err) {
+      resolve({
+        ok: false,
+        coder: opts.coder,
+        bin: spec.bin,
+        argsPreview: `${spec.bin} ${args.slice(0, 2).join(' ')}`,
+        exitCode: null,
+        stdout: '',
+        stderr: '',
+        durationMs: Date.now() - t0,
+        error: `Не удалось запустить CLI «${spec.bin}»: ${(err as Error).message}`,
+      });
+      return;
+    }
+
+    const finish = (res: LocalCoderExecResult) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve(res);
+    };
+
+    timer = setTimeout(() => {
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        // ignore
+      }
+      finish({
+        ok: false,
+        coder: opts.coder,
+        bin: spec.bin,
+        argsPreview: `${spec.bin} ${args[0] || ''}`,
+        exitCode: null,
+        stdout: stdout.slice(0, 8000),
+        stderr: stderr.slice(0, 4000),
+        durationMs: Date.now() - t0,
+        error: `Таймаут выполнения CLI «${spec.bin}» (${timeoutMs} мс)`,
+      });
+    }, timeoutMs);
+
+    child.stdout?.on('data', (chunk: Buffer) => {
+      if (stdout.length < 16_000) stdout += chunk.toString('utf8');
+    });
+    child.stderr?.on('data', (chunk: Buffer) => {
+      if (stderr.length < 8_000) stderr += chunk.toString('utf8');
+    });
+    child.on('error', (err) => {
+      const missing = (err as NodeJS.ErrnoException).code === 'ENOENT';
+      finish({
+        ok: false,
+        coder: opts.coder,
+        bin: spec.bin,
+        argsPreview: `${spec.bin} ${args[0] || ''}`,
+        exitCode: null,
+        stdout: stdout.slice(0, 8000),
+        stderr: stderr.slice(0, 4000),
+        durationMs: Date.now() - t0,
+        error: missing
+          ? `CLI «${spec.bin}» не найден в PATH контейнера. Установите его на хосте или подключите через Host Daemon (WS).`
+          : err.message,
+      });
+    });
+    child.on('close', (code) => {
+      finish({
+        ok: code === 0,
+        coder: opts.coder,
+        bin: spec.bin,
+        argsPreview: `${spec.bin} ${args[0] || ''}`,
+        exitCode: code,
+        stdout: stdout.trim().slice(0, 12_000),
+        stderr: stderr.trim().slice(0, 4000),
+        durationMs: Date.now() - t0,
+        ...(code !== 0 ? { error: stderr.trim().slice(0, 400) || `CLI завершился с кодом ${code}` } : {}),
+      });
+    });
+  });
 }
 

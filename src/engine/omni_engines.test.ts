@@ -140,13 +140,13 @@ import {
   writeAntigravityProxyArtifacts,
 } from './models_and_registry';
 
-test('Catalog completeness: 50 skills, 70+ MCP servers across 10 domains, 48 autonomy features, all 74 donors across 8 domains', () => {
+test('Catalog completeness: 50 skills, 70+ MCP servers across 10 domains, 48 autonomy features, all 79 donors across 8 domains', () => {
   assert.equal(CORE_SKILLS_50.length, 50);
   assert.ok(MCP_SERVERS_72.length >= 70, `Expected >=70 MCP servers, got ${MCP_SERVERS_72.length}`);
   const domains = new Set(MCP_SERVERS_72.map((m) => m.domainId));
   assert.equal(domains.size, 10);
   assert.equal(AUTONOMY_FEATURES_48.length, 48);
-  assert.equal(INITIAL_DONOR_TOOLS.length, 74);
+  assert.equal(INITIAL_DONOR_TOOLS.length, 79);
   const donorDomains = new Set(INITIAL_DONOR_TOOLS.map((d) => d.domain));
   assert.equal(donorDomains.size, 8);
 });
@@ -369,11 +369,11 @@ test('OmniSync (Antigravity >24KB split, Gemini schema sanitize), OmniSlides Ver
   assert.equal(realDoi.evidenceGrade, '1A');
 });
 
-test('Self-contained monorepo assets on disk: 50 SKILL.md + compact.md, 20 custom patches, 13 overlays, 74 donors in tools.lock.toml', () => {
+test('Self-contained monorepo assets on disk: 50 SKILL.md + compact.md, 20 custom patches, 13 overlays, 79 donors in tools.lock.toml', () => {
   const root = process.cwd();
   const lockText = fs.readFileSync(path.join(root, 'canonical/tools.lock.toml'), 'utf-8');
   const lockEntries = (lockText.match(/\[\[tools\]\]/g) ?? []).length;
-  assert.equal(lockEntries, 74);
+  assert.equal(lockEntries, 79);
 
   for (const s of CORE_SKILLS_50) {
     const dir = path.join(root, 'skills', `${String(s.index).padStart(2, '0')}-${s.id}`);
@@ -488,7 +488,7 @@ test('Live Runtime: workspace BM25 Context7, real ffmpeg probe, python3 sidecar 
   const qa = await runRealWorkspaceQaAudit(root);
   assert.equal(qa.realAuditDetails.rustFilesScanned, 9);
   assert.equal(qa.realAuditDetails.rustViolations.length, 0);
-  assert.equal(qa.realAuditDetails.lockToolCount, 74);
+  assert.equal(qa.realAuditDetails.lockToolCount, 79);
   assert.ok(qa.realAuditDetails.skillPackCount >= 50);
   assert.equal(qa.fuzzAndBolero.iterations, 2000);
   assert.equal(qa.fuzzAndBolero.crashes, 0);
@@ -631,16 +631,16 @@ test('Live Runtime v2: compareSemver, Python trainer.py gzip compile + hygiene, 
   }
 });
 
-test('Frankenstein TS Parity: all 25/25 engines, 6 chained pipelines, D2 SVG & ast-grep in-code fallbacks', () => {
+test('Frankenstein TS Parity: all 28/28 engines, 8 chained pipelines, D2 SVG & ast-grep in-code fallbacks', () => {
   const report = runSelfTestTs();
   assert.equal(report.allPassed, true);
-  assert.equal(report.passedCount, 25);
-  assert.equal(report.totalCount, 25);
+  assert.equal(report.passedCount, 28);
+  assert.equal(report.totalCount, 28);
   assert.equal(report.patchEnginesCovered, '20/20');
-  assert.equal(report.bonusDonorEngines, 5);
+  assert.equal(report.bonusDonorEngines, 8);
 
-  for (const p of ['safety-audit', 'web-rag-clean', 'gpu-pack', 'sync-pack', 'deep-research', 'biomechanics-audit']) {
-    const res = runFrankensteinTs('pipeline', JSON.stringify({ text: 'sk-1234567890abcdefXYZ', topic: 'BLAKE3 CAS', motionId: 'powerlifting_back_squat' }), [p]);
+  for (const p of ['safety-audit', 'web-rag-clean', 'gpu-pack', 'sync-pack', 'deep-research', 'biomechanics-audit', 'omniroute-shield', 'multi-agent-mesh']) {
+    const res = runFrankensteinTs('pipeline', JSON.stringify({ text: 'sk-1234567890abcdefXYZ', topic: 'BLAKE3 CAS', motionId: 'powerlifting_back_squat', combo: 'omniroute/auto' }), [p]);
     assert.equal(res.exitCode, 0);
     const parsed = JSON.parse(res.output) as { steps?: unknown[] };
     assert.ok(Array.isArray(parsed.steps) && parsed.steps.length >= 3);
@@ -1276,7 +1276,7 @@ test('Autonomous Agent Orchestrator: Kahn DAG, 4 policy profiles, live zero-stub
   // 4. Real Zero-Stub Certification Audit
   const audit = orch.runDeepZeroStubAudit(root);
   assert.equal(audit.certifiedZeroStubs, true);
-  assert.equal(audit.passedFranksCount, 25);
+  assert.equal(audit.passedFranksCount, 28);
   assert.ok(audit.diskSkillFoldersFound >= 50);
   assert.ok(audit.diskPatchesFound >= 20);
   assert.equal(audit.merkleAuditDigest.length, 64);
@@ -2617,4 +2617,422 @@ test('Agent/Coder Bridge v2: legacy skill/MCP ID migration, daemon CLI flags, an
   assert.ok(toolNames.includes('call_omni_mcp'));
   assert.ok(SLASH_COMMAND_CATALOG.some((s) => s.cmd === '/mcp run'));
 });
+
+test('OmniRoute Universal Gateway & Frankenstein Super-Router: strategies, PrivacyGate airgap, 429 breaker, RTK, failover, SSRF & coder bundle', async () => {
+  const gw = await import('./omniroute_gateway');
+  const reg = await import('./models_and_registry');
+  const connector = await import('./coder_connector');
+
+  // 1) Registry & default state parity
+  assert.ok(reg.DEFAULT_PROVIDERS.some((p) => p.id === 'prov-omniroute'));
+  assert.ok(reg.DEFAULT_MODELS.some((m) => m.modelId === 'omniroute/auto'));
+  const omniState = gw.createDefaultOmniRouteState();
+  assert.ok(omniState.combos.length >= 5);
+  assert.equal(omniState.config.defaultCombo, 'omniroute/auto');
+
+  // 2) SSRF validation for external OmniRoute daemon URL (loopback daemon ok, metadata/private blocked)
+  assert.equal(gw.isSafeOmniRouteExternalUrl('http://127.0.0.1:20128/v1').ok, true);
+  assert.equal(gw.isSafeOmniRouteExternalUrl('https://gateway.example.com/v1').ok, true);
+  for (const unsafeUrl of [
+    'http://169.254.169.254/latest/meta-data',
+    'http://10.0.0.5:20128/v1',
+    'http://192.168.1.50:20128/v1',
+    'file:///etc/passwd',
+  ]) {
+    assert.equal(gw.isSafeOmniRouteExternalUrl(unsafeUrl).ok, false, `Expected SSRF block for ${unsafeUrl}`);
+  }
+
+  // 3) PrivacyGate airgap excludes cloud providers & favors local models
+  const testProviders = [
+    ...reg.DEFAULT_PROVIDERS,
+  ];
+  const testModels = [...reg.DEFAULT_MODELS];
+  const airgapScored = gw.scoreOmniRouteCandidates({
+    omniState,
+    providers: testProviders,
+    models: testModels,
+    requestedModel: 'omniroute/auto',
+    privacyScope: 'AIRGAPPED_LOCAL_ONLY',
+    env: { OPENAI_API_KEY: 'sk-test-123', ANTHROPIC_API_KEY: 'sk-ant-123' },
+  });
+  const eligibleAirgap = airgapScored.candidates.filter((c) => c.eligible);
+  assert.ok(eligibleAirgap.length >= 1);
+  assert.ok(eligibleAirgap.every((c) => c.isLocal), 'Airgap must only mark local providers eligible');
+
+  // 4) Circuit breaker 429 trip & reset
+  const cloudScored = gw.scoreOmniRouteCandidates({
+    omniState,
+    providers: testProviders,
+    models: testModels,
+    requestedModel: 'omniroute/coding-best',
+    privacyScope: 'STANDARD_CLOUD_ALLOWED',
+    env: { OPENAI_API_KEY: 'sk-test-123', ANTHROPIC_API_KEY: 'sk-ant-123', GEMINI_API_KEY: 'AIza-test' },
+  });
+  const topCloud = cloudScored.candidates.find((c) => c.eligible && !c.isLocal);
+  assert.ok(topCloud, 'Expected at least one eligible cloud candidate');
+  gw.tripOmniRouteCircuit(omniState, topCloud.providerId, 'Test 429 trip');
+  assert.equal(omniState.breakers[topCloud.providerId]?.status, 'open');
+
+  const afterTrip = gw.scoreOmniRouteCandidates({
+    omniState,
+    providers: testProviders,
+    models: testModels,
+    requestedModel: 'omniroute/coding-best',
+    privacyScope: 'STANDARD_CLOUD_ALLOWED',
+    env: { OPENAI_API_KEY: 'sk-test-123', ANTHROPIC_API_KEY: 'sk-ant-123', GEMINI_API_KEY: 'AIza-test' },
+  });
+  assert.equal(
+    afterTrip.candidates.filter((c) => c.providerId === topCloud.providerId).every((c) => !c.eligible),
+    true,
+  );
+  gw.resetOmniRouteCircuit(omniState, 'all');
+  assert.equal(gw.evaluateCircuitState(omniState.breakers[topCloud.providerId]).status, 'closed');
+
+  // 5) RTK message compression + Frankenstein super-plan
+  const verbose = Array.from({ length: 12 }, () => '   Compiling serde v1.0.210   ').join('\n');
+  const comp = gw.compressMessagesForOmniRoute([{ role: 'user', content: verbose }]);
+  assert.ok(comp.savedPct > 0);
+  const plan = gw.runOmniRouteFrankensteinPlan({
+    omniState,
+    providers: testProviders,
+    models: testModels,
+    accounts: [
+      {
+        id: 'acc-1',
+        provider: 'Claude Code',
+        label: 'Claude Pro #1',
+        quota5hPct: 92,
+        quota7dPct: 40,
+        roadShieldMode: 'sing-box (VLESS/Reality)',
+        stickyIp: '185.214.68.42 (NL-AMS Sticky)',
+        status: 'active',
+      },
+      {
+        id: 'acc-2',
+        provider: 'OpenAI Codex',
+        label: 'Codex Plus #2',
+        quota5hPct: 18,
+        quota7dPct: 12,
+        roadShieldMode: 'sing-box (VLESS/Reality)',
+        stickyIp: '91.199.212.18 (DE-FRA Sticky)',
+        status: 'standby',
+      },
+    ],
+    requestedCombo: 'omniroute/auto',
+    privacyScope: 'STANDARD_CLOUD_ALLOWED',
+    sampleMessages: [{ role: 'user', content: verbose }],
+  });
+  assert.equal(plan.switchQuotaShield.switchRecommended, true);
+  assert.equal(plan.switchQuotaShield.failoverAccountLabel, 'Codex Plus #2');
+  assert.equal(plan.blake3.length, 64);
+  assert.ok(plan.d2GraphSource.includes('OmniRoute_Scorer'));
+
+  // 6) Dry-run 429 simulated auto-failover execution
+  const execRes = await gw.executeOmniRouteChatCompletion({
+    omniState,
+    providers: testProviders,
+    models: testModels,
+    accounts: [],
+    requestedModel: 'omniroute/auto',
+    messages: [{ role: 'user', content: 'Test 429 failover' }],
+    privacyScope: 'STANDARD_CLOUD_ALLOWED',
+    dryRunOnly: true,
+    simulateFirst429: true,
+    env: { OPENAI_API_KEY: 'sk-test-123', ANTHROPIC_API_KEY: 'sk-ant-123', GEMINI_API_KEY: 'AIza-test' },
+  });
+  assert.equal(execRes.ok, true);
+  assert.equal(execRes.routeLog.failoverTriggered, true);
+  assert.ok(execRes.routeLog.attempts.length >= 2);
+  assert.equal(execRes.routeLog.attempts[0]?.statusCode, 429);
+  assert.equal(execRes.routeLog.attempts[1]?.ok, true);
+
+  // 7) Coder integration bundle injects OmniRoute gateway URL & env snippet
+  const bundle = connector.buildCoderIntegrationBundle({
+    coder: 'claude_code',
+    baseUrl: 'http://127.0.0.1:3000',
+    workspaceRoot: process.cwd(),
+    provider: testProviders.find((p) => p.id === 'prov-omniroute'),
+    useOmniRoute: true,
+    omniRouteCombo: 'omniroute/coding-best',
+  });
+  assert.ok(bundle.omniRouteBaseUrl?.includes('/api/omniroute/v1'));
+  assert.ok(bundle.omniRouteEnvSnippet?.includes('OPENAI_BASE_URL='));
+  assert.ok(bundle.omniRouteEnvSnippet?.includes('http://127.0.0.1:3000/api/omniroute/v1'));
+  assert.ok(bundle.configContent.includes('/api/omniroute/v1'));
+});
+
+test('Agent Worktree Isolation, Two-Way P2P Handoff Loop Guard, Task Sub-Router + Spend Cap, ACP JSON-RPC & Local stdio MCP', async () => {
+  const wt = await import('./agent_worktree_acp');
+  const mcp = await import('./mcp_client');
+  const gw = await import('./omniroute_gateway');
+  const reg = await import('./models_and_registry');
+  const { execFileSync } = await import('node:child_process');
+
+  // 1) Real Git Worktree Isolation + untracked .worktreeinclude copy + secret guard + diff + merge + remove
+  const tmpGit = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-wt-test-'));
+  try {
+    execFileSync('git', ['init'], { cwd: tmpGit, stdio: 'pipe' });
+    execFileSync('git', ['config', 'user.email', 'test@omniagents.local'], { cwd: tmpGit, stdio: 'pipe' });
+    execFileSync('git', ['config', 'user.name', 'OmniTest'], { cwd: tmpGit, stdio: 'pipe' });
+    fs.writeFileSync(path.join(tmpGit, 'README.md'), '# test\n', 'utf8');
+    fs.writeFileSync(path.join(tmpGit, 'tsconfig.local.json'), '{}\n', 'utf8');
+    fs.writeFileSync(path.join(tmpGit, '.env'), 'SECRET_KEY=must_not_copy\n', 'utf8');
+    fs.writeFileSync(path.join(tmpGit, '.worktreeinclude'), 'tsconfig.local.json\n.env\n', 'utf8');
+    execFileSync('git', ['add', 'README.md'], { cwd: tmpGit, stdio: 'pipe' });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: tmpGit, stdio: 'pipe' });
+
+    const created = await wt.createAgentWorktree({
+      workspaceRoot: tmpGit,
+      slug: 'agent-fix',
+      branchName: 'wt/agent-fix',
+    });
+    assert.equal(created.ok, true);
+    assert.equal(fs.existsSync(created.worktreePath), true);
+    assert.equal(created.copiedIncludes.includes('tsconfig.local.json'), true);
+    assert.equal(fs.existsSync(path.join(created.worktreePath, '.env')), false);
+
+    fs.writeFileSync(path.join(created.worktreePath, 'README.md'), '# test\nupdated in worktree\n', 'utf8');
+    const diff = await wt.getWorktreeDiff(tmpGit, 'agent-fix');
+    assert.equal(diff.ok, true);
+    assert.ok(diff.statusShort.includes('README.md') || diff.diff.includes('updated in worktree'));
+
+    const merged = await wt.mergeAgentWorktree({
+      workspaceRoot: tmpGit,
+      slug: 'agent-fix',
+      commitMessage: 'Merge agent fix',
+    });
+    assert.equal(merged.ok, true);
+    assert.ok(fs.readFileSync(path.join(tmpGit, 'README.md'), 'utf8').includes('updated in worktree'));
+
+    const removed = await wt.removeAgentWorktree(tmpGit, 'agent-fix', true);
+    assert.equal(removed.ok, true);
+    assert.equal(fs.existsSync(created.worktreePath), false);
+
+    // 2) Two-Way P2P Handoff + Loop Guard
+    const p2p1 = wt.recordP2PHandoff({
+      workspaceRoot: tmpGit,
+      fromSessionId: 'sess-a',
+      fromCoder: 'claude_code',
+      toSessionId: 'sess-b',
+      toCoder: 'codex',
+      prompt: 'Review auth middleware diff',
+      maxHops: 2,
+    });
+    assert.equal(p2p1.message.loopBlocked, false);
+    assert.equal(p2p1.message.hopIndex, 1);
+
+    const p2p2 = wt.recordP2PHandoff({
+      workspaceRoot: tmpGit,
+      fromSessionId: 'sess-b',
+      fromCoder: 'codex',
+      toSessionId: 'sess-a',
+      toCoder: 'claude_code',
+      prompt: 'Check unit tests',
+      maxHops: 2,
+    });
+    assert.equal(p2p2.message.loopBlocked, false);
+    assert.equal(p2p2.message.hopIndex, 2);
+
+    const p2pBlocked = wt.recordP2PHandoff({
+      workspaceRoot: tmpGit,
+      fromSessionId: 'sess-a',
+      fromCoder: 'claude_code',
+      toSessionId: 'sess-b',
+      toCoder: 'codex',
+      prompt: 'Infinite bounce',
+      maxHops: 2,
+    });
+    assert.equal(p2pBlocked.message.loopBlocked, true);
+    assert.equal(p2pBlocked.message.status, 'loop_blocked');
+  } finally {
+    fs.rmSync(tmpGit, { recursive: true, force: true });
+  }
+
+  // 3) Task Sub-Router + Spend Cap
+  assert.equal(wt.classifyTaskRouteType('Think deeply step by step about architecture', 'plan', 1200), 'thinking');
+  assert.equal(wt.classifyTaskRouteType('Implement patch in auth.ts', 'agent', 4000), 'codeEdit');
+  assert.equal(wt.classifyTaskRouteType('Summarize git status', 'agent', 100000), 'longContext');
+
+  const subOmni = gw.createDefaultOmniRouteState();
+  const capped = wt.resolveTaskSubRoute({
+    prompt: 'Refactor the entire gateway',
+    executionMode: 'agent',
+    contextTokens: 2500,
+    sessionSpendUsd: 5.0,
+    spendCapUsd: 2.0,
+    omniState: subOmni,
+    providers: [...reg.DEFAULT_PROVIDERS],
+    models: [...reg.DEFAULT_MODELS],
+    privacyScope: 'STANDARD_CLOUD_ALLOWED',
+    env: { OPENAI_API_KEY: 'sk-test' },
+  });
+  assert.equal(capped.capExceeded, true);
+  assert.equal(capped.recommendedCombo, 'omniroute/local-first');
+
+  // 4) ACP JSON-RPC 2.0 Handler
+  const fakeDelegate: import('./agent_worktree_acp').AcpSessionDelegate = {
+    listSessions: () => [
+      {
+        id: 'sess-acp-1',
+        coder: 'claude_code',
+        model: 'claude-sonnet-4-6',
+        title: 'ACP Main',
+        status: 'idle',
+        workspaceDir: process.cwd(),
+        updatedAt: new Date().toISOString(),
+      },
+    ],
+    createSession: (opts) => ({
+      id: 'sess-acp-new',
+      coder: opts.coder,
+      model: 'claude-sonnet-4-6',
+      title: opts.title || 'New',
+      workspaceDir: opts.cwd || process.cwd(),
+    }),
+    promptSession: async (opts) => ({
+      reply: `Echo: ${opts.prompt}`,
+      toolCallsCount: 1,
+      backendUsed: 'omniroute',
+    }),
+    cancelSession: () => true,
+  };
+  const initRpc = await wt.handleAcpJsonRpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }, fakeDelegate);
+  assert.equal((initRpc.result as { protocolVersion?: string })?.protocolVersion, '2026-01-acp');
+  const promptRpc = await wt.handleAcpJsonRpc(
+    { jsonrpc: '2.0', id: 2, method: 'session/prompt', params: { sessionId: 'sess-acp-1', text: 'Hello ACP' } },
+    fakeDelegate,
+  );
+  assert.equal((promptRpc.result as { stopReason?: string })?.stopReason, 'end_turn');
+
+  // 5) Real Local stdio MCP child-process probe & tool call + DCG guard
+  assert.throws(() => mcp.validateStdioMcpCommand('rm', ['-rf', '/']));
+  assert.throws(() => mcp.validateStdioMcpCommand('node', ['server.js; whoami']));
+  const tmpMcp = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-stdio-mcp-'));
+  try {
+    const scriptPath = path.join(tmpMcp, 'mini-mcp.mjs');
+    fs.writeFileSync(
+      scriptPath,
+      [
+        "import readline from 'node:readline';",
+        "const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });",
+        "rl.on('line', (line) => {",
+        "  if (!line.trim()) return;",
+        "  const msg = JSON.parse(line);",
+        "  if (msg.method === 'initialize') {",
+        "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: '2024-11-05', serverInfo: { name: 'mini-stdio', version: '1.0.0' }, capabilities: { tools: {} } } }) + '\\n');",
+        "  } else if (msg.method === 'tools/list') {",
+        "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { tools: [{ name: 'echo_sum', description: 'Add two numbers', inputSchema: { type: 'object' } }] } }) + '\\n');",
+        "  } else if (msg.method === 'resources/list') {",
+        "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { resources: [] } }) + '\\n');",
+        "  } else if (msg.method === 'prompts/list') {",
+        "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { prompts: [] } }) + '\\n');",
+        "  } else if (msg.method === 'tools/call') {",
+        "    const a = Number(msg.params?.arguments?.a || 0);",
+        "    const b = Number(msg.params?.arguments?.b || 0);",
+        "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: String(a + b) }] } }) + '\\n');",
+        "  }",
+        "});",
+      ].join('\n'),
+      'utf8',
+    );
+    const probe = await mcp.probeStdioMcpServer({
+      command: process.execPath,
+      args: [scriptPath],
+      cwd: tmpMcp,
+    });
+    assert.equal(probe.ok, true);
+    assert.deepEqual(probe.tools.map((t) => t.name), ['echo_sum']);
+
+    const call = await mcp.callStdioMcpTool({
+      command: process.execPath,
+      args: [scriptPath],
+      cwd: tmpMcp,
+      toolName: 'echo_sum',
+      toolArgs: { a: 19, b: 23 },
+    });
+    assert.equal(call.ok, true);
+    assert.equal(call.contentText, '42');
+  } finally {
+    fs.rmSync(tmpMcp, { recursive: true, force: true });
+  }
+});
+
+test('Test 45: SSRF-safe GitHub SKILL.md Importer + Secret Redaction + OmniRoute Combo Arena Benchmark', async () => {
+  const imp = await import('./skill_importer');
+  const or = await import('./omniroute_gateway');
+  const reg = await import('./models_and_registry');
+
+  // 1) GitHub blob -> raw.githubusercontent.com normalization + SSRF guard
+  const norm = imp.normalizeSkillImportUrl('https://github.com/acme/agent-skills/blob/main/skills/prisma-guard/SKILL.md');
+  assert.equal(norm.wasGithubBlobConverted, true);
+  assert.equal(norm.fetchUrl, 'https://raw.githubusercontent.com/acme/agent-skills/main/skills/prisma-guard/SKILL.md');
+  assert.equal(norm.suggestedSlug, 'prisma-guard');
+
+  assert.throws(() => imp.normalizeSkillImportUrl('http://127.0.0.1:3000/SKILL.md'));
+  assert.throws(() => imp.normalizeSkillImportUrl('http://169.254.169.254/latest/meta-data/'));
+  assert.throws(() => imp.normalizeSkillImportUrl('file:///etc/passwd'));
+
+  // 2) Materialize SKILL.md + compact.md in isolated tmp workspace with secret redaction
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-skill-imp-'));
+  try {
+    const sampleMd = [
+      '---',
+      'name: prisma-sql-audit',
+      'description: Strict Prisma migration safety and N+1 query detector',
+      'keywords: prisma, sql, migration',
+      '---',
+      '# Prisma SQL Audit',
+      'Never run destructive drops without backup.',
+      'Leaked demo token: sk-ant-api03-1234567890abcdefghijklmnop',
+    ].join('\n');
+
+    const res = imp.parseAndMaterializeRemoteSkillMd({
+      workspaceRoot: tmpDir,
+      rawMarkdown: sampleMd,
+      sourceUrl: norm.fetchUrl,
+      existingSkillCount: 50,
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.skill.id, 'prisma-sql-audit');
+    assert.equal(res.withinByteBudget, true);
+    assert.ok(res.redactedSecrets >= 1, 'Expected secret redaction count >= 1');
+    assert.ok(res.blake3.length >= 32);
+
+    const writtenSkillMd = fs.readFileSync(path.join(tmpDir, 'skills', 'prisma-sql-audit', 'SKILL.md'), 'utf8');
+    const writtenCompactMd = fs.readFileSync(path.join(tmpDir, 'skills', 'prisma-sql-audit', 'compact.md'), 'utf8');
+    assert.ok(!writtenSkillMd.includes('sk-ant-api03-1234567890'), 'Raw secret must not be written to SKILL.md');
+    assert.ok(writtenCompactMd.includes('Prisma SQL Audit'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 3) OmniRoute Multi-Combo Arena Benchmark (Cloud + Airgap PrivacyGate)
+  const omniState = or.createDefaultOmniRouteState();
+  const cloudBench = or.runOmniRouteComboBenchmark({
+    omniState,
+    providers: [...reg.DEFAULT_PROVIDERS],
+    models: [...reg.DEFAULT_MODELS],
+    privacyScope: 'STANDARD_CLOUD_ALLOWED',
+    prompt: 'Refactor distributed consensus engine and run cargo tests',
+    env: { ANTHROPIC_API_KEY: 'sk-test-valid', OPENAI_API_KEY: 'sk-test-valid' },
+  });
+  assert.equal(cloudBench.rows.length, omniState.combos.length);
+  assert.ok(cloudBench.recommendedCombo.startsWith('omniroute/'));
+  assert.ok(cloudBench.rows.some((r) => r.winnerModelId !== null));
+
+  const airgapBench = or.runOmniRouteComboBenchmark({
+    omniState,
+    providers: [...reg.DEFAULT_PROVIDERS],
+    models: [...reg.DEFAULT_MODELS],
+    privacyScope: 'AIRGAPPED_LOCAL_ONLY',
+    prompt: 'Audit local offline SQLCipher schema',
+    env: { ANTHROPIC_API_KEY: 'sk-test-valid', OPENAI_API_KEY: 'sk-test-valid' },
+  });
+  for (const row of airgapBench.rows) {
+    if (row.winnerModelId) {
+      assert.equal(row.winnerIsLocal, true, `Airgap combo ${row.comboAlias} must pick local-only provider`);
+    }
+  }
+});
+
 

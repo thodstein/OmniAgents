@@ -146,6 +146,11 @@ export interface RemoteAgentSession {
   status: 'idle' | 'running' | 'waiting_hitl' | 'online_external';
   model: string;
   workspaceDir: string;
+  worktreeSlug?: string;
+  worktreeBranch?: string;
+  spendCapUsd?: number;
+  subRouterEnabled?: boolean;
+  acpSessionId?: string;
   daemonDeviceId?: string;
   executionBackend: ExecutionBackend;
   providerId?: string;
@@ -272,6 +277,11 @@ export function normalizeRemoteSession(raw: Partial<RemoteAgentSession>): Remote
     status: raw.status ?? 'idle',
     model: raw.model || 'gemini-3.1-pro',
     workspaceDir: raw.workspaceDir || process.cwd(),
+    worktreeSlug: typeof raw.worktreeSlug === 'string' && raw.worktreeSlug.trim() ? raw.worktreeSlug.trim() : undefined,
+    worktreeBranch: typeof raw.worktreeBranch === 'string' && raw.worktreeBranch.trim() ? raw.worktreeBranch.trim() : undefined,
+    spendCapUsd: typeof raw.spendCapUsd === 'number' && Number.isFinite(raw.spendCapUsd) && raw.spendCapUsd > 0 ? raw.spendCapUsd : undefined,
+    subRouterEnabled: typeof raw.subRouterEnabled === 'boolean' ? raw.subRouterEnabled : true,
+    acpSessionId: typeof raw.acpSessionId === 'string' && raw.acpSessionId.trim() ? raw.acpSessionId.trim() : undefined,
     daemonDeviceId: raw.daemonDeviceId,
     executionBackend:
       raw.executionBackend === 'auto' ||
@@ -721,6 +731,10 @@ export function updateRemoteSession(
     customRules?: string;
     pinnedSkills?: string[];
     pinnedMcps?: string[];
+    worktreeSlug?: string | null;
+    worktreeBranch?: string | null;
+    spendCapUsd?: number;
+    subRouterEnabled?: boolean;
   },
 ): RemoteAgentSession | null {
   const session = state.sessions.find((s) => s.id === sessionId);
@@ -776,6 +790,22 @@ export function updateRemoteSession(
   }
   if (Array.isArray(patch.pinnedMcps)) {
     session.pinnedMcps = Array.from(new Set(patch.pinnedMcps.filter((x) => typeof x === 'string' && x.trim()))).slice(0, 20);
+  }
+  if (patch.worktreeSlug === null) {
+    session.worktreeSlug = undefined;
+  } else if (typeof patch.worktreeSlug === 'string' && patch.worktreeSlug.trim()) {
+    session.worktreeSlug = patch.worktreeSlug.trim().slice(0, 80);
+  }
+  if (patch.worktreeBranch === null) {
+    session.worktreeBranch = undefined;
+  } else if (typeof patch.worktreeBranch === 'string' && patch.worktreeBranch.trim()) {
+    session.worktreeBranch = patch.worktreeBranch.trim().slice(0, 120);
+  }
+  if (typeof patch.spendCapUsd === 'number' && Number.isFinite(patch.spendCapUsd)) {
+    session.spendCapUsd = Math.max(0, patch.spendCapUsd);
+  }
+  if (typeof patch.subRouterEnabled === 'boolean') {
+    session.subRouterEnabled = patch.subRouterEnabled;
   }
   session.updatedAt = new Date().toISOString();
   recomputeSessionContextTokens(session);
@@ -1431,7 +1461,7 @@ function defaultCmdForCoder(coderKind) {
   return 'echo "[host-daemon] Received prompt:"';
 }
 
-function runLocalAgentPrompt(sessionId, prompt, onChunk, onDone) {
+function runLocalAgentPrompt(sessionId, prompt, taskCwd, onChunk, onDone) {
   const cmd = AGENT_CMD || defaultCmdForCoder(CODER);
   const parts = splitCommandArgs(cmd);
   if (parts.length === 0) {
@@ -1441,11 +1471,14 @@ function runLocalAgentPrompt(sessionId, prompt, onChunk, onDone) {
   const bin = parts[0];
   const args = [...parts.slice(1), prompt];
   const child = spawn(bin, args, {
-    cwd: WORKSPACE_CWD,
+    cwd: taskCwd || WORKSPACE_CWD,
     env: {
       ...process.env,
       OMNI_HTTP_URL: HTTP_BASE,
       OMNI_MCP_URL: MCP_HTTP_URL,
+      ANTHROPIC_BASE_URL: HTTP_BASE + '/api/omniroute',
+      OPENAI_BASE_URL: HTTP_BASE + '/api/omniroute/v1',
+      OMNI_SUBROUTER: '1',
       OMNI_CODER: CODER,
     },
     shell: false,
@@ -1553,10 +1586,11 @@ async function main() {
           return;
         }
         if (msg.type === 'daemon:exec' && msg.sessionId && msg.prompt) {
-          console.log('[OmniDaemon] Получена задача:', msg.prompt.slice(0, 120));
+          console.log('[OmniDaemon] Получена задача:', msg.prompt.slice(0, 120), msg.cwd ? '(cwd: ' + msg.cwd + ')' : '');
           runLocalAgentPrompt(
             String(msg.sessionId),
             String(msg.prompt),
+            typeof msg.cwd === 'string' && msg.cwd.trim() ? msg.cwd.trim() : WORKSPACE_CWD,
             (chunk) => ws.send(JSON.stringify({ type: 'daemon:chunk', sessionId: msg.sessionId, chunk })),
             (exitCode, output) => ws.send(JSON.stringify({ type: 'daemon:done', sessionId: msg.sessionId, exitCode, output })),
           );

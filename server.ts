@@ -61,12 +61,27 @@ import {
   runWorkspaceAutoSense,
   saveSkillFilesToDisk,
 } from './src/engine/workspace_inspector';
+import {
+  fetchSafeSkillMarkdown,
+  parseAndMaterializeRemoteSkillMd,
+} from './src/engine/skill_importer';
 import { attachRemoteBridgeServer } from './server/remoteBridgeServer';
 import {
   callRemoteMcpTool,
+  callStdioMcpTool,
   probeRemoteMcpServer,
+  probeStdioMcpServer,
   validateExternalMcpUrl,
+  validateStdioMcpCommand,
 } from './src/engine/mcp_client';
+import {
+  createAgentWorktree,
+  getWorktreeDiff,
+  handleAcpJsonRpc,
+  mergeAgentWorktree,
+  recordP2PHandoff,
+  resolveTaskSubRoute,
+} from './src/engine/agent_worktree_acp';
 import {
   createIdeFile,
   getIdeGitDiff,
@@ -169,6 +184,23 @@ import {
   type LlmModelEntry,
   type LlmProviderProfile,
 } from './src/engine/models_and_registry';
+import {
+  createDefaultOmniRouteState,
+  DEFAULT_OMNIROUTE_COMBOS,
+  executeOmniRouteChatCompletion,
+  isSafeOmniRouteExternalUrl,
+  probeExternalOmniRouteDaemon,
+  recordOmniRouteOutcome,
+  resetOmniRouteCircuit,
+  runOmniRouteComboBenchmark,
+  runOmniRouteFrankensteinPlan,
+  scoreOmniRouteCandidates,
+  tripOmniRouteCircuit,
+  writeOmniRouteArtifacts,
+  type OmniRouteChatMessage,
+  type OmniRoutePersistedState,
+  type OmniRouteStrategy,
+} from './src/engine/omniroute_gateway';
 import {
   analyze3dAssetMeshopt,
   analyzeClipboardStacktrace,
@@ -334,6 +366,7 @@ interface PersistedState {
   antigravityProxy: AntigravityProxyConfig;
   bypassConfig: BypassFrankensteinConfig;
   customMcps: McpServerDefinition[];
+  omniRoute: OmniRoutePersistedState;
 }
 
 function createInitialState(): PersistedState {
@@ -685,6 +718,7 @@ function createInitialState(): PersistedState {
     antigravityProxy: { ...DEFAULT_ANTIGRAVITY_PROXY },
     bypassConfig: { ...DEFAULT_BYPASS_FRANKENSTEIN },
     customMcps: [],
+    omniRoute: createDefaultOmniRouteState(),
   };
 }
 
@@ -715,10 +749,24 @@ function loadState(): PersistedState {
         if (!Array.isArray(parsed.llmProviders) || parsed.llmProviders.length === 0) {
           parsed.llmProviders = [...DEFAULT_PROVIDERS];
           changed = true;
+        } else {
+          const existingProvIds = new Set(parsed.llmProviders.map((p) => p.id));
+          const missingProvs = DEFAULT_PROVIDERS.filter((p) => !existingProvIds.has(p.id));
+          if (missingProvs.length > 0) {
+            parsed.llmProviders = [...parsed.llmProviders, ...missingProvs];
+            changed = true;
+          }
         }
         if (!Array.isArray(parsed.llmModels) || parsed.llmModels.length === 0) {
           parsed.llmModels = [...DEFAULT_MODELS];
           changed = true;
+        } else {
+          const existingModelIds = new Set(parsed.llmModels.map((m) => m.id));
+          const missingModels = DEFAULT_MODELS.filter((m) => !existingModelIds.has(m.id));
+          if (missingModels.length > 0) {
+            parsed.llmModels = [...parsed.llmModels, ...missingModels];
+            changed = true;
+          }
         }
         if (!Array.isArray(parsed.coderSlots) || parsed.coderSlots.length < ALL_9_CODER_IDS.length) {
           const existingCoderSet = new Set((parsed.coderSlots ?? []).map((s) => s.coderId));
@@ -734,6 +782,10 @@ function loadState(): PersistedState {
         }
         if (!parsed.bypassConfig) {
           parsed.bypassConfig = { ...DEFAULT_BYPASS_FRANKENSTEIN };
+          changed = true;
+        }
+        if (!parsed.omniRoute || !parsed.omniRoute.config || !Array.isArray(parsed.omniRoute.combos)) {
+          parsed.omniRoute = createDefaultOmniRouteState();
           changed = true;
         }
         if (!parsed.skills.some((s) => s.id === 'allsports-refine-motion')) {
@@ -1279,6 +1331,30 @@ async function startServer() {
 
   await startAntigravityProxyServer();
 
+  // Self-heal critical .omni/* runtime artifacts on startup if absent (e.g. after clean clone or snapshot restore)
+  try {
+    writeAntigravityProxyArtifacts(WORKSPACE_ROOT, state.llmProviders, state.llmModels, state.antigravityProxy);
+    writeOmniRouteArtifacts(WORKSPACE_ROOT, state.omniRoute);
+    const activeDeckBootPath = path.join(OMNI_DATA_DIR, 'active-deck.json');
+    if (!fs.existsSync(activeDeckBootPath)) {
+      const bootDeck = generatePresentationFromArticle(
+        'OmniAgents OS v8.1 объединяет оркестрацию агентов, OmniRoute шлюз, Context Economy и прямой роутинг навыков во все 9 кодеров.',
+        'verbatim_100',
+        '#1E3A5F',
+        [],
+      );
+      fs.mkdirSync(path.dirname(activeDeckBootPath), { recursive: true });
+      fs.writeFileSync(activeDeckBootPath, JSON.stringify({ deck: bootDeck, updatedAt: new Date().toISOString() }, null, 2), 'utf-8');
+    }
+    const claudeDir = path.join(WORKSPACE_ROOT, '.omni', 'directed', 'coders', 'claude_code');
+    if (!fs.existsSync(claudeDir)) {
+      const compiledClaude = compileModelsForCoder('claude_code', state.llmProviders, state.llmModels, state.coderSlots, state.antigravityProxy);
+      materializeCoderModelsToDisk(WORKSPACE_ROOT, 'claude_code', compiledClaude.files);
+    }
+  } catch {
+    // Non-fatal startup artifact hydration
+  }
+
   // Real runtime health endpoint for monitoring, readiness & PWA checks
   app.get('/api/health', (_req, res) => {
     const mem = process.memoryUsage();
@@ -1665,11 +1741,13 @@ async function startServer() {
     });
   });
 
+  let remoteBridgeRef: ReturnType<typeof attachRemoteBridgeServer> | null = null;
+
   // 6. Real JSON-RPC 2.0 MCP Server & Live Tool Dispatcher + Native Toolkit
   const LIVE_MCP_TOOL_DEFS = [
     {
       name: 'omni_discover_tools',
-      description: 'Поиск MCP-серверов в каталоге (72+ серверов, Lazy Hydration).',
+      description: 'Поиск MCP-серверов в каталоге (75+ серверов, Lazy Hydration).',
       inputSchema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number' } } },
     },
     {
@@ -1719,7 +1797,7 @@ async function startServer() {
     },
     {
       name: 'omni_frankenstein_run',
-      description: 'Запуск любого из 25 Frankenstein-движков (20/20 патчей + 5 бонусных, включая openresearch и allsports) или 6 цепочек-пайплайнов.',
+      description: 'Запуск любого из 28 Frankenstein-движков (20/20 патчей + 8 бонусных, включая openresearch, allsports, p2p-acp-bridge, task-subrouter-cap) или 8 цепочек-пайплайнов.',
       inputSchema: { type: 'object', properties: { subcommand: { type: 'string' }, input: { type: 'string' }, args: { type: 'array', items: { type: 'string' } } }, required: ['subcommand'] },
     },
     {
@@ -1876,6 +1954,105 @@ async function startServer() {
       name: 'omni_exec_guarded',
       description: 'Выполнение shell-команды через DCG Guard с реальным stdout/stderr и exitCode.',
       inputSchema: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] },
+    },
+    {
+      name: 'omni_route_select',
+      description: 'Скоринг и выбор оптимального LLM-маршрута через OmniRoute Virtual Combos с учётом 429 Circuit Breaker и PrivacyGate.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          combo: { type: 'string' },
+          strategy: { type: 'string' },
+        },
+      },
+    },
+    {
+      name: 'omni_route_status',
+      description: 'Состояние 429 Circuit Breaker по всем LLM-провайдерам, EWMA латентность и последние логи маршрутизации OmniRoute.',
+      inputSchema: { type: 'object', properties: {} },
+    },
+    {
+      name: 'omni_route_frankenstein',
+      description: 'Полный план Франкенштейн-маршрутизации: OmniRoute × OmniSwitch 5h/7d × RTK-сжатие × RoadShield Sticky IP × D2-граф.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          combo: { type: 'string' },
+          strategy: { type: 'string' },
+          promptText: { type: 'string' },
+        },
+      },
+    },
+    {
+      name: 'omni_worktree_create',
+      description: 'Создать изолированный Git worktree (.omni/worktrees/<slug>) с копированием .worktreeinclude (без секретов).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          slug: { type: 'string' },
+          branchName: { type: 'string' },
+          autoInitGitIfMissing: { type: 'boolean' },
+        },
+      },
+    },
+    {
+      name: 'omni_worktree_diff',
+      description: 'Получить git status и unified diff изолированного worktree агента.',
+      inputSchema: {
+        type: 'object',
+        properties: { slug: { type: 'string' } },
+        required: ['slug'],
+      },
+    },
+    {
+      name: 'omni_worktree_merge',
+      description: 'Выполнить merge --no-ff изолированной ветки worktree в основной репозиторий.',
+      inputSchema: {
+        type: 'object',
+        properties: { slug: { type: 'string' }, commitMessage: { type: 'string' } },
+        required: ['slug'],
+      },
+    },
+    {
+      name: 'omni_p2p_handoff',
+      description: 'Отправить асинхронный P2P Multi-Agent Handoff между сессиями (Claude ↔ Codex ↔ Antigravity) с Loop Guard (maxHops).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          fromSessionId: { type: 'string' },
+          toSessionId: { type: 'string' },
+          prompt: { type: 'string' },
+          maxHops: { type: 'number' },
+          autoExecute: { type: 'boolean' },
+        },
+        required: ['fromSessionId', 'toSessionId', 'prompt'],
+      },
+    },
+    {
+      name: 'omni_acp_dispatch',
+      description: 'Диспетчер Agent Client Protocol JSON-RPC 2.0 (initialize, session/list, session/new, session/prompt, session/cancel).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          method: { type: 'string' },
+          params: { type: 'object' },
+        },
+        required: ['method'],
+      },
+    },
+    {
+      name: 'omni_task_subroute',
+      description: 'Классификатор задачи (thinking / codeEdit / background / webSearch / longContext) с контролем бюджетного лимита ($).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          prompt: { type: 'string' },
+          executionMode: { type: 'string' },
+          spendCapUsd: { type: 'number' },
+          sessionSpendUsd: { type: 'number' },
+        },
+        required: ['prompt'],
+      },
     },
   ];
 
@@ -2214,6 +2391,140 @@ async function startServer() {
         lastGcReport: state.lastGcReport,
       };
     }
+    if (t === 'omni_route_select' || serverHint === 'omni-route-mcp') {
+      const scored = scoreOmniRouteCandidates({
+        omniState: state.omniRoute,
+        providers: state.llmProviders,
+        models: state.llmModels,
+        requestedModel: String(args.combo ?? state.omniRoute.config.defaultCombo),
+        privacyScope: state.privacyScope,
+        strategy: typeof args.strategy === 'string' ? (args.strategy as OmniRouteStrategy) : undefined,
+      });
+      return {
+        routedVia: 'omniroute-scorer',
+        combo: scored.combo.alias,
+        strategy: scored.strategy,
+        candidates: scored.candidates,
+      };
+    }
+    if (t === 'omni_route_status') {
+      return {
+        routedVia: 'omniroute-circuit-breakers',
+        config: state.omniRoute.config,
+        combos: state.omniRoute.combos,
+        breakers: state.omniRoute.breakers,
+        recentLogs: state.omniRoute.recentLogs.slice(0, 10),
+      };
+    }
+    if (t === 'omni_route_frankenstein') {
+      const plan = runOmniRouteFrankensteinPlan({
+        omniState: state.omniRoute,
+        providers: state.llmProviders,
+        models: state.llmModels,
+        accounts: state.accounts,
+        requestedCombo: String(args.combo ?? state.omniRoute.config.defaultCombo),
+        privacyScope: state.privacyScope,
+        strategy: typeof args.strategy === 'string' ? (args.strategy as OmniRouteStrategy) : undefined,
+        sampleMessages: [
+          {
+            role: 'user',
+            content: typeof args.promptText === 'string' ? args.promptText : 'Проверка OmniRoute Франкенштейн-роутинга',
+          },
+        ],
+      });
+      return { routedVia: 'omniroute-frankenstein', plan };
+    }
+    if (t === 'omni_worktree_create' || serverHint === 'omni-worktree-mcp') {
+      return await createAgentWorktree({
+        workspaceRoot: WORKSPACE_ROOT,
+        slug: typeof args.slug === 'string' ? args.slug : undefined,
+        branchName: typeof args.branchName === 'string' ? args.branchName : undefined,
+        autoInitGitIfMissing: Boolean(args.autoInitGitIfMissing),
+      });
+    }
+    if (t === 'omni_worktree_diff') {
+      return await getWorktreeDiff(WORKSPACE_ROOT, String(args.slug ?? ''));
+    }
+    if (t === 'omni_worktree_merge') {
+      return await mergeAgentWorktree({
+        workspaceRoot: WORKSPACE_ROOT,
+        slug: String(args.slug ?? ''),
+        commitMessage: typeof args.commitMessage === 'string' ? args.commitMessage : undefined,
+      });
+    }
+    if (t === 'omni_task_subroute') {
+      return resolveTaskSubRoute({
+        prompt: String(args.prompt ?? 'Оптимизируй код'),
+        executionMode: typeof args.executionMode === 'string' ? args.executionMode : 'agent',
+        sessionSpendUsd: Number(args.sessionSpendUsd ?? 0),
+        spendCapUsd: typeof args.spendCapUsd === 'number' ? args.spendCapUsd : undefined,
+        omniState: state.omniRoute,
+        providers: state.llmProviders,
+        models: state.llmModels,
+        privacyScope: state.privacyScope,
+      });
+    }
+    if (t === 'omni_p2p_handoff' || serverHint === 'omni-acp-p2p-mcp') {
+      const sessions = remoteBridgeRef?.bridgeState.sessions ?? [];
+      const fromId = String(args.fromSessionId ?? sessions[0]?.id ?? 'sess-main');
+      const toId = String(args.toSessionId ?? sessions[1]?.id ?? sessions[0]?.id ?? 'sess-secondary');
+      const fromSess = sessions.find((s) => s.id === fromId);
+      const toSess = sessions.find((s) => s.id === toId);
+      const prompt = String(args.prompt ?? 'Проверь изменения и дай заключение.');
+      const res = recordP2PHandoff({
+        workspaceRoot: WORKSPACE_ROOT,
+        fromSessionId: fromId,
+        fromCoder: fromSess?.coder || 'claude_code',
+        toSessionId: toId,
+        toCoder: toSess?.coder || 'codex',
+        prompt,
+        maxHops: typeof args.maxHops === 'number' ? args.maxHops : 4,
+      });
+      if (!res.message.loopBlocked && args.autoExecute && remoteBridgeRef && toSess) {
+        const execOut = await remoteBridgeRef.executeRemoteSessionPrompt({
+          sessionId: toSess.id,
+          prompt: `[P2P Handoff от ${fromSess?.coder || fromId}] ${prompt}`,
+          deviceName: `P2P Bridge (${fromSess?.coder || fromId})`,
+        });
+        res.message.status = 'executed';
+        res.message.replyExcerpt = execOut.message?.content.slice(0, 600);
+      }
+      return res;
+    }
+    if (t === 'omni_acp_dispatch') {
+      const sessions = remoteBridgeRef?.bridgeState.sessions ?? [];
+      const method = String(args.method ?? 'initialize');
+      const rpcParams = (args.params && typeof args.params === 'object' ? args.params : {}) as Record<string, unknown>;
+      return await handleAcpJsonRpc(
+        { jsonrpc: '2.0', id: 1, method, params: rpcParams },
+        {
+          listSessions: () =>
+            sessions.map((s) => ({
+              id: s.id,
+              title: s.title,
+              coder: s.coder,
+              model: s.model,
+              status: s.status,
+              workspaceDir: s.workspaceDir,
+              updatedAt: s.updatedAt,
+            })),
+          createSession: (opts) => {
+            if (!remoteBridgeRef) {
+              throw new Error('RemoteBridge ещё не инициализирован');
+            }
+            const created = remoteBridgeRef.createAcpSession(opts);
+            return created;
+          },
+          promptSession: async (opts) => {
+            if (!remoteBridgeRef) {
+              throw new Error('RemoteBridge ещё не инициализирован');
+            }
+            return await remoteBridgeRef.promptAcpSession(opts);
+          },
+          cancelSession: (sid) => (remoteBridgeRef ? remoteBridgeRef.cancelAcpSession(sid) : false),
+        },
+      );
+    }
     if (domain === 10 || serverHint?.includes('ctx') || serverHint?.includes('econ')) {
       return contextEconomy.discoverTools(allMcps, String(args.query ?? ''), 8);
     }
@@ -2423,12 +2734,83 @@ async function startServer() {
     }
   });
 
-  // External Streamable HTTP MCP Client Hub (connect ANY real external MCP server!)
+  // External Streamable HTTP & Local stdio MCP Client Hub (connect ANY real external MCP server!)
   app.post('/api/mcp/external/register', async (req, res) => {
     const rawName = String(req.body?.name ?? '').trim();
+    const transport = req.body?.transport === 'stdio' ? 'stdio' : 'streamable-http';
     const rawUrl = String(req.body?.endpointUrl ?? req.body?.url ?? '').trim();
+    const rawCommand = String(req.body?.command ?? '').trim();
+    const rawArgs: string[] = Array.isArray(req.body?.args)
+      ? req.body.args.map(String).filter((a: string) => a.length > 0)
+      : typeof req.body?.args === 'string'
+        ? req.body.args.trim().split(/\s+/).filter(Boolean)
+        : [];
+    const rawCwd = typeof req.body?.cwd === 'string' && req.body.cwd.trim() ? req.body.cwd.trim() : undefined;
     const authEnvKey = String(req.body?.authEnvKey ?? '').trim() || undefined;
     const domainId = Number(req.body?.domainId ?? 6);
+
+    if (transport === 'stdio') {
+      let validated;
+      let resolvedCwd = WORKSPACE_ROOT;
+      try {
+        validated = validateStdioMcpCommand(rawCommand, rawArgs);
+        if (rawCwd) {
+          resolvedCwd = resolveSafeWorkspacePath(WORKSPACE_ROOT, rawCwd).abs;
+        }
+      } catch (err) {
+        res.status(400).json({ error: (err as Error).message });
+        return;
+      }
+
+      const probe = await probeStdioMcpServer({
+        command: validated.command,
+        args: validated.args,
+        cwd: resolvedCwd,
+        authEnvKey,
+      });
+      const safeSlug =
+        (rawName || probe.serverInfo?.name || path.basename(validated.command))
+          .toLowerCase()
+          .replace(/[^a-z0-9-]+/g, '-')
+          .replace(/^-|-$/g, '')
+          .slice(0, 32) || 'stdio-mcp';
+      const id = `ext-${safeSlug}-${crypto.randomBytes(2).toString('hex')}`;
+      const entry: McpServerDefinition = {
+        id,
+        domainId: Number.isFinite(domainId) && domainId >= 1 && domainId <= 10 ? domainId : 6,
+        domainName: 'Внешние MCP (Local stdio)',
+        contour: 1,
+        stack: 'Local stdio MCP (DCG)',
+        capabilities: probe.ok
+          ? `Подключён stdio ${probe.serverInfo?.name || rawName || validated.command} (${probe.tools.length} инструментов, ${probe.latencyMs} мс)`
+          : `Local stdio MCP ${validated.command} (ошибка handshake: ${probe.error})`,
+        tools: probe.tools.map((t) => t.name),
+        transport: 'stdio',
+        endpointUrl: validated.displayLabel,
+        command: validated.command,
+        args: validated.args,
+        cwd: rawCwd,
+        authEnvKey,
+        isExternal: true,
+        lastProbeOk: probe.ok,
+        lastProbeAt: new Date().toISOString(),
+        lastLatencyMs: probe.latencyMs,
+        lastProbeError: probe.error,
+        protocolVersion: probe.protocolVersion,
+      };
+      state.customMcps = [entry, ...(state.customMcps ?? [])];
+      saveState(state);
+      broadcastFleetEvent({
+        level: probe.ok ? 'ok' : 'warn',
+        step: 'external-mcp-stdio',
+        message: probe.ok
+          ? `Подключён stdio MCP «${entry.id}» (${probe.tools.length} инструментов, ${probe.latencyMs} мс)`
+          : `Добавлен stdio MCP «${entry.id}», ошибка handshake: ${probe.error}`,
+      });
+      res.json({ ok: true, server: entry, probe, customMcps: state.customMcps });
+      return;
+    }
+
     if (!rawUrl) {
       res.status(400).json({ error: 'Укажите URL внешнего Streamable HTTP MCP-сервера' });
       return;
@@ -2488,6 +2870,29 @@ async function startServer() {
     const rawUrl = String(req.body?.endpointUrl ?? req.body?.url ?? '').trim();
     const authEnvKey = String(req.body?.authEnvKey ?? '').trim() || undefined;
     const found = serverId ? (state.customMcps ?? []).find((m) => m.id === serverId) : undefined;
+
+    if (found?.transport === 'stdio' && found.command) {
+      const safeCwd = found.cwd ? resolveSafeWorkspacePath(WORKSPACE_ROOT, found.cwd).abs : WORKSPACE_ROOT;
+      const probe = await probeStdioMcpServer({
+        command: found.command,
+        args: found.args ?? [],
+        cwd: safeCwd,
+        authEnvKey: found.authEnvKey || authEnvKey,
+      });
+      found.lastProbeOk = probe.ok;
+      found.lastProbeAt = new Date().toISOString();
+      found.lastLatencyMs = probe.latencyMs;
+      found.lastProbeError = probe.error;
+      found.protocolVersion = probe.protocolVersion;
+      if (probe.ok) {
+        found.tools = probe.tools.map((t) => t.name);
+        found.capabilities = `Подключён stdio ${probe.serverInfo?.name || found.id} (${probe.tools.length} инструментов, ${probe.latencyMs} мс)`;
+      }
+      saveState(state);
+      res.json({ ok: probe.ok, probe, server: found });
+      return;
+    }
+
     const targetUrl = found?.endpointUrl || rawUrl;
     if (!targetUrl) {
       res.status(400).json({ error: 'Укажите serverId или endpointUrl' });
@@ -2518,6 +2923,20 @@ async function startServer() {
     const toolName = String(req.body?.toolName ?? '').trim();
     const toolArgs = (req.body?.args ?? {}) as Record<string, unknown>;
     const found = (state.customMcps ?? []).find((m) => m.id === serverId);
+
+    if (found?.transport === 'stdio' && found.command && toolName) {
+      const safeCwd = found.cwd ? resolveSafeWorkspacePath(WORKSPACE_ROOT, found.cwd).abs : WORKSPACE_ROOT;
+      const result = await callStdioMcpTool({
+        command: found.command,
+        args: found.args ?? [],
+        cwd: safeCwd,
+        toolName,
+        toolArgs,
+      });
+      res.status(result.ok ? 200 : 502).json(result);
+      return;
+    }
+
     const targetUrl = found?.endpointUrl || String(req.body?.endpointUrl ?? '').trim();
     if (!targetUrl || !toolName) {
       res.status(400).json({ error: 'Передайте serverId (или endpointUrl) и toolName' });
@@ -2681,6 +3100,74 @@ async function startServer() {
         message: `Навык ${saved.skillId} обновлён на диске (${saved.skillMdBytes} Б · BLAKE3 ${saved.blake3.slice(0, 12)})`,
       });
       res.json(saved);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // SSRF-safe GitHub / HTTPS SKILL.md Importer (with Airgap Markdown fallback + secret redaction)
+  app.post('/api/skills/import-url', async (req, res) => {
+    try {
+      const rawUrl = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+      const rawMarkdown = typeof req.body?.rawMarkdown === 'string' ? req.body.rawMarkdown.trim() : '';
+      const requestedSkillId = typeof req.body?.skillId === 'string' ? req.body.skillId.trim() : '';
+      const category = typeof req.body?.category === 'string' ? req.body.category.trim() : undefined;
+
+      let markdownToImport = rawMarkdown;
+      let resolvedSourceUrl: string | null = null;
+      let derivedSkillId = requestedSkillId;
+
+      if (rawUrl) {
+        if (state.privacyScope === 'AIRGAPPED_LOCAL_ONLY') {
+          res.status(403).json({
+            error: 'В режиме AIRGAPPED_LOCAL_ONLY внешняя загрузка URL заблокирована PrivacyGate. Используйте вкладку «Вставить Markdown» для офлайн-импорта.',
+          });
+          return;
+        }
+        const fetched = await fetchSafeSkillMarkdown(rawUrl);
+        markdownToImport = fetched.markdown;
+        resolvedSourceUrl = fetched.normalized.fetchUrl;
+        if (!derivedSkillId) {
+          derivedSkillId = fetched.normalized.suggestedSlug;
+        }
+      }
+
+      if (!markdownToImport) {
+        res.status(400).json({ error: 'Укажите публичный URL SKILL.md или вставьте текст Markdown.' });
+        return;
+      }
+
+      const imported = parseAndMaterializeRemoteSkillMd({
+        workspaceRoot: WORKSPACE_ROOT,
+        rawMarkdown: markdownToImport,
+        skillId: derivedSkillId || undefined,
+        sourceUrl: resolvedSourceUrl,
+        category,
+        existingSkillCount: state.skills.length,
+      });
+
+      const existingIdx = state.skills.findIndex((s) => s.id === imported.skill.id);
+      if (existingIdx >= 0) {
+        state.skills[existingIdx] = {
+          ...imported.skill,
+          index: state.skills[existingIdx].index,
+        };
+      } else {
+        state.skills.push(imported.skill);
+      }
+      saveState(state);
+
+      broadcastFleetEvent({
+        level: 'ok',
+        step: 'skill-url-import',
+        message: `Импортирован навык ${imported.skill.id} (${imported.bytes} Б, очищено секретов: ${imported.redactedSecrets}) · BLAKE3 ${imported.blake3.slice(0, 12)}`,
+      });
+
+      res.json({
+        ...imported,
+        updatedExisting: existingIdx >= 0,
+        totalSkills: state.skills.length,
+      });
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
     }
@@ -3133,11 +3620,17 @@ async function startServer() {
       tier = 'Tier2Frontier',
       roadShieldMode = 'sing-box (VLESS/Reality)',
       secretToken,
+      envKey,
     } = req.body ?? {};
     const cleanLabel = String(label ?? '').trim();
-    const cleanSecret = String(secretToken ?? '').trim();
+    const cleanEnvKey = String(envKey ?? '').trim().toUpperCase().replace(/[^A-Z0-9_]/g, '');
+    const envResolved = cleanEnvKey ? String(process.env[cleanEnvKey] ?? '').trim() : '';
+    const rawSecret = String(secretToken ?? '').trim();
+    const cleanSecret =
+      rawSecret ||
+      (cleanEnvKey ? (envResolved || `env-ref:${cleanEnvKey}:pending`) : '');
     if (!cleanLabel || !cleanSecret) {
-      res.status(400).json({ error: 'Укажите название профиля и API/OAuth-токен для шифрования VaultCore E2EE' });
+      res.status(400).json({ error: 'Укажите название профиля и имя серверной ENV-переменной (или токен для VaultCore E2EE)' });
       return;
     }
     const id = `acc-${Date.now().toString(36)}`;
@@ -3607,7 +4100,6 @@ async function startServer() {
 
   app.post('/api/models/provider/probe', async (req, res) => {
     const providerId = String(req.body?.providerId ?? '');
-    const apiKeyInput = typeof req.body?.apiKey === 'string' ? req.body.apiKey : undefined;
     const autoImport = Boolean(req.body?.autoImport);
     const provider = state.llmProviders.find((p) => p.id === providerId);
     if (!provider) {
@@ -3615,7 +4107,8 @@ async function startServer() {
       return;
     }
     try {
-      const probe = await fetchProviderCatalogAndProbe(provider, state.privacyScope, apiKeyInput);
+      const serverEnvKey = provider.envKey ? String(process.env[provider.envKey] ?? '').trim() : undefined;
+      const probe = await fetchProviderCatalogAndProbe(provider, state.privacyScope, serverEnvKey || undefined);
       provider.lastTestStatus = probe.ok ? 'ok' : 'error';
       provider.lastTestLatencyMs = probe.latencyMs;
       provider.lastTestDetail = probe.ok
@@ -4723,7 +5216,345 @@ async function startServer() {
       '#1E3A5F',
       [],
     );
+    try {
+      fs.mkdirSync(path.dirname(activeDeckPath), { recursive: true });
+      fs.writeFileSync(activeDeckPath, JSON.stringify({ deck: defaultDeck, updatedAt: new Date().toISOString() }, null, 2), 'utf-8');
+    } catch {
+      // ignore disk write errors
+    }
     res.json({ deck: defaultDeck, updatedAt: new Date().toISOString() });
+  });
+
+  // 11b. OmniRoute Universal AI Gateway & Frankenstein Super-Router (/api/omniroute/*)
+  app.get('/api/omniroute/status', (_req, res) => {
+    const candidates = scoreOmniRouteCandidates({
+      omniState: state.omniRoute,
+      providers: state.llmProviders,
+      models: state.llmModels,
+      requestedModel: state.omniRoute.config.defaultCombo,
+      privacyScope: state.privacyScope,
+    }).candidates;
+    res.json({
+      ok: true,
+      omniRoute: state.omniRoute,
+      candidates,
+      privacyScope: state.privacyScope,
+    });
+  });
+
+  app.post('/api/omniroute/config', async (req, res) => {
+    const {
+      enabled,
+      defaultCombo,
+      strategy,
+      externalGatewayUrl,
+      preferExternalDaemon,
+      rtkPreCompress,
+      maxFallbackAttempts,
+      action,
+      providerId,
+    } = req.body ?? {};
+
+    if (typeof enabled === 'boolean') state.omniRoute.config.enabled = enabled;
+    if (typeof preferExternalDaemon === 'boolean') state.omniRoute.config.preferExternalDaemon = preferExternalDaemon;
+    if (typeof rtkPreCompress === 'boolean') state.omniRoute.config.rtkPreCompress = rtkPreCompress;
+    if (typeof defaultCombo === 'string' && defaultCombo.trim()) {
+      state.omniRoute.config.defaultCombo = defaultCombo.trim();
+    }
+    if (
+      typeof strategy === 'string' &&
+      ['auto', 'cost_first', 'latency_first', 'local_first', 'balanced'].includes(strategy)
+    ) {
+      state.omniRoute.config.strategy = strategy as OmniRouteStrategy;
+    }
+    if (typeof maxFallbackAttempts === 'number' && Number.isFinite(maxFallbackAttempts)) {
+      state.omniRoute.config.maxFallbackAttempts = Math.min(8, Math.max(1, Math.round(maxFallbackAttempts)));
+    }
+    if (typeof externalGatewayUrl === 'string' && externalGatewayUrl.trim()) {
+      const check = isSafeOmniRouteExternalUrl(externalGatewayUrl.trim());
+      if (!check.ok) {
+        res.status(400).json({ error: check.reason || 'Недопустимый URL шлюза OmniRoute' });
+        return;
+      }
+      state.omniRoute.config.externalGatewayUrl = check.normalized;
+    }
+
+    let probeResult: Awaited<ReturnType<typeof probeExternalOmniRouteDaemon>> | null = null;
+    if (action === 'reset_all') {
+      resetOmniRouteCircuit(state.omniRoute, 'all');
+    } else if (action === 'reset_provider' && typeof providerId === 'string' && providerId) {
+      resetOmniRouteCircuit(state.omniRoute, providerId);
+    } else if (action === 'trip_provider' && typeof providerId === 'string' && providerId) {
+      tripOmniRouteCircuit(state.omniRoute, providerId, 'Manual 429 Circuit Trip via UI');
+    } else if (action === 'probe_external') {
+      probeResult = await probeExternalOmniRouteDaemon(state.omniRoute.config.externalGatewayUrl);
+    }
+
+    try {
+      writeOmniRouteArtifacts(WORKSPACE_ROOT, state.omniRoute);
+    } catch {
+      // non-fatal
+    }
+    saveState(state);
+    const candidates = scoreOmniRouteCandidates({
+      omniState: state.omniRoute,
+      providers: state.llmProviders,
+      models: state.llmModels,
+      requestedModel: state.omniRoute.config.defaultCombo,
+      privacyScope: state.privacyScope,
+    }).candidates;
+    res.json({
+      ok: true,
+      omniRoute: state.omniRoute,
+      candidates,
+      probeResult,
+    });
+  });
+
+  app.post('/api/omniroute/simulate-route', async (req, res) => {
+    const combo = String(req.body?.combo || state.omniRoute.config.defaultCombo);
+    const strategy = typeof req.body?.strategy === 'string' ? (req.body.strategy as OmniRouteStrategy) : undefined;
+    const promptText = typeof req.body?.promptText === 'string' ? req.body.promptText : 'Оптимизируй маршрут с 429 failover и RTK-сжатием';
+    const plan = runOmniRouteFrankensteinPlan({
+      omniState: state.omniRoute,
+      providers: state.llmProviders,
+      models: state.llmModels,
+      accounts: state.accounts,
+      requestedCombo: combo,
+      privacyScope: state.privacyScope,
+      strategy,
+      sampleMessages: [{ role: 'user', content: promptText }],
+    });
+    const d2 = await runLiveD2Render(WORKSPACE_ROOT, plan.d2GraphSource);
+    res.json({
+      ok: true,
+      plan,
+      svg: d2.svg,
+    });
+  });
+
+  app.post('/api/omniroute/chat-test', async (req, res) => {
+    const requestedModel = String(req.body?.model || state.omniRoute.config.defaultCombo);
+    const prompt = String(req.body?.prompt || 'Проверь маршрутизацию OmniRoute и выведи статус активного кандидата.');
+    const dryRunOnly = req.body?.dryRunOnly !== false;
+    const simulateFirst429 = Boolean(req.body?.simulateFirst429);
+    const messages: OmniRouteChatMessage[] = [
+      { role: 'system', content: 'You are OmniAgents OS OmniRoute Universal Gateway.' },
+      { role: 'user', content: prompt },
+    ];
+    const result = await executeOmniRouteChatCompletion({
+      omniState: state.omniRoute,
+      providers: state.llmProviders,
+      models: state.llmModels,
+      accounts: state.accounts,
+      requestedModel,
+      messages,
+      privacyScope: state.privacyScope,
+      dryRunOnly,
+      simulateFirst429,
+    });
+    saveState(state);
+    const candidates = scoreOmniRouteCandidates({
+      omniState: state.omniRoute,
+      providers: state.llmProviders,
+      models: state.llmModels,
+      requestedModel,
+      privacyScope: state.privacyScope,
+    }).candidates;
+    res.status(result.ok ? 200 : result.httpStatus).json({
+      ...result,
+      omniRoute: state.omniRoute,
+      candidates,
+    });
+  });
+
+  app.get('/api/omniroute/v1/models', (_req, res) => {
+    const comboEntries = state.omniRoute.combos.map((c) => ({
+      id: c.id,
+      object: 'model',
+      created: 1735689600,
+      owned_by: 'omniroute-virtual-combo',
+      strategy: c.strategy,
+      description: c.description,
+    }));
+    const modelEntries = state.llmModels
+      .filter((m) => m.enabled && m.providerId !== 'prov-omniroute')
+      .map((m) => ({
+        id: m.modelId,
+        object: 'model',
+        created: 1735689600,
+        owned_by: m.providerId,
+      }));
+    res.json({
+      object: 'list',
+      data: [...comboEntries, ...modelEntries],
+    });
+  });
+
+  app.post('/api/omniroute/v1/chat/completions', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      model?: string;
+      messages?: OmniRouteChatMessage[];
+      temperature?: number;
+      max_tokens?: number;
+      dryRunOnly?: boolean;
+      simulateFirst429?: boolean;
+    };
+    const requestedModel = String(body.model || state.omniRoute.config.defaultCombo);
+    const messages = Array.isArray(body.messages) && body.messages.length > 0
+      ? body.messages
+      : [{ role: 'user' as const, content: 'Hello from OmniRoute OpenAI Gateway' }];
+
+    const result = await executeOmniRouteChatCompletion({
+      omniState: state.omniRoute,
+      providers: state.llmProviders,
+      models: state.llmModels,
+      accounts: state.accounts,
+      requestedModel,
+      messages,
+      temperature: body.temperature,
+      maxTokens: body.max_tokens,
+      privacyScope: state.privacyScope,
+      dryRunOnly: Boolean(body.dryRunOnly),
+      simulateFirst429: Boolean(body.simulateFirst429),
+    });
+    saveState(state);
+    res.status(result.httpStatus).json(result.completion);
+  });
+
+  // Task-Aware Sub-Router Preview & Spend Cap Check (musistudio/claude-code-router pattern)
+  app.post('/api/omniroute/subroute', (req, res) => {
+    const resolution = resolveTaskSubRoute({
+      prompt: String(req.body?.prompt || ''),
+      executionMode: typeof req.body?.executionMode === 'string' ? req.body.executionMode : 'agent',
+      contextTokens: Number(req.body?.contextTokens ?? 0),
+      sessionSpendUsd: Number(req.body?.sessionSpendUsd ?? 0),
+      spendCapUsd: typeof req.body?.spendCapUsd === 'number' ? req.body.spendCapUsd : undefined,
+      omniState: state.omniRoute,
+      providers: state.llmProviders,
+      models: state.llmModels,
+      privacyScope: state.privacyScope,
+    });
+    res.json({ ok: true, resolution });
+  });
+
+  // OmniRoute Multi-Combo Arena Benchmark (compares all virtual combos side-by-side)
+  app.post('/api/omniroute/benchmark', (req, res) => {
+    const prompt = String(req.body?.prompt || 'Оптимизируй архитектуру микросервиса, проверь тесты и SQL-миграции');
+    const benchmark = runOmniRouteComboBenchmark({
+      omniState: state.omniRoute,
+      providers: state.llmProviders,
+      models: state.llmModels,
+      privacyScope: state.privacyScope,
+      prompt,
+    });
+    res.json({ ok: true, benchmark });
+  });
+
+  // Anthropic Messages API Gateway (for Claude Code CLI via ANTHROPIC_BASE_URL=/api/omniroute)
+  app.post('/api/omniroute/v1/messages', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      model?: string;
+      system?: string | Array<{ type?: string; text?: string }>;
+      messages?: Array<{
+        role?: string;
+        content?: string | Array<{ type?: string; text?: string }>;
+      }>;
+      max_tokens?: number;
+      temperature?: number;
+      dryRunOnly?: boolean;
+      spendCapUsd?: number;
+      sessionSpendUsd?: number;
+    };
+
+    const flattenContent = (val: unknown): string => {
+      if (typeof val === 'string') return val;
+      if (Array.isArray(val)) {
+        return val
+          .map((part) => {
+            if (typeof part === 'string') return part;
+            if (part && typeof part === 'object' && 'text' in part) return String((part as { text?: string }).text ?? '');
+            return '';
+          })
+          .filter(Boolean)
+          .join('\n');
+      }
+      return '';
+    };
+
+    const sysText = flattenContent(body.system);
+    const converted: OmniRouteChatMessage[] = [];
+    if (sysText.trim()) converted.push({ role: 'system', content: sysText.trim() });
+    for (const m of body.messages ?? []) {
+      const text = flattenContent(m.content);
+      if (!text.trim()) continue;
+      converted.push({
+        role: m.role === 'assistant' ? 'assistant' : 'user',
+        content: text,
+      });
+    }
+    if (converted.length === 0) {
+      converted.push({ role: 'user', content: 'Hello from OmniRoute Anthropic Gateway' });
+    }
+
+    const lastUserPrompt = [...converted].reverse().find((m) => m.role === 'user')?.content || '';
+    const subRoute = resolveTaskSubRoute({
+      prompt: lastUserPrompt,
+      executionMode: 'agent',
+      sessionSpendUsd: Number(body.sessionSpendUsd ?? 0),
+      spendCapUsd: typeof body.spendCapUsd === 'number' ? body.spendCapUsd : undefined,
+      omniState: state.omniRoute,
+      providers: state.llmProviders,
+      models: state.llmModels,
+      privacyScope: state.privacyScope,
+    });
+
+    const requestedModel =
+      !body.model || body.model === 'auto' || body.model === 'omniroute/auto'
+        ? subRoute.recommendedCombo
+        : String(body.model);
+
+    const result = await executeOmniRouteChatCompletion({
+      omniState: state.omniRoute,
+      providers: state.llmProviders,
+      models: state.llmModels,
+      accounts: state.accounts,
+      requestedModel,
+      messages: converted,
+      temperature: body.temperature,
+      maxTokens: body.max_tokens ?? 1600,
+      privacyScope: state.privacyScope,
+      dryRunOnly: Boolean(body.dryRunOnly),
+    });
+    saveState(state);
+
+    const comp = (result.completion ?? {}) as {
+      model?: string;
+      choices?: Array<{ message?: { content?: string } }>;
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
+      error?: { message?: string };
+    };
+    const replyText = comp.choices?.[0]?.message?.content || comp.error?.message || '';
+    res.status(result.httpStatus).json({
+      id: `msg_omni_${crypto.randomBytes(6).toString('hex')}`,
+      type: 'message',
+      role: 'assistant',
+      model: comp.model || result.routeLog.selectedModelId || requestedModel,
+      content: [{ type: 'text', text: replyText }],
+      stop_reason: result.ok ? 'end_turn' : 'error',
+      stop_sequence: null,
+      usage: {
+        input_tokens: comp.usage?.prompt_tokens ?? subRoute.estimatedPromptTokens,
+        output_tokens: comp.usage?.completion_tokens ?? Math.max(1, Math.ceil(replyText.length / 4)),
+      },
+      omniroute_meta: {
+        taskType: subRoute.taskType,
+        recommendedCombo: subRoute.recommendedCombo,
+        providerUsed: result.routeLog.selectedProviderId,
+        failoverCount: result.routeLog.attempts?.length ?? 1,
+        downgradedForCap: subRoute.downgradedForCap,
+      },
+    });
   });
 
   app.post('/api/slides/live-edit', (req, res) => {
@@ -5697,7 +6528,7 @@ async function startServer() {
   const httpServer = http.createServer(app);
 
   // 16. Real Bidirectional Remote Agent Control Bridge (/ws/remote + /api/remote/*)
-  attachRemoteBridgeServer(app, httpServer, {
+  remoteBridgeRef = attachRemoteBridgeServer(app, httpServer, {
     workspaceRoot: WORKSPACE_ROOT,
     getAppState: () => ({
       privacyScope: state.privacyScope,
@@ -5711,6 +6542,7 @@ async function startServer() {
       llmModels: state.llmModels,
       slashCommands: state.slashCommands,
     }),
+    getOmniRouteState: () => state.omniRoute,
     saveAppState: () => saveState(state),
     broadcastFleetEvent,
     decideApproval: (id, decision) => {

@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "omniagents": {
+      "url": "http://localhost:3000/api/mcp/rpc"
+    }
+  },
+  "omniroute": {
+    "openaiBaseUrl": "http://localhost:3000/api/omniroute/v1",
+    "model": "omniroute/auto"
+  }
+}
