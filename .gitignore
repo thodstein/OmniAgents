@@ -7,10 +7,6 @@ coverage/
 .env*
 !.env.example
 target/
-.omni/donors/bin/
-.omni/tmp/
-sidecar/**/.venv/
-__pycache__/
-*.pyc
+.omni/
 .playwright-cli/
 

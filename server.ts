@@ -62,6 +62,22 @@ import {
   saveSkillFilesToDisk,
 } from './src/engine/workspace_inspector';
 import { attachRemoteBridgeServer } from './server/remoteBridgeServer';
+import {
+  callRemoteMcpTool,
+  probeRemoteMcpServer,
+  validateExternalMcpUrl,
+} from './src/engine/mcp_client';
+import {
+  createIdeFile,
+  getIdeGitDiff,
+  getIdeGitStatus,
+  readIdeFile,
+  runIdeCommand,
+  runWorkspaceTests,
+  runWorkspaceTypecheck,
+  saveIdeFileWithBackup,
+} from './src/engine/ide_workbench';
+import { applySurgicalEdit } from './src/engine/agent_edit_helpers';
 
 const execFileAsync = promisify(execFile);
 
@@ -1786,6 +1802,81 @@ async function startServer() {
       description: 'Анализ и квантизация 3D-ассетов glTF 2.0 / .glb с построением 6-ракурсной сетки.',
       inputSchema: { type: 'object', properties: { preset: { type: 'string' } } },
     },
+    {
+      name: 'omni_workspace_edit',
+      description: 'Безопасная точечная замена (search/replace) в файле проекта с CAS BLAKE3-бэкапом и unified diff.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          path: { type: 'string' },
+          oldText: { type: 'string' },
+          newText: { type: 'string' },
+          dryRun: { type: 'boolean' },
+        },
+        required: ['path', 'oldText', 'newText'],
+      },
+    },
+    {
+      name: 'omni_workspace_write',
+      description: 'Создание нового или обновление существующего файла проекта внутри рабочей директории с CAS-бэкапом.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          path: { type: 'string' },
+          content: { type: 'string' },
+          overwrite: { type: 'boolean' },
+        },
+        required: ['path', 'content'],
+      },
+    },
+    {
+      name: 'omni_git_status',
+      description: 'Живой статус Git: текущая ветка, staged, unstaged и untracked файлы.',
+      inputSchema: { type: 'object', properties: {} },
+    },
+    {
+      name: 'omni_git_diff',
+      description: 'Реальный unified diff рабочей директории или конкретного файла.',
+      inputSchema: { type: 'object', properties: { path: { type: 'string' }, staged: { type: 'boolean' } } },
+    },
+    {
+      name: 'omni_git_log',
+      description: 'История последних коммитов репозитория.',
+      inputSchema: { type: 'object', properties: {} },
+    },
+    {
+      name: 'omni_typecheck',
+      description: 'Реальная проверка типов TypeScript (tsc --noEmit) со списком диагностик.',
+      inputSchema: { type: 'object', properties: {} },
+    },
+    {
+      name: 'omni_run_tests',
+      description: 'Запуск реальных тестов проекта (node:test через tsx).',
+      inputSchema: { type: 'object', properties: { testPath: { type: 'string' } } },
+    },
+    {
+      name: 'omni_skill_route',
+      description: 'Маршрутизация задачи по 52 навыкам SKILL.md и 72+ MCP-серверам (<15 мс).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          intent: { type: 'string' },
+          phase: { type: 'string' },
+          errorOutput: { type: 'string' },
+        },
+        required: ['intent'],
+      },
+    },
+    {
+      name: 'omni_skill_read',
+      description: 'Чтение реального SKILL.md и COMPACT.md с диска по id навыка.',
+      inputSchema: { type: 'object', properties: { skillId: { type: 'string' } }, required: ['skillId'] },
+    },
+    {
+      name: 'omni_exec_guarded',
+      description: 'Выполнение shell-команды через DCG Guard с реальным stdout/stderr и exitCode.',
+      inputSchema: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] },
+    },
   ];
 
   async function executeLiveMcpTool(toolName: string, args: Record<string, unknown>, serverHint?: string) {
@@ -1999,8 +2090,80 @@ async function startServer() {
       const sample = state.donors.slice(0, 4);
       return await checkUpstreamGitHubDonors(sample, state.privacyScope, 4);
     }
-    if (serverHint === 'omni-git-mcp') {
+    if (t === 'omni_workspace_edit') {
+      const rel = String(args.path ?? '').trim();
+      const oldText = String(args.oldText ?? '');
+      const newText = String(args.newText ?? '');
+      const dryRun = Boolean(args.dryRun);
+      const doc = readIdeFile(WORKSPACE_ROOT, rel);
+      const edit = applySurgicalEdit(doc.content, oldText, newText);
+      if (!edit.ok) {
+        throw new Error(edit.error || 'Не удалось применить правку');
+      }
+      const diff = deltaUnifiedDiff(doc.content, edit.content);
+      if (dryRun) {
+        return { ok: true, dryRun: true, path: doc.path, diff: diff.unifiedDiff };
+      }
+      const saved = saveIdeFileWithBackup(WORKSPACE_ROOT, doc.path, edit.content);
+      return { ok: true, dryRun: false, path: saved.path, bytes: saved.bytes, backupId: saved.backupId, blake3: saved.blake3, diff: diff.unifiedDiff };
+    }
+    if (t === 'omni_workspace_write') {
+      const rel = String(args.path ?? '').trim();
+      const content = String(args.content ?? '');
+      const overwrite = Boolean(args.overwrite);
+      try {
+        const existing = readIdeFile(WORKSPACE_ROOT, rel);
+        if (!overwrite) {
+          throw new Error(`Файл ${existing.path} уже существует (передайте overwrite: true для перезаписи)`);
+        }
+        const saved = saveIdeFileWithBackup(WORKSPACE_ROOT, existing.path, content);
+        return { ok: true, action: 'updated', path: saved.path, bytes: saved.bytes, backupId: saved.backupId, blake3: saved.blake3 };
+      } catch (err) {
+        if ((err as Error).message.includes('overwrite: true')) throw err;
+        const created = createIdeFile(WORKSPACE_ROOT, rel, content);
+        return { ok: true, action: 'created', path: created.path, bytes: created.bytes, blake3: created.blake3 };
+      }
+    }
+    if (t === 'omni_git_status') {
+      return await getIdeGitStatus(WORKSPACE_ROOT);
+    }
+    if (t === 'omni_git_diff') {
+      return await getIdeGitDiff(
+        WORKSPACE_ROOT,
+        typeof args.path === 'string' && args.path.trim() ? args.path.trim() : undefined,
+        Boolean(args.staged),
+      );
+    }
+    if (t === 'omni_git_log' || serverHint === 'omni-git-mcp') {
       return await runRealGitHistoryInspect(WORKSPACE_ROOT);
+    }
+    if (t === 'omni_typecheck') {
+      return await runWorkspaceTypecheck(WORKSPACE_ROOT);
+    }
+    if (t === 'omni_run_tests') {
+      return await runWorkspaceTests(
+        WORKSPACE_ROOT,
+        typeof args.testPath === 'string' && args.testPath.trim() ? args.testPath.trim() : undefined,
+      );
+    }
+    if (t === 'omni_skill_route') {
+      return skillRouter.route({
+        repoFiles: ['package.json', 'tsconfig.json', 'server.ts', 'src/App.tsx'],
+        diffFiles: [],
+        intent: String(args.intent ?? ''),
+        phase: (String(args.phase || 'Implement') as LifecyclePhase),
+        errorOutput: String(args.errorOutput ?? ''),
+        tier: 'Tier1Fast',
+      });
+    }
+    if (t === 'omni_skill_read') {
+      const skillId = String(args.skillId ?? '').trim();
+      return readSkillFilesFromDisk(WORKSPACE_ROOT, skillId);
+    }
+    if (t === 'omni_exec_guarded') {
+      const command = String(args.command ?? '').trim();
+      if (!command) throw new Error('Передайте command');
+      return await runIdeCommand(WORKSPACE_ROOT, command);
     }
     if (serverHint === 'omni-qa-mcp' || serverHint === 'omni-test-mcp') {
       return await analyzeAndRunTestImpact(WORKSPACE_ROOT, 'src/engine/core_engine.ts', false);
@@ -2068,24 +2231,67 @@ async function startServer() {
     };
   }
 
-  // Standard MCP JSON-RPC 2.0 endpoint
+  // Standard Streamable HTTP MCP JSON-RPC 2.0 endpoint (compatible with Claude Code, Codex, OpenCode, Cursor, Gemini CLI)
+  app.get('/api/mcp/rpc', (_req, res) => {
+    res.json({
+      ok: true,
+      name: 'omniagents-os-mcp',
+      version: state.appVersion,
+      protocolVersion: '2024-11-05',
+      transport: 'streamable-http',
+      toolsCount: LIVE_MCP_TOOL_DEFS.length,
+      supportedMethods: [
+        'initialize',
+        'notifications/initialized',
+        'ping',
+        'tools/list',
+        'tools/call',
+        'resources/list',
+        'resources/read',
+        'prompts/list',
+        'prompts/get',
+      ],
+    });
+  });
+
+  app.delete('/api/mcp/rpc', (_req, res) => {
+    res.status(204).end();
+  });
+
   app.post('/api/mcp/rpc', async (req, res) => {
     const body = req.body ?? {};
+    const hasId = body.id !== undefined && body.id !== null;
     const rpcId = body.id ?? 1;
     const method = String(body.method ?? '');
     const params = (body.params ?? {}) as Record<string, unknown>;
 
+    // MCP notifications (no id) must return 202 Accepted without JSON-RPC error
+    if (method.startsWith('notifications/') || (!hasId && method === 'initialized')) {
+      res.status(202).end();
+      return;
+    }
+
     try {
       if (method === 'initialize') {
+        const sid = (req.headers['mcp-session-id'] as string) || `omni-mcp-${crypto.randomBytes(8).toString('hex')}`;
+        res.setHeader('Mcp-Session-Id', sid);
         res.json({
           jsonrpc: '2.0',
           id: rpcId,
           result: {
-            protocolVersion: '2024-11-05',
-            capabilities: { tools: { listChanged: true } },
+            protocolVersion: typeof params.protocolVersion === 'string' ? params.protocolVersion : '2024-11-05',
+            capabilities: {
+              tools: { listChanged: true },
+              resources: { subscribe: false, listChanged: false },
+              prompts: { listChanged: false },
+            },
             serverInfo: { name: 'omniagents-os-mcp', version: state.appVersion },
           },
         });
+        return;
+      }
+      if (method === 'ping') {
+        res.json({ jsonrpc: '2.0', id: rpcId, result: {} });
         return;
       }
       if (method === 'tools/list') {
@@ -2111,10 +2317,101 @@ async function startServer() {
         });
         return;
       }
+      if (method === 'resources/list') {
+        const skillResources = state.skills.slice(0, 20).map((sk) => ({
+          uri: `omni://skills/${sk.id}`,
+          name: sk.id,
+          description: sk.title,
+          mimeType: 'text/markdown',
+        }));
+        res.json({
+          jsonrpc: '2.0',
+          id: rpcId,
+          result: {
+            resources: [
+              { uri: 'omni://workspace/package.json', name: 'package.json', description: 'Манифест зависимостей и скриптов проекта', mimeType: 'application/json' },
+              ...skillResources,
+            ],
+          },
+        });
+        return;
+      }
+      if (method === 'resources/read') {
+        const uri = String(params.uri ?? '');
+        if (uri === 'omni://workspace/package.json') {
+          const content = fs.readFileSync(path.join(WORKSPACE_ROOT, 'package.json'), 'utf-8');
+          res.json({
+            jsonrpc: '2.0',
+            id: rpcId,
+            result: { contents: [{ uri, mimeType: 'application/json', text: content }] },
+          });
+          return;
+        }
+        if (uri.startsWith('omni://skills/')) {
+          const skillId = uri.slice('omni://skills/'.length).trim();
+          const data = readSkillFilesFromDisk(WORKSPACE_ROOT, skillId);
+          res.json({
+            jsonrpc: '2.0',
+            id: rpcId,
+            result: { contents: [{ uri, mimeType: 'text/markdown', text: data.skillMdContent }] },
+          });
+          return;
+        }
+        res.status(404).json({
+          jsonrpc: '2.0',
+          id: rpcId,
+          error: { code: -32002, message: `Ресурс не найден: ${uri}` },
+        });
+        return;
+      }
+      if (method === 'prompts/list') {
+        const prompts = (state.slashCommands ?? []).slice(0, 20).map((c) => ({
+          name: c.command.replace(/^\//, ''),
+          description: c.title || c.description || c.command,
+        }));
+        res.json({
+          jsonrpc: '2.0',
+          id: rpcId,
+          result: { prompts },
+        });
+        return;
+      }
+      if (method === 'prompts/get') {
+        const name = String(params.name ?? '').replace(/^\//, '').trim();
+        const found = (state.slashCommands ?? []).find((c) => c.command.replace(/^\//, '') === name);
+        if (!found) {
+          res.status(404).json({
+            jsonrpc: '2.0',
+            id: rpcId,
+            error: { code: -32002, message: `Промпт "${name}" не найден` },
+          });
+          return;
+        }
+        res.json({
+          jsonrpc: '2.0',
+          id: rpcId,
+          result: {
+            description: found.description || found.title || found.command,
+            messages: [
+              {
+                role: 'user',
+                content: {
+                  type: 'text',
+                  text: found.promptTemplate || `${found.command}: ${found.description || found.title}`,
+                },
+              },
+            ],
+          },
+        });
+        return;
+      }
       res.status(400).json({
         jsonrpc: '2.0',
         id: rpcId,
-        error: { code: -32601, message: `Метод JSON-RPC "${method}" не поддерживается. Доступны: initialize, tools/list, tools/call.` },
+        error: {
+          code: -32601,
+          message: `Метод JSON-RPC "${method}" не поддерживается. Доступны: initialize, notifications/initialized, ping, tools/list, tools/call, resources/list, resources/read, prompts/list, prompts/get.`,
+        },
       });
     } catch (err) {
       const msg = (err as Error).message;
@@ -2124,6 +2421,128 @@ async function startServer() {
         error: { code: -32000, message: msg },
       });
     }
+  });
+
+  // External Streamable HTTP MCP Client Hub (connect ANY real external MCP server!)
+  app.post('/api/mcp/external/register', async (req, res) => {
+    const rawName = String(req.body?.name ?? '').trim();
+    const rawUrl = String(req.body?.endpointUrl ?? req.body?.url ?? '').trim();
+    const authEnvKey = String(req.body?.authEnvKey ?? '').trim() || undefined;
+    const domainId = Number(req.body?.domainId ?? 6);
+    if (!rawUrl) {
+      res.status(400).json({ error: 'Укажите URL внешнего Streamable HTTP MCP-сервера' });
+      return;
+    }
+    try {
+      validateExternalMcpUrl(rawUrl, state.privacyScope);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+      return;
+    }
+
+    const probe = await probeRemoteMcpServer({
+      url: rawUrl,
+      privacyScope: state.privacyScope,
+      authEnvKey,
+    });
+    const safeSlug = (rawName || probe.serverInfo?.name || new URL(rawUrl).hostname)
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 32) || 'external-mcp';
+    const id = `ext-${safeSlug}-${crypto.randomBytes(2).toString('hex')}`;
+    const entry: McpServerDefinition = {
+      id,
+      domainId: Number.isFinite(domainId) && domainId >= 1 && domainId <= 10 ? domainId : 6,
+      domainName: 'Внешние MCP (Live HTTP)',
+      contour: 2,
+      stack: 'Streamable HTTP MCP',
+      capabilities: probe.ok
+        ? `Подключён ${probe.serverInfo?.name || rawName || rawUrl} (${probe.tools.length} инструментов, ${probe.latencyMs} мс)`
+        : `Внешний MCP ${rawUrl} (ошибка handshake: ${probe.error})`,
+      tools: probe.tools.map((t) => t.name),
+      transport: 'streamable-http',
+      endpointUrl: rawUrl,
+      authEnvKey,
+      isExternal: true,
+      lastProbeOk: probe.ok,
+      lastProbeAt: new Date().toISOString(),
+      lastLatencyMs: probe.latencyMs,
+      lastProbeError: probe.error,
+      protocolVersion: probe.protocolVersion,
+    };
+    state.customMcps = [entry, ...(state.customMcps ?? []).filter((m) => m.endpointUrl !== rawUrl || m.id !== id)];
+    saveState(state);
+    broadcastFleetEvent({
+      level: probe.ok ? 'ok' : 'warn',
+      step: 'external-mcp',
+      message: probe.ok
+        ? `Подключён внешний MCP «${entry.id}» (${probe.tools.length} инструментов, ${probe.latencyMs} мс)`
+        : `Добавлен внешний MCP «${entry.id}», но handshake вернул ошибку: ${probe.error}`,
+    });
+    res.json({ ok: true, server: entry, probe, customMcps: state.customMcps });
+  });
+
+  app.post('/api/mcp/external/probe', async (req, res) => {
+    const serverId = String(req.body?.serverId ?? '').trim();
+    const rawUrl = String(req.body?.endpointUrl ?? req.body?.url ?? '').trim();
+    const authEnvKey = String(req.body?.authEnvKey ?? '').trim() || undefined;
+    const found = serverId ? (state.customMcps ?? []).find((m) => m.id === serverId) : undefined;
+    const targetUrl = found?.endpointUrl || rawUrl;
+    if (!targetUrl) {
+      res.status(400).json({ error: 'Укажите serverId или endpointUrl' });
+      return;
+    }
+    const probe = await probeRemoteMcpServer({
+      url: targetUrl,
+      privacyScope: state.privacyScope,
+      authEnvKey: found?.authEnvKey || authEnvKey,
+    });
+    if (found) {
+      found.lastProbeOk = probe.ok;
+      found.lastProbeAt = new Date().toISOString();
+      found.lastLatencyMs = probe.latencyMs;
+      found.lastProbeError = probe.error;
+      found.protocolVersion = probe.protocolVersion;
+      if (probe.ok) {
+        found.tools = probe.tools.map((t) => t.name);
+        found.capabilities = `Подключён ${probe.serverInfo?.name || found.id} (${probe.tools.length} инструментов, ${probe.latencyMs} мс)`;
+      }
+      saveState(state);
+    }
+    res.json({ ok: probe.ok, probe, server: found ?? null });
+  });
+
+  app.post('/api/mcp/external/call', async (req, res) => {
+    const serverId = String(req.body?.serverId ?? '').trim();
+    const toolName = String(req.body?.toolName ?? '').trim();
+    const toolArgs = (req.body?.args ?? {}) as Record<string, unknown>;
+    const found = (state.customMcps ?? []).find((m) => m.id === serverId);
+    const targetUrl = found?.endpointUrl || String(req.body?.endpointUrl ?? '').trim();
+    if (!targetUrl || !toolName) {
+      res.status(400).json({ error: 'Передайте serverId (или endpointUrl) и toolName' });
+      return;
+    }
+    const result = await callRemoteMcpTool({
+      url: targetUrl,
+      toolName,
+      args: toolArgs,
+      privacyScope: state.privacyScope,
+      authEnvKey: found?.authEnvKey,
+    });
+    res.status(result.ok ? 200 : 502).json(result);
+  });
+
+  app.delete('/api/mcp/external/:id', (req, res) => {
+    const id = String(req.params.id ?? '').trim();
+    const before = (state.customMcps ?? []).length;
+    state.customMcps = (state.customMcps ?? []).filter((m) => m.id !== id);
+    if (state.customMcps.length === before) {
+      res.status(404).json({ error: `Внешний MCP "${id}" не найден` });
+      return;
+    }
+    saveState(state);
+    res.json({ ok: true, deletedId: id, customMcps: state.customMcps });
   });
 
   app.post('/api/mcp/invoke', async (req, res) => {
@@ -4010,8 +4429,13 @@ async function startServer() {
   });
 
   app.get('/api/distill/download-lora', (req, res) => {
-    const loraId = String(req.query?.id ?? '');
-    const lora = state.loras.find((l) => l.id === loraId) ?? state.loras[0];
+    const loraId = String(req.query?.id ?? '').trim();
+    const filename = String(req.query?.filename ?? '').trim();
+    const lora = loraId
+      ? state.loras.find((l) => l.id === loraId)
+      : filename
+        ? state.loras.find((l) => path.basename(l.filename) === path.basename(filename))
+        : state.loras[0];
     if (!lora) {
       res.status(404).json({ error: 'LoRA-адаптер не найден' });
       return;
@@ -4041,7 +4465,11 @@ async function startServer() {
   });
 
   app.post('/api/distill/activate-lora', (req, res) => {
-    const loraId = String(req.body?.loraId ?? '');
+    const loraId = String(req.body?.loraId ?? '').trim();
+    if (!loraId || !state.loras.some((l) => l.id === loraId)) {
+      res.status(404).json({ error: `LoRA-адаптер "${loraId || '(empty)'}" не найден` });
+      return;
+    }
     for (const l of state.loras) {
       l.active = l.id === loraId;
     }
@@ -5279,6 +5707,9 @@ async function startServer() {
       workers: state.workers as unknown as Array<Record<string, unknown>>,
       approvals: state.approvals,
       accounts: state.accounts,
+      llmProviders: state.llmProviders,
+      llmModels: state.llmModels,
+      slashCommands: state.slashCommands,
     }),
     saveAppState: () => saveState(state),
     broadcastFleetEvent,
@@ -5295,6 +5726,7 @@ async function startServer() {
       return { ok: true, item };
     },
     runSafePty: runSafeMobilePty,
+    executeMcpTool: executeLiveMcpTool,
   });
 
   // Guarantee /api/* NEVER falls through to SPA HTML (prevents Unexpected token '<' JSON errors)

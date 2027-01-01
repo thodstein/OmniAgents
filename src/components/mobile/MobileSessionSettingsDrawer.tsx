@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import {
   Bell,
   BellOff,
+  BookmarkPlus,
+  Download,
   GitFork,
   ListPlus,
   Lock,
@@ -14,9 +16,12 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  ExecutionBackend,
   PermissionPolicy,
   ReasoningEffort,
   RemoteAgentSession,
+  RemoteCoderKind,
+  SessionSlashMacro,
 } from '../../hooks/useRemoteBridge';
 import { MOBILE_MODEL_PRESETS } from '../../engine/mobile_control_helpers';
 
@@ -32,10 +37,21 @@ interface MobileSessionSettingsDrawerProps {
   wakeLockActive: boolean;
   wakeLockSupported: boolean;
   voiceLang: 'ru-RU' | 'en-US';
+  providers?: Array<{ id: string; name: string; format: string; isLocal: boolean; enabled: boolean }>;
+  llmModels?: Array<{ id: string; modelId: string; displayName: string; providerId: string; enabled: boolean }>;
+  daemons?: Array<{ deviceId: string; deviceName: string; daemonCoder?: RemoteCoderKind; daemonCwd?: string }>;
+  skills?: Array<{ id: string; title: string; category: string }>;
+  mcpServers?: Array<{ id: string; domainName: string; stack: string }>;
   onChangeVoiceLang: (lang: 'ru-RU' | 'en-US') => void;
   onClose: () => void;
   onUpdateSession: (patch: {
     model?: string;
+    coder?: RemoteCoderKind;
+    executionBackend?: ExecutionBackend;
+    providerId?: string | null;
+    daemonDeviceId?: string | null;
+    pinnedSkills?: string[];
+    pinnedMcps?: string[];
     reasoningEffort?: ReasoningEffort;
     permissionPolicy?: PermissionPolicy;
     customRules?: string;
@@ -51,6 +67,10 @@ interface MobileSessionSettingsDrawerProps {
   onToggleHaptics: () => void;
   onToggleSound: () => void;
   onToggleWakeLock: () => void;
+  savedMacros: SessionSlashMacro[];
+  onCreateMacro: (command: string, title: string, prompt: string) => Promise<void>;
+  onRemoveMacro: (macroId: string) => Promise<void>;
+  onExportTranscript: () => void;
 }
 
 export const MobileSessionSettingsDrawer: React.FC<MobileSessionSettingsDrawerProps> = ({
@@ -65,6 +85,11 @@ export const MobileSessionSettingsDrawer: React.FC<MobileSessionSettingsDrawerPr
   wakeLockActive,
   wakeLockSupported,
   voiceLang,
+  providers = [],
+  llmModels = [],
+  daemons = [],
+  skills = [],
+  mcpServers = [],
   onChangeVoiceLang,
   onClose,
   onUpdateSession,
@@ -79,10 +104,18 @@ export const MobileSessionSettingsDrawer: React.FC<MobileSessionSettingsDrawerPr
   onToggleHaptics,
   onToggleSound,
   onToggleWakeLock,
+  savedMacros,
+  onCreateMacro,
+  onRemoveMacro,
+  onExportTranscript,
 }) => {
   const [queueDraft, setQueueDraft] = useState('');
   const [rulesDraft, setRulesDraft] = useState('');
   const [rulesLoadedFor, setRulesLoadedFor] = useState<string>('');
+  const [macroCmd, setMacroCmd] = useState('');
+  const [macroPrompt, setMacroPrompt] = useState('');
+  const [macroBusy, setMacroBusy] = useState(false);
+  const [skillFilter, setSkillFilter] = useState('');
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
   if (!open || !session) return null;
@@ -180,33 +213,274 @@ export const MobileSessionSettingsDrawer: React.FC<MobileSessionSettingsDrawerPr
             </div>
           </div>
 
-          {/* Model Preset Switcher */}
-          <div className="space-y-1.5">
-            <div className="text-[11px] font-semibold text-slate-300">Модель сессии</div>
-            <div className="grid grid-cols-1 gap-1.5">
-              {MOBILE_MODEL_PRESETS.map((m) => {
-                const active = session.model === m.id;
-                return (
+          {/* Coder & Execution Backend Binding */}
+          <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-semibold text-slate-300">Кодер / Агент</div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    ['antigravity', 'Antigravity'],
+                    ['claude_code', 'Claude'],
+                    ['codex', 'Codex'],
+                    ['opencode', 'OpenCode'],
+                    ['cursor', 'Cursor'],
+                    ['omnicoder', 'OmniCoder'],
+                  ] as Array<[RemoteCoderKind, string]>
+                ).map(([cId, cLabel]) => (
                   <button
-                    key={m.id}
+                    key={cId}
                     type="button"
                     onClick={async () => {
-                      await onUpdateSession({ model: m.id });
-                      flash(`Модель: ${m.label}`);
+                      await onUpdateSession({ coder: cId });
+                      flash(`Кодер: ${cLabel}`);
                     }}
-                    className={`px-3 py-2 rounded-lg border flex items-center justify-between gap-2 text-left ${
-                      active
-                        ? 'bg-blue-950/50 border-blue-500 text-white'
-                        : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                    className={`min-h-[38px] px-2 py-1.5 rounded-lg border text-[11px] font-medium transition-colors ${
+                      session.coder === cId
+                        ? `${accentBg} border-transparent text-white`
+                        : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
                     }`}
                   >
-                    <span className="truncate font-mono text-[11px]">{m.label}</span>
-                    <span className="text-[10px] font-mono text-slate-400 shrink-0">{m.tag}</span>
+                    {cLabel}
                   </button>
-                );
-              })}
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-semibold text-slate-300">Бэкенд выполнения</div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                {(
+                  [
+                    ['auto', 'Auto'],
+                    ['host_daemon', 'Host CLI'],
+                    ['custom_provider', 'Provider / LLM'],
+                    ['gemini_api', 'Gemini API'],
+                    ['local_pipeline', 'Локальный'],
+                  ] as Array<[ExecutionBackend, string]>
+                ).map(([bId, bLabel]) => {
+                  const cur = session.executionBackend || 'auto';
+                  return (
+                    <button
+                      key={bId}
+                      type="button"
+                      onClick={async () => {
+                        await onUpdateSession({ executionBackend: bId });
+                        flash(`Бэкенд: ${bLabel}`);
+                      }}
+                      className={`min-h-[38px] px-2 py-1.5 rounded-lg border text-[11px] font-mono transition-colors ${
+                        cur === bId
+                          ? 'bg-emerald-600 border-emerald-600 text-white'
+                          : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
+                      }`}
+                    >
+                      {bLabel}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {providers.length > 0 && (
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-slate-300 block">
+                  Провайдер / Endpoint
+                </label>
+                <select
+                  aria-label="Провайдер для мобильной сессии"
+                  value={session.providerId || ''}
+                  onChange={async (e) => {
+                    const pid = e.target.value || null;
+                    const matchedModel = pid
+                      ? llmModels.find((m) => m.enabled && m.providerId === pid)
+                      : undefined;
+                    await onUpdateSession({
+                      providerId: pid,
+                      ...(pid ? { executionBackend: 'custom_provider' as ExecutionBackend } : {}),
+                      ...(matchedModel ? { model: matchedModel.modelId } : {}),
+                    });
+                    flash(pid ? `Провайдер привязан${matchedModel ? ` (${matchedModel.modelId})` : ''}` : 'Провайдер сброшен');
+                  }}
+                  className="w-full min-h-[40px] px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
+                >
+                  <option value="">Автовыбор по модели</option>
+                  {providers.filter((p) => p.enabled).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.isLocal ? 'Local' : p.format})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-slate-300">
+                <span>Host CLI Daemon (ПК)</span>
+                <span className="font-mono text-[10px] text-slate-400">
+                  {daemons.length} онлайн
+                </span>
+              </div>
+              {daemons.length > 0 ? (
+                <select
+                  aria-label="Host CLI демон для мобильной сессии"
+                  value={session.daemonDeviceId || ''}
+                  onChange={async (e) => {
+                    const did = e.target.value || null;
+                    await onUpdateSession({
+                      daemonDeviceId: did,
+                      ...(did ? { executionBackend: 'host_daemon' as ExecutionBackend } : {}),
+                    });
+                    flash(did ? 'CLI-демон привязан' : 'CLI-демон отвязан');
+                  }}
+                  className="w-full min-h-[40px] px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-white"
+                >
+                  <option value="">Без привязки к CLI-демону</option>
+                  {daemons.map((d) => (
+                    <option key={d.deviceId} value={d.deviceId}>
+                      {d.deviceName} ({d.daemonCoder || 'cli'})
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <div className="text-[11px] font-mono text-slate-500">
+                  Нет онлайн-демонов ПК. Запустите daemon.mjs на компьютере или выберите Cloud/Local бэкенд.
+                </div>
+              )}
             </div>
           </div>
+
+          {/* Model Preset + Enabled LLM Models Switcher */}
+          <div className="space-y-1.5">
+            <div className="text-[11px] font-semibold text-slate-300">Модель сессии</div>
+            <div className="grid grid-cols-1 gap-1.5 max-h-52 overflow-y-auto">
+              {(() => {
+                const list: Array<{ id: string; label: string; tag: string }> = [];
+                const seen = new Set<string>();
+                for (const m of llmModels.filter((x) => x.enabled)) {
+                  if (!seen.has(m.modelId)) {
+                    seen.add(m.modelId);
+                    list.push({ id: m.modelId, label: m.modelId, tag: m.displayName });
+                  }
+                }
+                for (const preset of MOBILE_MODEL_PRESETS) {
+                  if (!seen.has(preset.id)) {
+                    seen.add(preset.id);
+                    list.push(preset);
+                  }
+                }
+                return list.map((m) => {
+                  const active = session.model === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={async () => {
+                        await onUpdateSession({ model: m.id });
+                        flash(`Модель: ${m.label}`);
+                      }}
+                      className={`min-h-[40px] px-3 py-2 rounded-lg border flex items-center justify-between gap-2 text-left ${
+                        active
+                          ? 'bg-blue-950/50 border-blue-500 text-white'
+                          : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                      }`}
+                    >
+                      <span className="truncate font-mono text-[11px]">{m.label}</span>
+                      <span className="text-[10px] font-mono text-slate-400 shrink-0 truncate max-w-[140px]">{m.tag}</span>
+                    </button>
+                  );
+                });
+              })()}
+            </div>
+          </div>
+
+          {/* Quick Skills & MCP Toggles */}
+          {(skills.length > 0 || mcpServers.length > 0) && (
+            <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="font-semibold text-white">
+                  Навыки и MCP сессии
+                </span>
+                <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+                  {session.pinnedSkills.length} нав. · {session.pinnedMcps.length} MCP
+                </span>
+              </div>
+              <input
+                type="text"
+                value={skillFilter}
+                onChange={(e) => setSkillFilter(e.target.value)}
+                placeholder="Фильтр навыков и MCP..."
+                className="w-full px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white focus:outline-none focus:border-indigo-500"
+              />
+              {skills.length > 0 && (
+                <div className="space-y-1 max-h-28 overflow-y-auto">
+                  {skills
+                    .filter((s) => {
+                      const q = skillFilter.trim().toLowerCase();
+                      return !q || s.id.toLowerCase().includes(q) || s.title.toLowerCase().includes(q);
+                    })
+                    .slice(0, 12)
+                    .map((s) => {
+                      const pinned = session.pinnedSkills.includes(s.id);
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={async () => {
+                            const next = pinned
+                              ? session.pinnedSkills.filter((x) => x !== s.id)
+                              : [...session.pinnedSkills, s.id];
+                            await onUpdateSession({ pinnedSkills: next });
+                            flash(`${pinned ? 'Откреплён' : 'Закреплён'} ${s.id}`);
+                          }}
+                          className={`w-full min-h-[36px] px-2.5 py-1.5 rounded-lg border flex items-center justify-between gap-2 text-left text-[11px] ${
+                            pinned
+                              ? 'bg-indigo-950/50 border-indigo-600 text-indigo-200'
+                              : 'bg-slate-900 border-slate-800 text-slate-300'
+                          }`}
+                        >
+                          <span className="truncate font-mono">{s.id}</span>
+                          <span className="text-[10px] shrink-0">{pinned ? '✓' : '+'}</span>
+                        </button>
+                      );
+                    })}
+                </div>
+              )}
+              {mcpServers.length > 0 && (
+                <div className="space-y-1 max-h-28 overflow-y-auto pt-1 border-t border-slate-800">
+                  {mcpServers
+                    .filter((m) => {
+                      const q = skillFilter.trim().toLowerCase();
+                      return !q || m.id.toLowerCase().includes(q) || m.domainName.toLowerCase().includes(q);
+                    })
+                    .slice(0, 12)
+                    .map((m) => {
+                      const pinned = session.pinnedMcps.includes(m.id);
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={async () => {
+                            const next = pinned
+                              ? session.pinnedMcps.filter((x) => x !== m.id)
+                              : [...session.pinnedMcps, m.id];
+                            await onUpdateSession({ pinnedMcps: next });
+                            flash(`${pinned ? 'Откреплён' : 'Закреплён'} ${m.id}`);
+                          }}
+                          className={`w-full min-h-[36px] px-2.5 py-1.5 rounded-lg border flex items-center justify-between gap-2 text-left text-[11px] ${
+                            pinned
+                              ? 'bg-emerald-950/50 border-emerald-600 text-emerald-200'
+                              : 'bg-slate-900 border-slate-800 text-slate-300'
+                          }`}
+                        >
+                          <span className="truncate font-mono">{m.id}</span>
+                          <span className="text-[10px] shrink-0">{pinned ? '✓' : '+'}</span>
+                        </button>
+                      );
+                    })}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Prompt Queue (inspired by Hapi / Happy Coder async steering) */}
           <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
@@ -388,8 +662,100 @@ export const MobileSessionSettingsDrawer: React.FC<MobileSessionSettingsDrawerPr
             </button>
           </div>
 
+          {/* Custom Slash Macros (Synced with Desktop) */}
+          <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+            <div className="flex items-center justify-between text-[11px] font-semibold text-white">
+              <span className="inline-flex items-center gap-1.5">
+                <BookmarkPlus className="w-3.5 h-3.5 text-indigo-400" />
+                Слэш-макросы ({savedMacros.length})
+              </span>
+              <span className="text-[10px] font-mono text-slate-400">Sync ПК↔Тлф</span>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const cmd = macroCmd.trim();
+                const prompt = macroPrompt.trim();
+                if (!cmd || !prompt || macroBusy) return;
+                setMacroBusy(true);
+                try {
+                  await onCreateMacro(cmd, cmd, prompt);
+                  setMacroCmd('');
+                  setMacroPrompt('');
+                  flash(`Макрос ${cmd.startsWith('/') ? cmd : `/${cmd}`} сохранён.`);
+                } catch (err) {
+                  flash(`Ошибка: ${(err as Error).message}`);
+                } finally {
+                  setMacroBusy(false);
+                }
+              }}
+              className="space-y-1.5"
+            >
+              <input
+                type="text"
+                value={macroCmd}
+                onChange={(e) => setMacroCmd(e.target.value)}
+                placeholder="/review (имя команды)"
+                className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 font-mono text-xs text-white focus:outline-none focus:border-indigo-500"
+              />
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={macroPrompt}
+                  onChange={(e) => setMacroPrompt(e.target.value)}
+                  placeholder="Текст задачи для агента..."
+                  className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white focus:outline-none focus:border-indigo-500"
+                />
+                <button
+                  type="submit"
+                  disabled={macroBusy || !macroCmd.trim() || !macroPrompt.trim()}
+                  className="shrink-0 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium disabled:opacity-40"
+                >
+                  +
+                </button>
+              </div>
+            </form>
+            {savedMacros.length > 0 && (
+              <div className="space-y-1 max-h-28 overflow-y-auto">
+                {savedMacros.map((m) => (
+                  <div
+                    key={m.id}
+                    className="px-2.5 py-1.5 rounded bg-slate-900 border border-slate-800 flex items-center justify-between gap-2 text-[11px]"
+                  >
+                    <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                      <span className="font-mono text-indigo-300 font-semibold truncate">{m.command}</span>
+                      <span className="text-[10px] text-slate-400 truncate">{m.prompt}</span>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={`Удалить макрос ${m.command}`}
+                      onClick={async () => {
+                        await onRemoveMacro(m.id);
+                        flash(`Удалён ${m.command}`);
+                      }}
+                      className="p-1 text-slate-400 hover:text-rose-400 shrink-0"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           {/* Session Danger / Lifecycle Actions */}
-          <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-800">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-800">
+            <button
+              type="button"
+              onClick={() => {
+                onExportTranscript();
+                flash('Экспорт .md запущен.');
+              }}
+              className="py-2 rounded-lg bg-slate-900 border border-slate-700 text-cyan-300 text-[11px] flex items-center justify-center gap-1"
+            >
+              <Download className="w-3.5 h-3.5" />
+              .md
+            </button>
             <button
               type="button"
               onClick={async () => {

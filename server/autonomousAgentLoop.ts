@@ -1,14 +1,20 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { GoogleGenAI } from '@google/genai';
-import { applySurgicalEdit } from '../src/engine/agent_edit_helpers';
+import { applySurgicalEdit, buildNewFileUnifiedDiff } from '../src/engine/agent_edit_helpers';
+import {
+  getIdeGitDiff,
+  getIdeGitStatus,
+  runWorkspaceTests,
+  runWorkspaceTypecheck,
+} from '../src/engine/ide_workbench';
 import {
   batReadFile,
   deltaUnifiedDiff,
   fdFindFiles,
   rgSearchWorkspace,
 } from '../src/engine/native_toolkit';
-import { resolveSafeWorkspacePath } from '../src/engine/workspace_inspector';
+import { readSkillFilesFromDisk, resolveSafeWorkspacePath } from '../src/engine/workspace_inspector';
 import type {
   ExecutionMode,
   PermissionPolicy,
@@ -52,6 +58,18 @@ export interface AutonomousAgentLoopParams {
     stdout?: string;
     stderr?: string;
   }>;
+  pinnedSkillGuides?: Array<{ id: string; title: string; content: string }>;
+  externalMcpSummaries?: Array<{ id: string; url: string; tools: string[] }>;
+  onCallExternalMcp?: (
+    serverId: string,
+    toolName: string,
+    args: Record<string, unknown>,
+  ) => Promise<{ ok: boolean; status: 'ok' | 'error' | 'blocked'; output: string }>;
+  onCallOmniMcp?: (
+    toolName: string,
+    args: Record<string, unknown>,
+    serverHint?: string,
+  ) => Promise<{ ok: boolean; status: 'ok' | 'error' | 'blocked'; output: string }>;
 }
 
 export interface AutonomousAgentLoopResult {
@@ -106,7 +124,7 @@ function getAiClient(): GoogleGenAI {
   });
 }
 
-function buildToolDeclarations(canMutate: boolean) {
+function buildToolDeclarations(canMutate: boolean, hasExternalMcps: boolean, hasOmniMcp = false) {
   const base: Array<Record<string, unknown>> = [
     {
       type: 'function',
@@ -151,6 +169,27 @@ function buildToolDeclarations(canMutate: boolean) {
     },
     {
       type: 'function',
+      name: 'git_status',
+      description: 'Inspect live git branch, staged/unstaged changed files, and recent commits in the workspace. Treat its result as authoritative (even if recentCommits is empty).',
+      parameters: {
+        type: 'object',
+        properties: {},
+      },
+    },
+    {
+      type: 'function',
+      name: 'git_diff',
+      description: 'Read live git diff (unstaged or staged) for the entire workspace or a single relative path.',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: 'Optional relative path to inspect.' },
+          staged: { type: 'boolean', description: 'If true, inspect staged index diff (--cached).' },
+        },
+      },
+    },
+    {
+      type: 'function',
       name: 'set_plan',
       description: 'Save a structured checklist of concrete steps to the session Plan tab.',
       parameters: {
@@ -171,7 +210,79 @@ function buildToolDeclarations(canMutate: boolean) {
         required: ['items'],
       },
     },
+    {
+      type: 'function',
+      name: 'typecheck',
+      description:
+        'Run TypeScript compiler check across the workspace (npx tsc --noEmit). Returns compilation errors or zero-error confirmation.',
+      parameters: {
+        type: 'object',
+        properties: {},
+      },
+    },
+    {
+      type: 'function',
+      name: 'test_run',
+      description:
+        'Run automated test runner (npx tsx --test) to verify code execution and prevent regressions.',
+      parameters: {
+        type: 'object',
+        properties: {
+          testPath: {
+            type: 'string',
+            description: 'Optional path to specific test file (e.g. "src/engine/omni_engines.test.ts").',
+          },
+        },
+      },
+    },
+    {
+      type: 'function',
+      name: 'read_skill',
+      description: 'Read an engineering SKILL.md guide from disk by skill ID or keyword (e.g. "rust-systems-strict").',
+      parameters: {
+        type: 'object',
+        properties: {
+          skillId: { type: 'string', description: 'Skill ID or directory slug.' },
+        },
+        required: ['skillId'],
+      },
+    },
   ];
+
+  if (hasOmniMcp) {
+    base.push({
+      type: 'function',
+      name: 'call_omni_mcp',
+      description:
+        'Call any of the 37 built-in OmniAgents MCP tools (omni_discover_tools, omni_ast_skeleton, omni_ast_grep, omni_rg_search, omni_gitleaks_scan, omni_dcg_evaluate, omni_d2_render, omni_openresearch, omni_3d_inspect, omni_allsports_biomechanics_audit).',
+      parameters: {
+        type: 'object',
+        properties: {
+          toolName: { type: 'string', description: 'Built-in MCP tool name, e.g. "omni_ast_skeleton" or "omni_gitleaks_scan".' },
+          args: { type: 'object', description: 'JSON arguments for the tool.' },
+          serverHint: { type: 'string', description: 'Optional MCP server ID hint.' },
+        },
+        required: ['toolName'],
+      },
+    });
+  }
+
+  if (hasExternalMcps) {
+    base.push({
+      type: 'function',
+      name: 'call_external_mcp',
+      description: 'Invoke a tool on one of the connected external Streamable HTTP MCP servers.',
+      parameters: {
+        type: 'object',
+        properties: {
+          serverId: { type: 'string', description: 'ID or name of the connected external MCP server.' },
+          toolName: { type: 'string', description: 'Tool name exposed by that server.' },
+          args: { type: 'object', description: 'JSON arguments object for the tool.' },
+        },
+        required: ['serverId', 'toolName'],
+      },
+    });
+  }
 
   if (canMutate) {
     base.push(
@@ -179,7 +290,7 @@ function buildToolDeclarations(canMutate: boolean) {
         type: 'function',
         name: 'propose_edit',
         description:
-          'Propose a real surgical code edit as a Unified Diff for operator review/Apply. searchText MUST match an exact unique snippet from the current file on disk.',
+          'Propose a real surgical code edit to an EXISTING file as a Unified Diff for operator review/Apply. First call read_file and copy the exact unique searchText verbatim (including indentation).',
         parameters: {
           type: 'object',
           properties: {
@@ -193,9 +304,24 @@ function buildToolDeclarations(canMutate: boolean) {
       },
       {
         type: 'function',
+        name: 'create_file_proposal',
+        description:
+          'Propose creating a brand-new workspace file as a Unified Diff for operator review/Apply. Fails if the file already exists (use propose_edit instead).',
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: 'Relative path for the new file (e.g. "src/utils/foo.ts").' },
+            content: { type: 'string', description: 'Full UTF-8 content of the new file.' },
+            title: { type: 'string', description: 'Short Russian description of why this file is created.' },
+          },
+          required: ['path', 'content', 'title'],
+        },
+      },
+      {
+        type: 'function',
         name: 'run_command',
         description:
-          'Run a DCG-guarded command in the workspace (e.g. "node -v", "npm test", "npx tsc --noEmit", "rg foo", "fd bar", "gitleaks src"). Destructive commands are blocked.',
+          'Run a DCG-guarded command in the workspace (e.g. "node -v", "npm test", "npm run lint", "npx tsc --noEmit", "rg foo", "fd bar", "gitleaks src"). Destructive commands are blocked.',
         parameters: {
           type: 'object',
           properties: {
@@ -235,19 +361,35 @@ export async function runAutonomousAgentLoop(
         ? 6
         : 5;
 
-  const tools = buildToolDeclarations(canMutate);
+  const hasExternalMcps = Boolean(params.onCallExternalMcp) && (params.externalMcpSummaries?.length ?? 0) > 0;
+  const hasOmniMcp = Boolean(params.onCallOmniMcp);
+  const tools = buildToolDeclarations(canMutate, hasExternalMcps, hasOmniMcp);
   const rulesText = params.customRules?.trim()
     ? `\nОбязательные правила сессии:\n${params.customRules.trim()}\n`
     : '';
+  const pinnedSkillsText =
+    params.pinnedSkillGuides && params.pinnedSkillGuides.length > 0
+      ? `\nЗакреплённые навыки сессии (обязательно применяй их правила):\n${params.pinnedSkillGuides
+          .map((s) => `### ${s.id} (${s.title})\n${s.content.slice(0, 1000)}`)
+          .join('\n\n')}\n`
+      : '';
+  const externalMcpText =
+    hasExternalMcps && params.externalMcpSummaries
+      ? `\nПодключённые внешние Streamable HTTP MCP-серверы (вызов через call_external_mcp):\n${params.externalMcpSummaries
+          .map((m) => `• ${m.id} (${m.url}) — инструменты: ${m.tools.slice(0, 15).join(', ')}`)
+          .join('\n')}\n`
+      : '';
   const systemInstruction = [
     `Ты автономный инженерный AI-агент (${params.coder}) внутри OmniAgents OS.`,
     `Режим: ${params.executionMode.toUpperCase()} · Усилие: ${params.reasoningEffort} · Права: ${params.permissionPolicy}.`,
     'Отвечай строго на русском, конкретно и по делу, ссылаясь на реальные файлы формата path/to/file.ts:line.',
-    'Всегда используй инструменты (list_files, search_code, read_file) для проверки фактов на диске — НЕ выдумывай имена файлов, функции или строки.',
+    'Всегда используй инструменты (list_files, search_code, read_file, git_status, git_diff, read_skill) для проверки фактов на диске — НЕ выдумывай имена файлов, функции, строки или коммиты.',
     canMutate
-      ? 'Если задача требует правок кода: сначала прочитай файл через read_file, затем вызови propose_edit с точным уникальным searchText. Никогда не говори, что изменил файл, если propose_edit не вернул status="ok".'
+      ? 'Если задача требует правок существующего файла: сначала прочитай его через read_file, затем вызови propose_edit с точным уникальным searchText. Для создания нового файла используй create_file_proposal. Никогда не говори, что изменил/создал файл, если инструмент не вернул status="ok".'
       : 'Режим только для чтения/планирования: не пытайся менять файлы на диске. При необходимости в режиме PLAN вызови set_plan с конкретными шагами.',
     rulesText,
+    pinnedSkillsText,
+    externalMcpText,
   ]
     .filter(Boolean)
     .join('\n');
@@ -391,6 +533,29 @@ export async function runAutonomousAgentLoop(
             shownLines: `${startLine}-${Math.min(endLine, bat.totalLines)}`,
             content: rawSlice,
           };
+        } else if (fnName === 'git_status') {
+          traceArgs = 'status --porcelain';
+          const st = await getIdeGitStatus(params.workspaceRoot);
+          traceFiles = st.changedFiles.slice(0, 10).map((f) => f.path);
+          payload = {
+            available: st.available,
+            branch: st.branch,
+            clean: st.clean,
+            stagedCount: st.stagedCount,
+            changedFiles: st.changedFiles.slice(0, 25),
+            recentCommits: st.recentCommits.slice(0, 6),
+          };
+        } else if (fnName === 'git_diff') {
+          const relPath = typeof args.path === 'string' && args.path.trim() ? args.path.trim() : undefined;
+          const staged = Boolean(args.staged);
+          traceArgs = `${staged ? '--cached ' : ''}${relPath ?? 'ALL'}`;
+          const diff = await getIdeGitDiff(params.workspaceRoot, relPath, staged);
+          if (relPath) traceFiles = [diff.path];
+          payload = {
+            path: diff.path,
+            staged,
+            diff: diff.diff.slice(0, 8000),
+          };
         } else if (fnName === 'set_plan') {
           const rawItems = Array.isArray(args.items) ? args.items : [];
           const cleanItems: SessionTodoItem[] = rawItems
@@ -450,6 +615,48 @@ export async function runAutonomousAgentLoop(
               };
             }
           }
+        } else if (fnName === 'create_file_proposal') {
+          if (!canMutate) {
+            traceStatus = 'blocked';
+            payload = { error: `create_file_proposal запрещён в режиме ${params.executionMode}/${params.permissionPolicy}` };
+          } else {
+            const relPath = String(args.path ?? '').trim();
+            const content = typeof args.content === 'string' ? args.content : '';
+            const title = String(args.title ?? '').trim() || `Новый файл ${relPath}`;
+            traceArgs = `${relPath} — ${title.slice(0, 60)}`;
+            const safe = resolveSafeWorkspacePath(params.workspaceRoot, relPath);
+            if (safe.rel.startsWith('.omni/') || safe.rel.startsWith('.playwright-cli/')) {
+              throw new Error(`Служебный путь ${safe.rel} запрещён для создания.`);
+            }
+            if (fs.existsSync(safe.abs)) {
+              traceStatus = 'error';
+              payload = {
+                status: 'error',
+                error: `Файл ${safe.rel} уже существует. Используйте read_file + propose_edit.`,
+              };
+            } else {
+              const diff = buildNewFileUnifiedDiff(safe.rel, content);
+              const prop = params.onCreateDiffProposal({
+                filePath: safe.rel,
+                title,
+                originalContent: '',
+                proposedContent: content,
+                unifiedDiff: diff.unifiedDiff,
+                addedLines: diff.addedLines,
+                removedLines: 0,
+              });
+              if (prop) createdDiffIds.push(prop.id);
+              traceFiles = [safe.rel];
+              payload = {
+                status: 'ok',
+                proposalId: prop?.id ?? null,
+                filePath: safe.rel,
+                addedLines: diff.addedLines,
+                removedLines: 0,
+                note: 'Создан DiffProposal для нового файла. Применится после подтверждения оператора.',
+              };
+            }
+          }
         } else if (fnName === 'run_command') {
           const command = String(args.command ?? '').trim();
           traceArgs = command;
@@ -470,6 +677,75 @@ export async function runAutonomousAgentLoop(
                 stderr: (out.stderr ?? '').slice(0, 1500),
               };
             }
+          }
+        } else if (fnName === 'typecheck') {
+          traceArgs = 'tsc --noEmit';
+          const tc = await runWorkspaceTypecheck(params.workspaceRoot);
+          traceStatus = tc.ok ? 'ok' : 'error';
+          payload = {
+            ok: tc.ok,
+            errorsCount: tc.errorsCount,
+            summary: tc.summary,
+            diagnostics: tc.diagnostics,
+          };
+        } else if (fnName === 'test_run') {
+          const testPath = typeof args.testPath === 'string' ? args.testPath.trim() : undefined;
+          traceArgs = testPath || 'omni_engines.test.ts';
+          const tr = await runWorkspaceTests(params.workspaceRoot, testPath);
+          traceStatus = tr.ok ? 'ok' : 'error';
+          payload = {
+            ok: tr.ok,
+            exitCode: tr.exitCode,
+            summary: tr.summary,
+            stdout: tr.stdout.slice(-2000),
+            stderr: tr.stderr.slice(0, 800),
+          };
+        } else if (fnName === 'read_skill') {
+          const skillId = String(args.skillId ?? '').trim();
+          traceArgs = skillId;
+          const sk = readSkillFilesFromDisk(params.workspaceRoot, skillId);
+          traceFiles = [`${sk.dirRel}/SKILL.md`];
+          payload = {
+            dirRel: sk.dirRel,
+            content: sk.skillMdContent.slice(0, 2800),
+          };
+        } else if (fnName === 'call_omni_mcp') {
+          const toolName = String(args.toolName ?? '').trim();
+          const mcpArgs = parseArgs(args.args);
+          const serverHint = typeof args.serverHint === 'string' && args.serverHint.trim() ? args.serverHint.trim() : undefined;
+          traceArgs = `${toolName}${serverHint ? ` @ ${serverHint}` : ''}`;
+          if (!params.onCallOmniMcp) {
+            traceStatus = 'blocked';
+            payload = { error: 'Встроенный MCP-раннер недоступен в текущем контексте.' };
+          } else if (!toolName) {
+            traceStatus = 'error';
+            payload = { error: 'Укажите toolName для call_omni_mcp' };
+          } else {
+            const mcpRes = await params.onCallOmniMcp(toolName, mcpArgs, serverHint);
+            traceStatus = mcpRes.status;
+            payload = {
+              ok: mcpRes.ok,
+              toolName,
+              output: mcpRes.output.slice(0, 3200),
+            };
+          }
+        } else if (fnName === 'call_external_mcp') {
+          const serverId = String(args.serverId ?? '').trim();
+          const toolName = String(args.toolName ?? '').trim();
+          const mcpArgs = parseArgs(args.args);
+          traceArgs = `${serverId}:${toolName}`;
+          if (!params.onCallExternalMcp) {
+            traceStatus = 'blocked';
+            payload = { error: 'Внешние MCP-серверы не подключены в текущем контексте.' };
+          } else {
+            const mcpRes = await params.onCallExternalMcp(serverId, toolName, mcpArgs);
+            traceStatus = mcpRes.status;
+            payload = {
+              ok: mcpRes.ok,
+              serverId,
+              toolName,
+              output: mcpRes.output.slice(0, 3200),
+            };
           }
         } else {
           traceStatus = 'error';
@@ -494,9 +770,13 @@ export async function runAutonomousAgentLoop(
                 .join('\n')
             : fnName === 'read_file' && typeof payload.shownLines === 'string'
               ? `Прочитано ${payload.file} (${payload.shownLines} из ${payload.totalLines} строк)`
-              : fnName === 'propose_edit' && payload.status === 'ok'
-                ? `Создан патч ${payload.proposalId} для ${payload.filePath} (+${payload.addedLines} / -${payload.removedLines})`
-                : JSON.stringify(payload).slice(0, 900);
+              : fnName === 'git_status' && typeof payload.branch === 'string'
+                ? `Ветка ${payload.branch} · ${payload.clean ? 'чисто' : `изменено: ${Array.isArray(payload.changedFiles) ? payload.changedFiles.length : 0}, staged: ${payload.stagedCount}`}`
+                : fnName === 'propose_edit' && payload.status === 'ok'
+                  ? `Создан патч ${payload.proposalId} для ${payload.filePath} (+${payload.addedLines} / -${payload.removedLines})`
+                  : fnName === 'create_file_proposal' && payload.status === 'ok'
+                    ? `Создан патч нового файла ${payload.proposalId}: ${payload.filePath} (+${payload.addedLines})`
+                    : JSON.stringify(payload).slice(0, 900);
 
       const trace = mkTrace(fnName, traceArgs, traceStatus, Date.now() - tStart, traceSummary, traceFiles);
       toolCalls.push(trace);
@@ -544,13 +824,24 @@ export async function runAutonomousAgentLoop(
 
 export interface RealAiDiffResult {
   ok: boolean;
+  noChanges: boolean;
+  filePath: string;
+  title: string;
+  reason: string;
+  originalContent: string;
+  proposedContent: string;
+  unifiedDiff: string;
+  addedLines: number;
+  removedLines: number;
+  durationMs: number;
   proposal: SessionDiffProposal | null;
   summary: string;
   toolTrace: SessionToolCallTrace;
 }
 
 /**
- * Generates a REAL AI-reviewed unified diff proposal for `/diff <file> [instruction]`.
+ * Generates a REAL AI-reviewed unified diff proposal for `/diff <file> [instruction]`
+ * or `POST /api/ide/ai-review`.
  * Never stamps fake comments — strictly validates a unique surgical edit against disk content.
  */
 export async function runRealAiDiffProposal(params: {
@@ -558,7 +849,7 @@ export async function runRealAiDiffProposal(params: {
   filePath: string;
   instruction: string;
   coder: RemoteCoderKind;
-  onCreateDiffProposal: (input: {
+  onCreateDiffProposal?: (input: {
     filePath: string;
     title: string;
     originalContent: string;
@@ -575,11 +866,22 @@ export async function runRealAiDiffProposal(params: {
   }
   const orig = fs.readFileSync(safe.abs, 'utf-8');
   if (!process.env.GEMINI_API_KEY) {
+    const durationMs = Date.now() - t0;
     return {
       ok: false,
+      noChanges: true,
+      filePath: safe.rel,
+      title: '',
+      reason: 'GEMINI_API_KEY не настроен',
+      originalContent: orig,
+      proposedContent: orig,
+      unifiedDiff: '',
+      addedLines: 0,
+      removedLines: 0,
+      durationMs,
       proposal: null,
       summary: `GEMINI_API_KEY не настроен — AI-ревью для ${safe.rel} недоступно. Отредактируйте файл вручную во вкладке «Diff & Откат».`,
-      toolTrace: mkTrace('ai_diff_review', safe.rel, 'blocked', Date.now() - t0, 'GEMINI_API_KEY missing', [safe.rel]),
+      toolTrace: mkTrace('ai_diff_review', safe.rel, 'blocked', durationMs, 'GEMINI_API_KEY missing', [safe.rel]),
     };
   }
 
@@ -615,13 +917,24 @@ export async function runRealAiDiffProposal(params: {
       replaceText?: string;
     };
 
+    const durationMs = Date.now() - t0;
     if (parsed.noChanges || !parsed.searchText) {
       const reason = parsed.reason?.trim() || `Модель проверила ${safe.rel} и не нашла критичных правок.`;
       return {
         ok: true,
+        noChanges: true,
+        filePath: safe.rel,
+        title: '',
+        reason,
+        originalContent: orig,
+        proposedContent: orig,
+        unifiedDiff: '',
+        addedLines: 0,
+        removedLines: 0,
+        durationMs,
         proposal: null,
         summary: `AI-ревью ${safe.rel} завершено без изменений: ${reason}`,
-        toolTrace: mkTrace('ai_diff_review', safe.rel, 'ok', Date.now() - t0, reason, [safe.rel]),
+        toolTrace: mkTrace('ai_diff_review', safe.rel, 'ok', durationMs, reason, [safe.rel]),
       };
     }
 
@@ -630,45 +943,79 @@ export async function runRealAiDiffProposal(params: {
       const msg = `AI предложил правку для ${safe.rel}, но патч не прошёл строгую проверку: ${edit.error}`;
       return {
         ok: false,
+        noChanges: true,
+        filePath: safe.rel,
+        title: (parsed.title ?? '').trim(),
+        reason: edit.error ?? msg,
+        originalContent: orig,
+        proposedContent: orig,
+        unifiedDiff: '',
+        addedLines: 0,
+        removedLines: 0,
+        durationMs,
         proposal: null,
         summary: msg,
-        toolTrace: mkTrace('ai_diff_review', safe.rel, 'error', Date.now() - t0, msg, [safe.rel]),
+        toolTrace: mkTrace('ai_diff_review', safe.rel, 'error', durationMs, msg, [safe.rel]),
       };
     }
 
     const diff = deltaUnifiedDiff(orig, edit.content, `a/${safe.rel}`, `b/${safe.rel}`);
     const title = (parsed.title ?? '').trim() || `AI-правка ${safe.rel}`;
-    const proposal = params.onCreateDiffProposal({
+    const reason = (parsed.reason ?? '').trim();
+    const proposal = params.onCreateDiffProposal
+      ? params.onCreateDiffProposal({
+          filePath: safe.rel,
+          title,
+          originalContent: orig,
+          proposedContent: edit.content,
+          unifiedDiff: diff.unifiedDiff,
+          addedLines: diff.addedLines,
+          removedLines: diff.removedLines,
+        })
+      : null;
+
+    const summary = `AI-ревью ${safe.rel} (${params.coder}): создан реальный Diff-патч «${title}» (+${diff.addedLines} / -${diff.removedLines}).\n${reason}\nОткройте карточку diff ниже или вкладку «Diff & Откат», чтобы применить или отклонить.`;
+    return {
+      ok: true,
+      noChanges: false,
       filePath: safe.rel,
       title,
+      reason,
       originalContent: orig,
       proposedContent: edit.content,
       unifiedDiff: diff.unifiedDiff,
       addedLines: diff.addedLines,
       removedLines: diff.removedLines,
-    });
-
-    const summary = `AI-ревью ${safe.rel} (${params.coder}): создан реальный Diff-патч «${title}» (+${diff.addedLines} / -${diff.removedLines}).\n${parsed.reason ?? ''}\nОткройте карточку diff ниже или вкладку «Diff & Откат», чтобы применить или отклонить.`;
-    return {
-      ok: true,
+      durationMs,
       proposal,
       summary: summary.trim(),
       toolTrace: mkTrace(
         'ai_diff_review',
         safe.rel,
         'ok',
-        Date.now() - t0,
+        durationMs,
         `${proposal?.id ?? ''} · ${title} (+${diff.addedLines}/-${diff.removedLines})`,
         [safe.rel],
       ),
     };
   } catch (err) {
+    const durationMs = Date.now() - t0;
     const msg = `Ошибка AI-ревью для ${safe.rel}: ${(err as Error).message}`;
     return {
       ok: false,
+      noChanges: true,
+      filePath: safe.rel,
+      title: '',
+      reason: (err as Error).message,
+      originalContent: orig,
+      proposedContent: orig,
+      unifiedDiff: '',
+      addedLines: 0,
+      removedLines: 0,
+      durationMs,
       proposal: null,
       summary: msg,
-      toolTrace: mkTrace('ai_diff_review', safe.rel, 'error', Date.now() - t0, msg, [safe.rel]),
+      toolTrace: mkTrace('ai_diff_review', safe.rel, 'error', durationMs, msg, [safe.rel]),
     };
   }
 }

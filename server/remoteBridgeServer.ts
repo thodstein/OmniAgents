@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 import type http from 'node:http';
 import type express from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
@@ -38,6 +39,7 @@ import {
   updateRemoteSession,
   updateSessionTodoStatus,
   verifyDeviceToken,
+  type ExecutionBackend,
   type ExecutionMode,
   type MobilePersona,
   type PairedDevice,
@@ -56,16 +58,21 @@ import {
 } from '../src/engine/agent_orchestrator';
 import {
   buildWorkspaceIdeTree,
+  checkoutIdeGitBranch,
   commitIdeGitChanges,
   createIdeFile,
   deleteIdeFileWithBackup,
   extractIdeSymbols,
+  getIdeGitCommitDiff,
   getIdeGitDiff,
   getIdeGitStatus,
   listIdeBackups,
+  listIdeGitBranches,
   readIdeFile,
   restoreIdeBackup,
   runIdeCommand,
+  runWorkspaceTests,
+  runWorkspaceTypecheck,
   saveIdeFileWithBackup,
   searchIdeWorkspace,
   stageIdeGitFiles,
@@ -79,12 +86,23 @@ import {
   gitleaksScanWorkspace,
   rgSearchWorkspace,
 } from '../src/engine/native_toolkit';
-import { parseDiffCommandArgs } from '../src/engine/agent_edit_helpers';
+import { applySurgicalEdit, buildNewFileUnifiedDiff, parseDiffCommandArgs } from '../src/engine/agent_edit_helpers';
 import { runAutonomousAgentLoop, runRealAiDiffProposal } from './autonomousAgentLoop';
-import { resolveSafeWorkspacePath } from '../src/engine/workspace_inspector';
+import { readSkillFilesFromDisk, resolveSafeWorkspacePath } from '../src/engine/workspace_inspector';
 import { blake3Hex, type PrivacyScope } from '../src/engine/core_engine';
 import { runOpenResearchFrankenstein } from '../src/engine/open_research';
 import type { McpServerDefinition, SkillDefinition } from '../src/engine/catalog';
+import { callRemoteMcpTool } from '../src/engine/mcp_client';
+import {
+  buildCoderIntegrationBundle,
+  detectLocalCoderEnvironment,
+  generateMcpStdioBridgeScript,
+  probeProviderEndpoint,
+  resolveSessionProviderTarget,
+  runProviderAutonomousLoop,
+  writeCoderConfigToWorkspace,
+} from '../src/engine/coder_connector';
+import type { LlmModelEntry, LlmProviderProfile } from '../src/engine/models_and_registry';
 
 export interface RemoteBridgeServerContext {
   workspaceRoot: string;
@@ -104,6 +122,9 @@ export interface RemoteBridgeServerContext {
       createdAt: string;
     }>;
     accounts: Array<{ id: string; provider: string; label: string; status: string; quota5hPct?: number }>;
+    llmProviders?: LlmProviderProfile[];
+    llmModels?: LlmModelEntry[];
+    slashCommands?: Array<{ command: string; title?: string; description?: string }>;
   };
   saveAppState: () => void;
   broadcastFleetEvent: (ev: { level: 'info' | 'ok' | 'warn'; step: string; message: string; workerId?: string }) => void;
@@ -117,6 +138,11 @@ export interface RemoteBridgeServerContext {
     stdout?: string;
     stderr?: string;
   }>;
+  executeMcpTool?: (
+    toolName: string,
+    args: Record<string, unknown>,
+    serverHint?: string,
+  ) => Promise<unknown>;
 }
 
 interface LiveSocketClient {
@@ -127,6 +153,7 @@ interface LiveSocketClient {
   persona: MobilePersona;
   daemonCoder?: RemoteCoderKind;
   daemonCwd?: string;
+  daemonAgentCmd?: string;
   connectedAt: string;
   lastPongAt: number;
 }
@@ -167,6 +194,7 @@ export function attachRemoteBridgeServer(
   const bridgeState = loadRemoteBridgeState();
   const clients = new Set<LiveSocketClient>();
   const cancelledSessions = new Set<string>();
+  const pendingDaemonPings = new Map<string, { startedAt: number; resolve: (rttMs: number) => void }>();
 
   const wss = new WebSocketServer({ noServer: true });
 
@@ -347,16 +375,24 @@ export function attachRemoteBridgeServer(
       message: `[${params.deviceName} -> ${session.coder}/${session.executionMode}] ${cleanPrompt.slice(0, 84)}`,
     });
 
-    // External host daemon handoff if connected
+    // External host daemon handoff if bound/matching and allowed by executionBackend
+    const requestedBackend: ExecutionBackend = session.executionBackend ?? 'auto';
     const matchingDaemon = Array.from(clients).find(
       (c) =>
         c.ws.readyState === WebSocket.OPEN &&
         c.role === 'host_daemon' &&
-        (c.deviceId === session.daemonDeviceId || c.daemonCoder === session.coder),
+        (session.daemonDeviceId
+          ? c.deviceId === session.daemonDeviceId
+          : c.daemonCoder === session.coder),
     );
 
-    if (matchingDaemon && !cleanPrompt.startsWith('/')) {
+    if (
+      (requestedBackend === 'host_daemon' || requestedBackend === 'auto') &&
+      matchingDaemon &&
+      !cleanPrompt.startsWith('/')
+    ) {
       session.status = 'online_external';
+      session.lastBackendUsed = `daemon:${matchingDaemon.deviceName}`;
       const fwdMsg = appendRemoteSessionMessage(bridgeState, session.id, {
         role: 'tool',
         coder: session.coder,
@@ -378,6 +414,23 @@ export function attachRemoteBridgeServer(
         }),
       );
       return { forwardedToDaemon: true, session };
+    }
+
+    if (requestedBackend === 'host_daemon' && !matchingDaemon && !cleanPrompt.startsWith('/')) {
+      session.status = 'idle';
+      session.lastBackendUsed = 'daemon:offline';
+      const offlineMsg = appendRemoteSessionMessage(bridgeState, session.id, {
+        role: 'agent',
+        coder: session.coder,
+        toolName: 'host-daemon-offline',
+        content:
+          `Сессия привязана к внешнему CLI-демону (${session.daemonDeviceId ?? session.coder}), но сейчас нет активного WebSocket-подключения.\n` +
+          `Откройте «Подключить кодер» → вкладка «Host Daemon (CLI)» и запустите omni-remote-agent-daemon.mjs, либо переключите бэкенд сессии на «Авто» / «API-провайдер».`,
+        toolCalls: [mkToolCall('daemon_dispatch', session.daemonDeviceId ?? session.coder, 'error', 2, 'Host daemon offline')],
+      });
+      broadcastSessions();
+      broadcastToClients({ type: 'session:message', sessionId: session.id, status: 'idle', message: offlineMsg });
+      return { forwardedToDaemon: false, session, message: offlineMsg };
     }
 
     const t0 = Date.now();
@@ -416,6 +469,276 @@ export function attachRemoteBridgeServer(
         }
       }
     }
+
+    // Read real SKILL.md guides pinned to this session so both Gemini and custom LLM loops enforce them
+    const pinnedSkillGuides: Array<{ id: string; title: string; content: string }> = [];
+    for (const skId of session.pinnedSkills.slice(0, 4)) {
+      try {
+        const skMeta = appState.skills.find((s) => s.id === skId);
+        const disk = readSkillFilesFromDisk(ctx.workspaceRoot, skId);
+        pinnedSkillGuides.push({
+          id: skId,
+          title: skMeta?.title || skId,
+          content: disk.skillMdContent.slice(0, 1200),
+        });
+      } catch {
+        // Skip catalog-only skill IDs without disk folder
+      }
+    }
+
+    // Collect connected External Streamable HTTP MCP servers (session-pinned first)
+    const externalMcpServers = appState.mcpServers
+      .filter((m) => m.isExternal && typeof m.endpointUrl === 'string' && m.endpointUrl.trim().length > 0)
+      .sort((a, b) => {
+        const aPin = session.pinnedMcps.includes(a.id) ? 0 : 1;
+        const bPin = session.pinnedMcps.includes(b.id) ? 0 : 1;
+        return aPin - bPin;
+      });
+    const externalMcpSummaries = externalMcpServers.map((m) => ({
+      id: m.id,
+      url: m.endpointUrl!,
+      tools: m.tools,
+    }));
+
+    const callExternalMcp = async (
+      serverId: string,
+      mcpToolName: string,
+      mcpArgs: Record<string, unknown>,
+    ): Promise<{ ok: boolean; status: 'ok' | 'error' | 'blocked'; output: string }> => {
+      const targetSrv =
+        externalMcpServers.find((m) => m.id === serverId || m.id.toLowerCase().includes(serverId.toLowerCase())) ??
+        (externalMcpServers.length === 1 ? externalMcpServers[0] : undefined);
+      if (!targetSrv || !targetSrv.endpointUrl) {
+        return {
+          ok: false,
+          status: 'error',
+          output: `Внешний MCP-сервер «${serverId}» не найден среди подключённых (${externalMcpServers.map((m) => m.id).join(', ') || 'нет'}).`,
+        };
+      }
+      const res = await callRemoteMcpTool({
+        url: targetSrv.endpointUrl,
+        toolName: mcpToolName,
+        args: mcpArgs,
+        privacyScope: appState.privacyScope,
+        authEnvKey: targetSrv.authEnvKey,
+      });
+      if (!res.ok) {
+        return {
+          ok: false,
+          status: res.error?.includes('PrivacyGate') ? 'blocked' : 'error',
+          output: res.error || res.contentText || 'Ошибка вызова внешнего MCP',
+        };
+      }
+      return { ok: true, status: 'ok', output: res.contentText.slice(0, 3200) };
+    };
+
+    const callOmniMcp = async (
+      mcpToolName: string,
+      mcpArgs: Record<string, unknown>,
+      serverHint?: string,
+    ): Promise<{ ok: boolean; status: 'ok' | 'error' | 'blocked'; output: string }> => {
+      if (!ctx.executeMcpTool) {
+        return {
+          ok: false,
+          status: 'blocked',
+          output: 'Встроенный обработчик executeLiveMcpTool не передан в RemoteBridgeServerContext.',
+        };
+      }
+      try {
+        const res = await ctx.executeMcpTool(mcpToolName, mcpArgs, serverHint);
+        const text = typeof res === 'string' ? res : JSON.stringify(res, null, 2);
+        return { ok: true, status: 'ok', output: text.slice(0, 3200) };
+      } catch (err) {
+        const msg = (err as Error).message || String(err);
+        return {
+          ok: false,
+          status: msg.includes('Privacy') || msg.includes('SSRF') ? 'blocked' : 'error',
+          output: msg,
+        };
+      }
+    };
+
+    const runCustomLoopTool = async (
+      mode: 'plan' | 'ask' | 'mutate',
+      providerName: string,
+      onDiffCreated: () => void,
+      name: string,
+      args: Record<string, unknown>,
+    ): Promise<{ ok: boolean; status: 'ok' | 'error' | 'blocked'; output: string; files?: string[] }> => {
+      try {
+        if (name === 'list_files') {
+          const fd = fdFindFiles(ctx.workspaceRoot, String(args.pattern ?? args.query ?? ''), {
+            ext: typeof args.ext === 'string' ? args.ext : undefined,
+            subDir: typeof args.subDir === 'string' && args.subDir.trim() ? args.subDir.trim() : undefined,
+            maxResults: 30,
+          });
+          return {
+            ok: true,
+            status: 'ok',
+            output: fd.files.map((f) => `${f.path} (${f.bytes} Б)`).join('\n') || '(пусто)',
+            files: fd.files.map((f) => f.path),
+          };
+        }
+        if (name === 'read_file') {
+          const bat = batReadFile(ctx.workspaceRoot, String(args.path ?? ''), Number(args.startLine ?? 1), Number(args.endLine ?? 90));
+          return { ok: true, status: 'ok', output: bat.numberedPreview, files: [bat.file] };
+        }
+        if (name === 'search_code') {
+          const rg = rgSearchWorkspace(ctx.workspaceRoot, String(args.query ?? ''), {
+            subDir: typeof args.subDir === 'string' ? args.subDir : '.',
+            maxMatches: 20,
+          });
+          return {
+            ok: true,
+            status: 'ok',
+            output: rg.matches.map((m) => `${m.file}:${m.line} — ${m.text}`).join('\n') || '(нет совпадений)',
+            files: rg.matches.map((m) => m.file),
+          };
+        }
+        if (name === 'git_status') {
+          const gs = await getIdeGitStatus(ctx.workspaceRoot);
+          return {
+            ok: true,
+            status: 'ok',
+            output: JSON.stringify({
+              branch: gs.branch,
+              clean: gs.clean,
+              stagedCount: gs.stagedCount,
+              changedFiles: gs.changedFiles.slice(0, 25),
+            }),
+          };
+        }
+        if (name === 'git_diff') {
+          const relPath = typeof args.path === 'string' && args.path.trim() ? args.path.trim() : undefined;
+          const staged = Boolean(args.staged);
+          const diff = await getIdeGitDiff(ctx.workspaceRoot, relPath, staged);
+          return {
+            ok: true,
+            status: 'ok',
+            output: diff.diff.slice(0, 3500) || '(нет изменений diff)',
+            files: relPath ? [diff.path] : undefined,
+          };
+        }
+        if (name === 'typecheck') {
+          const tc = await runWorkspaceTypecheck(ctx.workspaceRoot);
+          return {
+            ok: tc.ok,
+            status: tc.ok ? 'ok' : 'error',
+            output: `${tc.summary}\n${tc.diagnostics.slice(0, 12).join('\n')}`.trim(),
+          };
+        }
+        if (name === 'test_run') {
+          const tr = await runWorkspaceTests(ctx.workspaceRoot, typeof args.testPath === 'string' ? args.testPath.trim() : undefined);
+          return {
+            ok: tr.ok,
+            status: tr.ok ? 'ok' : 'error',
+            output: `${tr.summary}\n${tr.stdout.slice(-1600) || tr.stderr.slice(0, 600)}`.trim(),
+          };
+        }
+        if (name === 'read_skill') {
+          const sk = readSkillFilesFromDisk(ctx.workspaceRoot, String(args.skillId ?? ''));
+          return { ok: true, status: 'ok', output: sk.skillMdContent.slice(0, 2800), files: [`${sk.dirRel}/SKILL.md`] };
+        }
+        if (name === 'call_omni_mcp') {
+          const mcpArgs =
+            args.args && typeof args.args === 'object' && !Array.isArray(args.args)
+              ? (args.args as Record<string, unknown>)
+              : {};
+          const serverHint = typeof args.serverHint === 'string' && args.serverHint.trim() ? args.serverHint.trim() : undefined;
+          return callOmniMcp(String(args.toolName ?? ''), mcpArgs, serverHint);
+        }
+        if (name === 'call_external_mcp') {
+          const mcpArgs =
+            args.args && typeof args.args === 'object' && !Array.isArray(args.args)
+              ? (args.args as Record<string, unknown>)
+              : {};
+          return callExternalMcp(String(args.serverId ?? ''), String(args.toolName ?? ''), mcpArgs);
+        }
+        if (name === 'set_plan' && Array.isArray(args.items)) {
+          if (mode === 'ask') {
+            return { ok: false, status: 'blocked', output: 'Инструмент set_plan недоступен в режиме ASK.' };
+          }
+          const todos = args.items.slice(0, 12).map((it, idx) => {
+            const obj = (it ?? {}) as { title?: string; detail?: string };
+            return {
+              id: `todo-ai-${Date.now().toString(36)}-${idx}`,
+              title: String(obj.title || `Шаг ${idx + 1}`),
+              status: 'pending' as const,
+              detail: obj.detail ? String(obj.detail) : undefined,
+            };
+          });
+          setSessionTodos(bridgeState, session.id, todos);
+          broadcastSessions();
+          return { ok: true, status: 'ok', output: `План обновлён (${todos.length} шагов).` };
+        }
+        if (mode !== 'mutate') {
+          return { ok: false, status: 'blocked', output: `Инструмент ${name} недоступен в режиме ${mode.toUpperCase()}.` };
+        }
+        if (session.permissionPolicy === 'read_only') {
+          return { ok: false, status: 'blocked', output: 'Политика сессии read_only запрещает создание правок и запуск команд.' };
+        }
+        if (name === 'propose_edit') {
+          const doc = readIdeFile(ctx.workspaceRoot, String(args.path ?? '').trim());
+          const editOld = String(args.oldText ?? args.searchText ?? '');
+          const editNew = String(args.newText ?? args.replaceText ?? '');
+          const editTitle = String(args.summary ?? args.title ?? `Правка от ${providerName}`);
+          const edit = applySurgicalEdit(doc.content, editOld, editNew);
+          if (!edit.ok) return { ok: false, status: 'error', output: edit.error || 'Не найден блок oldText' };
+          const diff = deltaUnifiedDiff(doc.content, edit.content, `a/${doc.path}`, `b/${doc.path}`);
+          addDiffProposal(bridgeState, session.id, {
+            filePath: doc.path,
+            title: editTitle,
+            originalContent: doc.content,
+            proposedContent: edit.content,
+            unifiedDiff: diff.unifiedDiff,
+            addedLines: diff.addedLines,
+            removedLines: diff.removedLines,
+          });
+          broadcastSessions();
+          onDiffCreated();
+          return { ok: true, status: 'ok', output: `Создан DiffProposal для ${doc.path}:\n${diff.unifiedDiff.slice(0, 900)}`, files: [doc.path] };
+        }
+        if (name === 'create_file_proposal') {
+          const rel = String(args.path ?? '').trim();
+          const content = String(args.content ?? '');
+          const createTitle = String(args.summary ?? args.title ?? `Новый файл от ${providerName}`);
+          const safe = resolveSafeWorkspacePath(ctx.workspaceRoot, rel);
+          if (safe.rel.startsWith('.omni/') || safe.rel.startsWith('.playwright-cli/')) {
+            return { ok: false, status: 'blocked', output: `Служебный путь ${safe.rel} запрещён.` };
+          }
+          if (fs.existsSync(safe.abs)) {
+            return { ok: false, status: 'error', output: `Файл ${safe.rel} уже существует. Используйте read_file + propose_edit.` };
+          }
+          const diff = buildNewFileUnifiedDiff(safe.rel, content);
+          addDiffProposal(bridgeState, session.id, {
+            filePath: safe.rel,
+            title: createTitle,
+            originalContent: '',
+            proposedContent: content,
+            unifiedDiff: diff.unifiedDiff,
+            addedLines: diff.addedLines,
+            removedLines: 0,
+          });
+          broadcastSessions();
+          onDiffCreated();
+          return { ok: true, status: 'ok', output: `Создан DiffProposal для нового файла ${safe.rel} (+${diff.addedLines})`, files: [safe.rel] };
+        }
+        if (name === 'run_command') {
+          const pty = await ctx.runSafePty(String(args.command ?? ''));
+          if (!pty.allowed) {
+            return { ok: false, status: 'blocked', output: `DCG Guard заблокировал (${pty.verdict}): ${pty.reason}` };
+          }
+          return {
+            ok: pty.exitCode === 0,
+            status: pty.exitCode === 0 ? 'ok' : 'error',
+            output: `exit=${pty.exitCode}\n${pty.stdout || pty.stderr || '(пустой вывод)'}`,
+          };
+        }
+        return { ok: false, status: 'error', output: `Неизвестный инструмент: ${name}` };
+      } catch (err) {
+        return { ok: false, status: 'error', output: (err as Error).message };
+      }
+    };
 
     try {
       // 1. Direct Slash Commands
@@ -501,6 +824,178 @@ export function attachRemoteBridgeServer(
           `• Активный аккаунт: ${activeAcc ? `${activeAcc.label} (${activeAcc.provider})` : 'локальный контур'}`,
         ].join('\n');
         toolCalls.push(mkToolCall('fleet_status', 'host', 'ok', 2, finalReply));
+      } else if (cleanPrompt === '/help') {
+        toolName = 'omni-commands-help';
+        finalReply = [
+          'Доступные живые команды агента:',
+          '• /status — состояние сессии, контекста, узлов WS и HITL',
+          '• /git — текущая ветка и изменённые файлы (real git status)',
+          '• /branch [имя] — список веток или переключение/создание ветки',
+          '• /typecheck — живая проверка TypeScript (tsc --noEmit)',
+          '• /test [путь] — запуск реальных тестов (node:test)',
+          '• /rg <запрос> — текстовый/regex поиск по коду (ripgrep)',
+          '• /fd [маска] — поиск файлов в проекте',
+          '• /bat <путь> — построчное чтение файла с номерами строк',
+          '• /diff <путь> [инструкция] — создать DiffProposal патч с откатом',
+          '• /gitleaks [папка] — аудит утечек ключей/токенов',
+          '• /mcp [запрос] — список и поиск по встроенным и внешним MCP-серверам',
+          '• /mcp run <tool> [json] — прямой запуск встроенного или внешнего MCP-инструмента',
+          '• /skill <id|слово> — чтение реального SKILL.md с диска или поиск навыков',
+          '• /coders — скан локальных CLI-бинарников, Ollama, конфигов и WS-демонов',
+          '• /dag <цель> — запуск 5-фазного автономного DAG-оркестратора',
+          '• /research <тема> — OpenResearch по академическим источникам и коду',
+          '• /compact — сжать контекст диалога с сохранением чекпоинта',
+          '• !<команда> — выполнить shell-команду через DCG Guard (в Agent/Auto)',
+        ].join('\n');
+        toolCalls.push(mkToolCall('help_commands', 'list', 'ok', 1, finalReply));
+      } else if (cleanPrompt === '/git') {
+        toolName = 'git-status-inspector';
+        const gt0 = Date.now();
+        const gs = await getIdeGitStatus(ctx.workspaceRoot);
+        const changed = gs.changedFiles.map(
+          (f) => `[${f.staged ? 'staged:' : ''}${f.status || 'M'}] ${f.path}`,
+        );
+        finalReply = [
+          `Git статус (ветка: ${gs.branch || 'detached'}) · ${gs.clean ? 'чисто' : `изменений: ${changed.length} (staged: ${gs.stagedCount})`}`,
+          ...(changed.length > 0 ? changed.slice(0, 20).map((line) => `• ${line}`) : ['• Рабочая директория чистая, незакоммиченных изменений нет.']),
+        ].join('\n');
+        toolCalls.push(mkToolCall('git_status', gs.branch || 'HEAD', 'ok', Date.now() - gt0, finalReply));
+      } else if (cleanPrompt === '/branch' || cleanPrompt.startsWith('/branch ')) {
+        const targetBranch = cleanPrompt.slice(7).trim();
+        toolName = 'git-branch-manager';
+        const gt0 = Date.now();
+        if (!targetBranch) {
+          const br = await listIdeGitBranches(ctx.workspaceRoot);
+          finalReply = [
+            `Git ветки (активная: ${br.current}):`,
+            ...br.branches.map((b) => `• ${b === br.current ? '* ' : '  '}${b}`),
+            'Совет: используйте /branch <имя>, чтобы переключиться или создать новую ветку.',
+          ].join('\n');
+          toolCalls.push(mkToolCall('git_branches', 'list', 'ok', Date.now() - gt0, finalReply));
+        } else {
+          const sw = await checkoutIdeGitBranch(ctx.workspaceRoot, targetBranch, true);
+          finalReply = `Git ветка переключена: ${sw.branch}${sw.output ? ` (${sw.output})` : ''}.`;
+          toolCalls.push(mkToolCall('git_checkout', targetBranch, sw.ok ? 'ok' : 'error', Date.now() - gt0, finalReply));
+        }
+      } else if (cleanPrompt === '/typecheck') {
+        toolName = 'workspace-typecheck';
+        const tcT0 = Date.now();
+        const tc = await runWorkspaceTypecheck(ctx.workspaceRoot);
+        finalReply = tc.ok
+          ? `TypeScript проверка (tsc --noEmit): OK — 0 ошибок (${Date.now() - tcT0} мс).`
+          : `TypeScript проверка (${tc.errorsCount} ошибок):\n${tc.diagnostics.slice(0, 15).map((d) => `• ${d}`).join('\n')}`;
+        toolCalls.push(mkToolCall('tsc_no_emit', 'workspace', tc.ok ? 'ok' : 'error', Date.now() - tcT0, finalReply));
+      } else if (cleanPrompt === '/test' || cleanPrompt.startsWith('/test ')) {
+        const testPath = cleanPrompt.slice(5).trim() || undefined;
+        toolName = 'workspace-test-runner';
+        const trT0 = Date.now();
+        const tr = await runWorkspaceTests(ctx.workspaceRoot, testPath);
+        const tailLines = tr.stdout.trim().split('\n').slice(-8).join('\n');
+        finalReply = `${tr.summary}\n${tailLines || tr.stderr.slice(0, 400)}`;
+        toolCalls.push(mkToolCall('node_test', testPath || 'omni_engines.test.ts', tr.ok ? 'ok' : 'error', Date.now() - trT0, finalReply));
+      } else if (cleanPrompt.startsWith('/mcp run ')) {
+        const spec = cleanPrompt.slice(9).trim();
+        const spaceIdx = spec.indexOf(' ');
+        const targetName = (spaceIdx >= 0 ? spec.slice(0, spaceIdx) : spec).trim();
+        const rawJson = spaceIdx >= 0 ? spec.slice(spaceIdx + 1).trim() : '';
+        toolName = 'mcp-live-runner';
+        const mt0 = Date.now();
+        let parsedArgs: Record<string, unknown> = {};
+        if (rawJson) {
+          try {
+            const parsed = JSON.parse(rawJson);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+              parsedArgs = parsed as Record<string, unknown>;
+            }
+          } catch (e) {
+            throw new Error(`Некорректный JSON аргументов для /mcp run: ${(e as Error).message}`);
+          }
+        }
+        const matchedExt = externalMcpServers.find(
+          (m) => m.id === targetName || m.tools.includes(targetName),
+        );
+        if (matchedExt && matchedExt.tools.includes(targetName)) {
+          const extOut = await callExternalMcp(matchedExt.id, targetName, parsedArgs);
+          finalReply = `MCP External (${matchedExt.id} · ${targetName}):\n${extOut.output}`;
+          toolCalls.push(mkToolCall('call_external_mcp', `${matchedExt.id}:${targetName}`, extOut.status, Date.now() - mt0, extOut.output));
+        } else {
+          const matchedServer = appState.mcpServers.find(
+            (m) => m.id === targetName || m.tools.includes(targetName),
+          );
+          const resolvedTool =
+            targetName.startsWith('omni_') || !matchedServer
+              ? targetName
+              : matchedServer.tools[0] || targetName;
+          const mcpOut = await callOmniMcp(resolvedTool, parsedArgs, matchedServer?.id);
+          finalReply = mcpOut.ok
+            ? `MCP ${resolvedTool} (${Date.now() - mt0} мс):\n${mcpOut.output}`
+            : `Ошибка MCP ${resolvedTool}: ${mcpOut.output}`;
+          toolCalls.push(mkToolCall('call_omni_mcp', resolvedTool, mcpOut.status, Date.now() - mt0, mcpOut.output));
+        }
+      } else if (cleanPrompt === '/mcp' || cleanPrompt.startsWith('/mcp ')) {
+        const q = cleanPrompt.slice(4).trim().toLowerCase();
+        toolName = 'mcp-registry-inspector';
+        const matched = appState.mcpServers.filter(
+          (m) =>
+            !q ||
+            m.id.toLowerCase().includes(q) ||
+            m.capabilities.toLowerCase().includes(q) ||
+            m.tools.some((t) => t.toLowerCase().includes(q)),
+        );
+        const extCount = appState.mcpServers.filter((m) => m.isExternal).length;
+        finalReply = [
+          `MCP-реестр: найдено ${matched.length} из ${appState.mcpServers.length} серверов (внешних HTTP: ${extCount})`,
+          ...matched.slice(0, 12).map((m) => `• ${m.id} [${m.transport || 'builtin'}] — ${m.tools.slice(0, 4).join(', ')}`),
+          'Запуск инструмента: /mcp run omni_ast_skeleton {"source":"pub fn ok() -> bool { true }"}',
+          'Endpoint: /api/mcp/rpc (Streamable HTTP · 37+ инструментов)',
+        ].join('\n');
+        toolCalls.push(mkToolCall('mcp_discover', q || 'all', 'ok', 2, finalReply));
+      } else if (cleanPrompt === '/skill' || cleanPrompt.startsWith('/skill ')) {
+        const q = cleanPrompt.slice(6).trim();
+        toolName = 'skill-disk-inspector';
+        const st0 = Date.now();
+        if (!q) {
+          finalReply = [
+            `Доступно навыков SKILL.md: ${appState.skills.length}`,
+            ...appState.skills.slice(0, 15).map((s) => `• ${s.id} — ${s.title}`),
+            'Используйте /skill <id> для чтения SKILL.md с диска.',
+          ].join('\n');
+          toolCalls.push(mkToolCall('skill_list', 'all', 'ok', Date.now() - st0, finalReply));
+        } else {
+          try {
+            const diskSkill = readSkillFilesFromDisk(ctx.workspaceRoot, q);
+            finalReply = `SKILL.md (${diskSkill.dirRel}):\n\n${diskSkill.skillMdContent.slice(0, 1400)}`;
+            toolCalls.push(mkToolCall('skill_read', q, 'ok', Date.now() - st0, finalReply, [`${diskSkill.dirRel}/SKILL.md`]));
+          } catch {
+            const ql = q.toLowerCase();
+            const hits = appState.skills.filter(
+              (s) => s.id.toLowerCase().includes(ql) || s.title.toLowerCase().includes(ql) || s.keywords.some((k) => k.toLowerCase().includes(ql)),
+            );
+            finalReply =
+              hits.length > 0
+                ? `Найдены навыки по «${q}» (${hits.length}):\n` + hits.slice(0, 10).map((s) => `• ${s.id} — ${s.title}`).join('\n')
+                : `Навык «${q}» не найден. Всего навыков: ${appState.skills.length}.`;
+            toolCalls.push(mkToolCall('skill_search', q, hits.length > 0 ? 'ok' : 'error', Date.now() - st0, finalReply));
+          }
+        }
+      } else if (cleanPrompt === '/coders') {
+        toolName = 'coder-environment-scan';
+        const ct0 = Date.now();
+        const env = await detectLocalCoderEnvironment(ctx.workspaceRoot);
+        const daemons = Array.from(clients).filter((c) => c.ws.readyState === WebSocket.OPEN && c.role === 'host_daemon');
+        const configuredCoders = (['claude_code', 'codex', 'opencode', 'cursor', 'antigravity', 'omnicoder'] as RemoteCoderKind[])
+          .map((c) => buildCoderIntegrationBundle({ coder: c, baseUrl: 'http://localhost:3000', workspaceRoot: ctx.workspaceRoot }))
+          .filter((b) => b.alreadyConfigured)
+          .map((b) => `${b.label} (${b.configRelPath})`);
+        finalReply = [
+          `Скан окружения кодеров (${env.platform}/${env.arch}, Node ${env.nodeVersion}):`,
+          `• Найденные бинарники: ${env.binaries.filter((b) => b.installed).map((b) => b.bin).join(', ') || 'нет'}`,
+          `• CLI-кодеры в PATH: ${env.binaries.filter((b) => b.category === 'coder' && b.installed).map((b) => b.bin).join(', ') || 'нет (используйте Host Daemon или API-провайдер)'}`,
+          `• Ollama: ${env.ollama.reachable ? `онлайн (${env.ollama.models.length} моделей)` : `недоступна (${env.ollama.error || 'offline'})`}`,
+          `• Подключённые WS Host Daemons: ${daemons.length}${daemons.length ? ` (${daemons.map((d) => d.deviceName).join(', ')})` : ''}`,
+          `• Настроенные конфиги в проекте: ${configuredCoders.length ? configuredCoders.join(', ') : 'пока не записаны (откройте «Подключить кодер»)'}`,
+        ].join('\n');
+        toolCalls.push(mkToolCall('coder_env_scan', 'host', 'ok', Date.now() - ct0, finalReply));
       } else if (cleanPrompt.startsWith('/research ')) {
         const topic = cleanPrompt.slice(10).trim();
         toolName = 'openresearch-frankenstein';
@@ -554,10 +1049,56 @@ export function attachRemoteBridgeServer(
           }
         }
       } else if (session.executionMode === 'plan' && !cleanPrompt.startsWith('/dag ') && !cleanPrompt.startsWith('/wave ')) {
-        // PLAN MODE: Try real autonomous multi-step AI planner (read-only + set_plan), fallback to local DAG planner
+        // PLAN MODE: Honor custom_provider autonomous read-only planner first, then Gemini loop, then local DAG planner
         toolName = 'plan-architect';
         let aiPlanned = false;
-        if (process.env.GEMINI_API_KEY && appState.privacyScope === 'STANDARD_CLOUD_ALLOWED') {
+        const planProvTarget =
+          (requestedBackend === 'custom_provider' || requestedBackend === 'auto') &&
+          (appState.llmProviders?.length ?? 0) > 0
+            ? resolveSessionProviderTarget({
+                providers: appState.llmProviders ?? [],
+                models: appState.llmModels ?? [],
+                preferredProviderId: session.providerId,
+                sessionModelId: session.model,
+              })
+            : null;
+        if (planProvTarget && (requestedBackend === 'custom_provider' || (requestedBackend === 'auto' && planProvTarget.hasKeyOrLocal))) {
+          const pLoop = await runProviderAutonomousLoop({
+            target: planProvTarget,
+            privacyScope: appState.privacyScope,
+            coder: session.coder,
+            executionMode: 'plan',
+            permissionPolicy: 'read_only',
+            reasoningEffort: session.reasoningEffort,
+            customRules: session.customRules,
+            pinnedSkillGuides,
+            externalMcpSummaries,
+            attachedSnippets,
+            recentHistory: session.messages
+              .filter((m) => m.role === 'user' || m.role === 'agent')
+              .slice(-4)
+              .map((m) => ({ role: m.role === 'user' ? 'user' : 'agent', content: m.content })),
+            userPrompt: `${cleanPrompt}\n\nПроанализируй реальные файлы через инструменты и вызови set_plan с конкретными шагами (без правок на диске).`,
+            isCancelled: () => cancelledSessions.has(session.id),
+            onToolStep: (st) => {
+              const tr = mkToolCall(st.tool, st.argsSummary, st.status, st.durationMs, st.output, st.files);
+              toolCalls.push(tr);
+              broadcastToClients({ type: 'session:tool_step', sessionId: session.id, step: tr });
+            },
+            executeTool: (name, args) =>
+              runCustomLoopTool('plan', planProvTarget.provider.name, () => undefined, name, args),
+          });
+          if (pLoop.ok) {
+            aiPlanned = true;
+            session.lastBackendUsed = `provider:${planProvTarget.provider.name}/${pLoop.modelUsed}`;
+            finalReply = `Режим PLAN (${planProvTarget.provider.name} · ${pLoop.roundsUsed} раунд. · ${pLoop.toolCallsCount} вызов.):\n\n${pLoop.reply}`;
+          } else if (requestedBackend === 'custom_provider') {
+            aiPlanned = true;
+            session.lastBackendUsed = `provider_error:${planProvTarget.provider.name}`;
+            finalReply = `Ошибка провайдера «${planProvTarget.provider.name}»: ${pLoop.error}`;
+          }
+        }
+        if (!aiPlanned && (requestedBackend === 'auto' || requestedBackend === 'gemini_api') && process.env.GEMINI_API_KEY && appState.privacyScope === 'STANDARD_CLOUD_ALLOWED') {
           const loop = await runAutonomousAgentLoop({
             workspaceRoot: ctx.workspaceRoot,
             coder: session.coder,
@@ -565,6 +1106,10 @@ export function attachRemoteBridgeServer(
             reasoningEffort: session.reasoningEffort,
             permissionPolicy: 'read_only',
             customRules: session.customRules,
+            pinnedSkillGuides,
+            externalMcpSummaries,
+            onCallExternalMcp: callExternalMcp,
+            onCallOmniMcp: callOmniMcp,
             userPrompt: `${cleanPrompt}\n\nПроанализируй реальные файлы репозитория через инструменты и вызови set_plan с конкретными шагами реализации (без правок на диске).`,
             attachedSnippets,
             recentHistory: session.messages
@@ -585,6 +1130,7 @@ export function attachRemoteBridgeServer(
           });
           if (loop.ok) {
             aiPlanned = true;
+            session.lastBackendUsed = 'gemini_api';
             finalReply = `Режим PLAN (автономный анализ · ${loop.roundsUsed} раунд. · ${loop.toolCalls.length} вызов.):\n\n${loop.reply}`;
           }
         }
@@ -622,10 +1168,56 @@ export function attachRemoteBridgeServer(
           ].join('\n');
         }
       } else if (session.executionMode === 'ask' && !cleanPrompt.startsWith('/dag ') && !cleanPrompt.startsWith('/wave ')) {
-        // ASK MODE: Autonomous multi-step read-only tool-calling Q&A over the real repo
+        // ASK MODE: Honor custom_provider read-only tool loop first, then Gemini loop, then local ripgrep Q&A
         toolName = 'codebase-ask-qa';
         let answeredByLoop = false;
-        if (process.env.GEMINI_API_KEY && appState.privacyScope === 'STANDARD_CLOUD_ALLOWED') {
+        const askProvTarget =
+          (requestedBackend === 'custom_provider' || requestedBackend === 'auto') &&
+          (appState.llmProviders?.length ?? 0) > 0
+            ? resolveSessionProviderTarget({
+                providers: appState.llmProviders ?? [],
+                models: appState.llmModels ?? [],
+                preferredProviderId: session.providerId,
+                sessionModelId: session.model,
+              })
+            : null;
+        if (askProvTarget && (requestedBackend === 'custom_provider' || (requestedBackend === 'auto' && askProvTarget.hasKeyOrLocal))) {
+          const aLoop = await runProviderAutonomousLoop({
+            target: askProvTarget,
+            privacyScope: appState.privacyScope,
+            coder: session.coder,
+            executionMode: 'ask',
+            permissionPolicy: 'read_only',
+            reasoningEffort: session.reasoningEffort,
+            customRules: session.customRules,
+            pinnedSkillGuides,
+            externalMcpSummaries,
+            attachedSnippets,
+            recentHistory: session.messages
+              .filter((m) => m.role === 'user' || m.role === 'agent')
+              .slice(-4)
+              .map((m) => ({ role: m.role === 'user' ? 'user' : 'agent', content: m.content })),
+            userPrompt: cleanPrompt,
+            isCancelled: () => cancelledSessions.has(session.id),
+            onToolStep: (st) => {
+              const tr = mkToolCall(st.tool, st.argsSummary, st.status, st.durationMs, st.output, st.files);
+              toolCalls.push(tr);
+              broadcastToClients({ type: 'session:tool_step', sessionId: session.id, step: tr });
+            },
+            executeTool: (name, args) =>
+              runCustomLoopTool('ask', askProvTarget.provider.name, () => undefined, name, args),
+          });
+          if (aLoop.ok) {
+            answeredByLoop = true;
+            session.lastBackendUsed = `provider:${askProvTarget.provider.name}/${aLoop.modelUsed}`;
+            finalReply = `Режим ASK (${askProvTarget.provider.name} · ${aLoop.roundsUsed} раунд. · ${aLoop.toolCallsCount} вызов.):\n\n${aLoop.reply}`;
+          } else if (requestedBackend === 'custom_provider') {
+            answeredByLoop = true;
+            session.lastBackendUsed = `provider_error:${askProvTarget.provider.name}`;
+            finalReply = `Ошибка провайдера «${askProvTarget.provider.name}»: ${aLoop.error}`;
+          }
+        }
+        if (!answeredByLoop && (requestedBackend === 'auto' || requestedBackend === 'gemini_api') && process.env.GEMINI_API_KEY && appState.privacyScope === 'STANDARD_CLOUD_ALLOWED') {
           const loop = await runAutonomousAgentLoop({
             workspaceRoot: ctx.workspaceRoot,
             coder: session.coder,
@@ -633,6 +1225,10 @@ export function attachRemoteBridgeServer(
             reasoningEffort: session.reasoningEffort,
             permissionPolicy: 'read_only',
             customRules: session.customRules,
+            pinnedSkillGuides,
+            externalMcpSummaries,
+            onCallExternalMcp: callExternalMcp,
+            onCallOmniMcp: callOmniMcp,
             userPrompt: cleanPrompt,
             attachedSnippets,
             recentHistory: session.messages
@@ -653,6 +1249,7 @@ export function attachRemoteBridgeServer(
           });
           if (loop.ok) {
             answeredByLoop = true;
+            session.lastBackendUsed = 'gemini_api';
             finalReply = `Режим ASK (${loop.roundsUsed} раунд. · ${loop.toolCalls.length} вызов. инструментов):\n\n${loop.reply}`;
           }
         }
@@ -790,9 +1387,92 @@ export function attachRemoteBridgeServer(
         }
 
         let usedAutonomousLoop = false;
+        let usedCustomProvider = false;
         let tokensSavedEst = 0;
 
+        // 1) Explicit or matched custom LLM provider (OpenAI-compatible / Anthropic / Ollama)
+        const providerTarget =
+          (requestedBackend === 'custom_provider' || requestedBackend === 'auto') &&
+          (appState.llmProviders?.length ?? 0) > 0
+            ? resolveSessionProviderTarget({
+                providers: appState.llmProviders ?? [],
+                models: appState.llmModels ?? [],
+                preferredProviderId: session.providerId,
+                sessionModelId: session.model,
+              })
+            : null;
+
         if (
+          providerTarget &&
+          (requestedBackend === 'custom_provider' || (requestedBackend === 'auto' && providerTarget.hasKeyOrLocal)) &&
+          !cancelledSessions.has(session.id)
+        ) {
+          let customDiffsCreated = 0;
+          const provRes = await runProviderAutonomousLoop({
+            target: providerTarget,
+            privacyScope: appState.privacyScope,
+            coder: session.coder,
+            executionMode: session.executionMode,
+            permissionPolicy: session.permissionPolicy,
+            reasoningEffort: session.reasoningEffort,
+            customRules: session.customRules,
+            pinnedSkillGuides,
+            externalMcpSummaries,
+            attachedSnippets,
+            recentHistory: session.messages
+              .filter((m) => m.role === 'user' || m.role === 'agent')
+              .slice(-6)
+              .map((m) => ({ role: m.role === 'user' ? 'user' : 'agent', content: m.content })),
+            userPrompt: cleanPrompt,
+            isCancelled: () => cancelledSessions.has(session.id),
+            onToolStep: (st) => {
+              const tr = mkToolCall(st.tool, st.argsSummary, st.status, st.durationMs, st.output, st.files);
+              toolCalls.push(tr);
+              broadcastToClients({ type: 'session:tool_step', sessionId: session.id, step: tr });
+            },
+            executeTool: (name, args) =>
+              runCustomLoopTool(
+                'mutate',
+                providerTarget.provider.name,
+                () => {
+                  customDiffsCreated += 1;
+                },
+                name,
+                args,
+              ),
+          });
+
+          if (provRes.ok) {
+            usedCustomProvider = true;
+            session.lastBackendUsed = `provider:${providerTarget.provider.name}/${provRes.modelUsed}`;
+            tokensSavedEst = provRes.toolCallsCount * 160 + customDiffsCreated * 300;
+            const diffBadge =
+              customDiffsCreated > 0
+                ? `\n\nСоздано Diff-патчей для проверки: ${customDiffsCreated}. Откройте вкладку «Diff».`
+                : '';
+            finalReply =
+              `Агент ${session.coder} [${session.executionMode.toUpperCase()} · ${providerTarget.provider.name} · ${provRes.modelUsed} · ${provRes.roundsUsed} раунд. · ${provRes.toolCallsCount} вызов. · ${provRes.durationMs} мс]:\n\n` +
+              provRes.reply +
+              diffBadge;
+          } else if (requestedBackend === 'custom_provider') {
+            usedCustomProvider = true;
+            session.lastBackendUsed = `provider_error:${providerTarget.provider.name}`;
+            finalReply =
+              `Ошибка обращения к выбранному провайдеру «${providerTarget.provider.name}» (${providerTarget.endpointUrl}):\n` +
+              `${provRes.error}\n\nПроверьте API-ключ, базовый URL или доступность локального сервера во вкладке «Подключить кодер».`;
+          }
+        } else if (requestedBackend === 'custom_provider' && !providerTarget) {
+          usedCustomProvider = true;
+          session.lastBackendUsed = 'provider_missing';
+          finalReply =
+            `Для сессии выбран режим «Свой API-провайдер», но провайдер не выбран или отключён.\n` +
+            `Откройте «Подключить кодер», выберите провайдер (Ollama / OpenRouter / DeepSeek / OpenAI / Anthropic) и привяжите его к сессии.`;
+        }
+
+        // 2) Built-in autonomous Gemini tool-calling loop
+        if (
+          !usedCustomProvider &&
+          (requestedBackend === 'auto' || requestedBackend === 'gemini_api') &&
           process.env.GEMINI_API_KEY &&
           appState.privacyScope === 'STANDARD_CLOUD_ALLOWED' &&
           !cancelledSessions.has(session.id)
@@ -804,6 +1484,10 @@ export function attachRemoteBridgeServer(
             reasoningEffort: session.reasoningEffort,
             permissionPolicy: session.permissionPolicy,
             customRules: session.customRules,
+            pinnedSkillGuides,
+            externalMcpSummaries,
+            onCallExternalMcp: callExternalMcp,
+            onCallOmniMcp: callOmniMcp,
             userPrompt: cleanPrompt,
             attachedSnippets,
             recentHistory: session.messages
@@ -828,19 +1512,28 @@ export function attachRemoteBridgeServer(
           });
           if (loop.ok) {
             usedAutonomousLoop = true;
+            session.lastBackendUsed = 'gemini_api';
             tokensSavedEst = loop.toolCalls.length * 180 + loop.createdDiffIds.length * 320;
             const diffBadge =
               loop.createdDiffIds.length > 0
                 ? `\n\nСоздано Diff-патчей для проверки: ${loop.createdDiffIds.length}. Откройте карточку Diff ниже или вкладку «Diff & Откат».`
                 : '';
             finalReply =
-              `Агент ${session.coder} [${session.executionMode.toUpperCase()} · ${loop.roundsUsed} раунд. · ${loop.toolCalls.length} вызов.]:\n\n` +
+              `Агент ${session.coder} [${session.executionMode.toUpperCase()} · Gemini API · ${loop.roundsUsed} раунд. · ${loop.toolCalls.length} вызов.]:\n\n` +
               loop.reply +
               diffBadge;
           }
+        } else if (!usedCustomProvider && requestedBackend === 'gemini_api') {
+          usedCustomProvider = true;
+          session.lastBackendUsed = 'gemini_unavailable';
+          finalReply =
+            appState.privacyScope !== 'STANDARD_CLOUD_ALLOWED'
+              ? `Режим Gemini API заблокирован PrivacyGate (${appState.privacyScope}). Переключите PrivacyGate или выберите локального провайдера.`
+              : `GEMINI_API_KEY не задан на сервере. Подключите свой API-провайдер или локальный CLI-демон во вкладке «Подключить кодер».`;
         }
 
-        if (!usedAutonomousLoop) {
+        if (!usedAutonomousLoop && !usedCustomProvider) {
+          session.lastBackendUsed = 'local_pipeline';
           const dag = buildAutonomousTaskDAG(cleanPrompt, {
             coder: session.coder,
             policyProfile: session.executionMode === 'auto' ? 'ultra_fast_local' : 'balanced_standard',
@@ -1056,6 +1749,7 @@ export function attachRemoteBridgeServer(
           client.role = 'host_daemon';
           client.daemonCoder = (msg.coder as RemoteCoderKind) || 'claude_code';
           client.daemonCwd = String(msg.cwd || '');
+          client.daemonAgentCmd = typeof msg.agentCmd === 'string' ? msg.agentCmd : undefined;
           device.role = 'host_daemon';
           device.attachedCoders = [client.daemonCoder];
           const existing = bridgeState.sessions.find((s) => s.daemonDeviceId === device.id);
@@ -1068,6 +1762,16 @@ export function attachRemoteBridgeServer(
             });
           }
           broadcastSessions();
+          return;
+        }
+
+        if (type === 'daemon:pong' && msg.nonce) {
+          const nonce = String(msg.nonce);
+          const pending = pendingDaemonPings.get(nonce);
+          if (pending) {
+            pendingDaemonPings.delete(nonce);
+            pending.resolve(Math.max(1, Date.now() - pending.startedAt));
+          }
           return;
         }
 
@@ -1403,11 +2107,27 @@ export function attachRemoteBridgeServer(
       return;
     }
     cancelledSessions.add(sid);
+    // Forward real Stop signal to connected host daemon if bound/matching
+    const targetDaemon = Array.from(clients).find(
+      (c) =>
+        c.ws.readyState === WebSocket.OPEN &&
+        c.role === 'host_daemon' &&
+        (session.daemonDeviceId ? c.deviceId === session.daemonDeviceId : c.daemonCoder === session.coder),
+    );
+    if (targetDaemon) {
+      try {
+        targetDaemon.ws.send(JSON.stringify({ type: 'daemon:stop', sessionId: sid }));
+      } catch {
+        // best-effort WS signal
+      }
+    }
     session.status = session.daemonDeviceId ? 'online_external' : 'idle';
     appendRemoteSessionMessage(bridgeState, sid, {
       role: 'system',
       coder: session.coder,
-      content: 'Выполнение задачи остановлено оператором (Stop Signal).',
+      content: targetDaemon
+        ? `Выполнение остановлено оператором (Stop Signal отправлен демону ${targetDaemon.deviceName}).`
+        : 'Выполнение задачи остановлено оператором (Stop Signal).',
     });
     broadcastSessions();
     res.json({ ok: true, session, sessions: bridgeState.sessions });
@@ -1452,11 +2172,34 @@ export function attachRemoteBridgeServer(
       ? (req.body.permissionPolicy as PermissionPolicy)
       : undefined;
 
+    const allowedBackends: ExecutionBackend[] = ['auto', 'host_daemon', 'custom_provider', 'gemini_api', 'local_pipeline'];
+    const executionBackend = allowedBackends.includes(req.body?.executionBackend)
+      ? (req.body.executionBackend as ExecutionBackend)
+      : undefined;
+
+    const daemonDeviceIdPatch =
+      req.body?.daemonDeviceId === null
+        ? null
+        : typeof req.body?.daemonDeviceId === 'string'
+          ? req.body.daemonDeviceId
+          : undefined;
+
+    const providerIdPatch =
+      req.body?.providerId === null
+        ? null
+        : typeof req.body?.providerId === 'string'
+          ? req.body.providerId
+          : undefined;
+
     const updated = updateRemoteSession(bridgeState, String(req.params.id || ''), {
       title: typeof req.body?.title === 'string' ? req.body.title : undefined,
       coder,
       persona,
       model: typeof req.body?.model === 'string' ? req.body.model : undefined,
+      workspaceDir: typeof req.body?.workspaceDir === 'string' ? req.body.workspaceDir : undefined,
+      daemonDeviceId: daemonDeviceIdPatch,
+      executionBackend,
+      providerId: providerIdPatch,
       status,
       executionMode,
       reasoningEffort,
@@ -1726,10 +2469,15 @@ export function attachRemoteBridgeServer(
       }
 
       const safe = resolveSafeWorkspacePath(ctx.workspaceRoot, proposal.filePath);
-      const currentDisk = fs.existsSync(safe.abs) ? fs.readFileSync(safe.abs, 'utf-8') : proposal.originalContent;
-      const backupCp = createSessionCheckpoint(bridgeState, sid, `Бэкап до патча ${safe.rel}`, [
-        { path: safe.rel, originalContent: currentDisk },
-      ]);
+      const existedBefore = fs.existsSync(safe.abs);
+      const currentDisk = existedBefore ? fs.readFileSync(safe.abs, 'utf-8') : proposal.originalContent;
+      const backupCp = createSessionCheckpoint(
+        bridgeState,
+        sid,
+        existedBefore ? `Бэкап до патча ${safe.rel}` : `До создания ${safe.rel}`,
+        existedBefore ? [{ path: safe.rel, originalContent: currentDisk }] : undefined,
+      );
+      fs.mkdirSync(path.dirname(safe.abs), { recursive: true });
       fs.writeFileSync(safe.abs, proposal.proposedContent, 'utf-8');
       markDiffProposalStatus(bridgeState, sid, diffId, 'applied', backupCp?.id);
       appendRemoteSessionMessage(bridgeState, sid, {
@@ -1737,10 +2485,12 @@ export function attachRemoteBridgeServer(
         coder: session.coder,
         toolName: 'diff-apply-engine',
         proofBlake3: blake3Hex(`${safe.rel}:${proposal.proposedContent}`).slice(0, 24),
-        content: `Патч применён к файлу ${safe.rel} (+${proposal.addedLines} / -${proposal.removedLines}). Создан чекпоинт отката «${backupCp?.label ?? ''}» — можно вернуть прежний файл в 1 клик.`,
+        content: existedBefore
+          ? `Патч применён к файлу ${safe.rel} (+${proposal.addedLines} / -${proposal.removedLines}). Создан чекпоинт отката «${backupCp?.label ?? ''}» — можно вернуть прежний файл в 1 клик.`
+          : `Создан новый файл ${safe.rel} (+${proposal.addedLines} строк) по утверждённому Diff-патчу.`,
         toolCalls: [
           mkToolCall(
-            'apply_unified_diff',
+            existedBefore ? 'apply_unified_diff' : 'create_file_from_diff',
             safe.rel,
             'ok',
             6,
@@ -1996,6 +2746,74 @@ export function attachRemoteBridgeServer(
     }
   });
 
+  app.get('/api/ide/git/branches', async (_req, res) => {
+    try {
+      const branches = await listIdeGitBranches(ctx.workspaceRoot);
+      res.json({ ok: true, ...branches });
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/ide/git/checkout', async (req, res) => {
+    try {
+      const branch = String(req.body?.branch || '').trim();
+      const createNew = Boolean(req.body?.createNew);
+      const result = await checkoutIdeGitBranch(ctx.workspaceRoot, branch, createNew);
+      const status = await getIdeGitStatus(ctx.workspaceRoot);
+      ctx.broadcastFleetEvent({
+        level: 'ok',
+        step: 'git-checkout',
+        message: `Git ветка: ${result.branch}${createNew ? ' (создана)' : ''}`,
+      });
+      res.json({ ...result, status });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.get('/api/ide/git/commit-diff', async (req, res) => {
+    try {
+      const hash = String(req.query.hash || '').trim();
+      if (!hash) {
+        res.status(400).json({ error: 'Укажите hash коммита' });
+        return;
+      }
+      const diff = await getIdeGitCommitDiff(ctx.workspaceRoot, hash);
+      res.json(diff);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.get('/api/ide/typecheck', async (_req, res) => {
+    try {
+      const result = await runWorkspaceTypecheck(ctx.workspaceRoot);
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/ide/typecheck', async (_req, res) => {
+    try {
+      const result = await runWorkspaceTypecheck(ctx.workspaceRoot);
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/ide/test-run', async (req, res) => {
+    try {
+      const testPath = typeof req.body?.testPath === 'string' ? req.body.testPath.trim() : undefined;
+      const result = await runWorkspaceTests(ctx.workspaceRoot, testPath);
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: (err as Error).message });
+    }
+  });
+
   app.post('/api/ide/propose-diff', (req, res) => {
     try {
       const filePath = String(req.body?.filePath || '').trim();
@@ -2028,6 +2846,64 @@ export function attachRemoteBridgeServer(
     }
   });
 
+  app.post('/api/ide/ai-review', async (req, res) => {
+    try {
+      const filePath = String(req.body?.filePath || '').trim();
+      const instruction = typeof req.body?.instruction === 'string' ? req.body.instruction.trim() : '';
+      const addToSession = Boolean(req.body?.addToSession);
+      const requestedSessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim() : '';
+      if (!filePath) {
+        res.status(400).json({ error: 'Укажите filePath для AI-ревью' });
+        return;
+      }
+      const targetSession = addToSession
+        ? bridgeState.sessions.find((s) => s.id === requestedSessionId) ?? bridgeState.sessions[0] ?? null
+        : null;
+
+      const aiRes = await runRealAiDiffProposal({
+        workspaceRoot: ctx.workspaceRoot,
+        filePath,
+        instruction,
+        coder: targetSession?.coder ?? 'antigravity',
+        onCreateDiffProposal: targetSession
+          ? (input) => addDiffProposal(bridgeState, targetSession.id, input)
+          : undefined,
+      });
+
+      if (targetSession && aiRes.proposal) {
+        appendRemoteSessionMessage(bridgeState, targetSession.id, {
+          role: 'agent',
+          coder: targetSession.coder,
+          toolName: 'ai-diff-review',
+          durationMs: aiRes.durationMs,
+          proofBlake3: blake3Hex(`${aiRes.filePath}:${aiRes.unifiedDiff}`).slice(0, 24),
+          content: aiRes.summary,
+          toolCalls: [aiRes.toolTrace],
+        });
+        broadcastSessions();
+      }
+
+      res.json({
+        ok: aiRes.ok,
+        noChanges: aiRes.noChanges,
+        filePath: aiRes.filePath,
+        title: aiRes.title,
+        reason: aiRes.reason,
+        originalContent: aiRes.originalContent,
+        proposedContent: aiRes.proposedContent,
+        unifiedDiff: aiRes.unifiedDiff,
+        addedLines: aiRes.addedLines,
+        removedLines: aiRes.removedLines,
+        durationMs: aiRes.durationMs,
+        summary: aiRes.summary,
+        proposal: aiRes.proposal,
+        sessionId: targetSession?.id ?? null,
+      });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
   app.post('/api/ide/run', async (req, res) => {
     try {
       const command = String(req.body?.command || '').trim();
@@ -2036,6 +2912,260 @@ export function attachRemoteBridgeServer(
     } catch (err) {
       res.status(500).json({ ok: false, allowed: false, error: (err as Error).message });
     }
+  });
+
+  // --- Real Coder Connection & Multi-Backend Bridge Routes (/api/coders/*) ---
+  const ALLOWED_CODERS: RemoteCoderKind[] = ['antigravity', 'opencode', 'claude_code', 'cursor', 'codex', 'omnicoder'];
+
+  app.get('/api/coders/status', async (req, res) => {
+    try {
+      const baseUrl = resolveRequestBaseUrl(req);
+      const appState = ctx.getAppState();
+      const env = await detectLocalCoderEnvironment(ctx.workspaceRoot);
+      const daemons = Array.from(clients)
+        .filter((c) => c.role === 'host_daemon' && c.ws.readyState === WebSocket.OPEN)
+        .map((c) => ({
+          deviceId: c.deviceId,
+          deviceName: c.deviceName,
+          coder: c.daemonCoder ?? 'claude_code',
+          cwd: c.daemonCwd ?? '',
+          agentCmd: c.daemonAgentCmd ?? '',
+          connectedAt: c.connectedAt,
+        }));
+
+      const providers = (appState.llmProviders ?? []).map((p) => ({
+        id: p.id,
+        name: p.name,
+        format: p.format,
+        baseUrl: p.baseUrl,
+        isLocal: p.isLocal,
+        enabled: p.enabled,
+        envKey: p.envKey,
+        hasApiKey: Boolean(p.envKey && String(process.env[p.envKey] || '').trim()),
+      }));
+
+      const llmModels = (appState.llmModels ?? [])
+        .filter((m) => m.enabled)
+        .map((m) => ({
+          id: m.id,
+          modelId: m.modelId,
+          displayName: m.displayName,
+          providerId: m.providerId,
+        }));
+
+      const externalMcps = (appState.mcpServers ?? [])
+        .filter((m) => m.isExternal)
+        .map((m) => ({
+          id: m.id,
+          endpointUrl: m.endpointUrl ?? '',
+          tools: m.tools,
+          lastProbeOk: Boolean(m.lastProbeOk),
+          lastLatencyMs: m.lastLatencyMs,
+          lastProbeError: m.lastProbeError,
+          protocolVersion: m.protocolVersion,
+        }));
+
+      const bundles = ALLOWED_CODERS.map((coder) =>
+        buildCoderIntegrationBundle({
+          coder,
+          baseUrl,
+          workspaceRoot: ctx.workspaceRoot,
+          provider: (appState.llmProviders ?? []).find((p) => p.enabled) ?? null,
+        }),
+      );
+
+      res.json({
+        ok: true,
+        mcpHttpUrl: `${baseUrl}/api/mcp/rpc`,
+        wsUrl: baseUrl.replace(/^https:/i, 'wss:').replace(/^http:/i, 'ws:') + '/ws/remote',
+        geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+        privacyScope: appState.privacyScope,
+        env,
+        daemons,
+        providers,
+        llmModels,
+        externalMcps,
+        configs: bundles.map((b) => ({
+          coder: b.coder,
+          label: b.label,
+          configRelPath: b.configRelPath,
+          existsInWorkspace: b.existsInWorkspace,
+          alreadyConfigured: b.alreadyConfigured,
+        })),
+      });
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  app.get('/api/coders/config', (req, res) => {
+    const baseUrl = resolveRequestBaseUrl(req);
+    const appState = ctx.getAppState();
+    const rawCoder = String(req.query.coder || 'claude_code') as RemoteCoderKind;
+    const coder: RemoteCoderKind = ALLOWED_CODERS.includes(rawCoder) ? rawCoder : 'claude_code';
+    const providerId = typeof req.query.providerId === 'string' ? req.query.providerId.trim() : '';
+    const modelId = typeof req.query.modelId === 'string' ? req.query.modelId.trim() : '';
+    const provider = providerId
+      ? (appState.llmProviders ?? []).find((p) => p.id === providerId) ?? null
+      : (appState.llmProviders ?? []).find((p) => p.enabled) ?? null;
+
+    const bundle = buildCoderIntegrationBundle({
+      coder,
+      baseUrl,
+      workspaceRoot: ctx.workspaceRoot,
+      provider,
+      modelId: modelId || undefined,
+    });
+
+    if (req.query.raw === '1') {
+      res.type(bundle.configFormat === 'toml' ? 'text/plain; charset=utf-8' : 'application/json; charset=utf-8');
+      res.send(bundle.configContent);
+      return;
+    }
+    res.json({ ok: true, bundle });
+  });
+
+  app.post('/api/coders/install', (req, res) => {
+    try {
+      const baseUrl = resolveRequestBaseUrl(req);
+      const appState = ctx.getAppState();
+      const rawCoder = String(req.body?.coder || 'claude_code') as RemoteCoderKind;
+      const coder: RemoteCoderKind = ALLOWED_CODERS.includes(rawCoder) ? rawCoder : 'claude_code';
+      const providerId = typeof req.body?.providerId === 'string' ? req.body.providerId.trim() : '';
+      const modelId = typeof req.body?.modelId === 'string' ? req.body.modelId.trim() : '';
+      const provider = providerId
+        ? (appState.llmProviders ?? []).find((p) => p.id === providerId) ?? null
+        : (appState.llmProviders ?? []).find((p) => p.enabled) ?? null;
+
+      const bundle = buildCoderIntegrationBundle({
+        coder,
+        baseUrl,
+        workspaceRoot: ctx.workspaceRoot,
+        provider,
+        modelId: modelId || undefined,
+      });
+      const written = writeCoderConfigToWorkspace(ctx.workspaceRoot, bundle);
+      ctx.broadcastFleetEvent({
+        level: 'ok',
+        step: 'coder-config-install',
+        message: `Записан конфиг ${written.relPath} для ${bundle.label} (${written.bytes} Б, ${written.merged ? 'объединён' : 'создан'})`,
+      });
+      res.json({ ...written, bundle });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.get('/api/coders/mcp-bridge-script', (req, res) => {
+    const baseUrl = resolveRequestBaseUrl(req);
+    const script = generateMcpStdioBridgeScript(`${baseUrl}/api/mcp/rpc`);
+    res.setHeader('Content-Disposition', 'attachment; filename="omni-mcp-stdio-bridge.mjs"');
+    res.type('application/javascript; charset=utf-8');
+    res.send(script);
+  });
+
+  app.post('/api/coders/handshake', async (req, res) => {
+    const target = String(req.body?.target || 'mcp');
+    const baseUrl = resolveRequestBaseUrl(req);
+    const appState = ctx.getAppState();
+
+    if (target === 'mcp') {
+      const t0 = Date.now();
+      try {
+        const initResp = await fetch(`${baseUrl}/api/mcp/rpc`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'initialize',
+            params: { protocolVersion: '2024-11-05', clientInfo: { name: 'omni-handshake', version: '1.0' } },
+          }),
+        });
+        const initJson = (await initResp.json()) as { result?: { protocolVersion?: string; serverInfo?: { name?: string; version?: string } } };
+        const sessionId = initResp.headers.get('mcp-session-id') || '';
+
+        const notifResp = await fetch(`${baseUrl}/api/mcp/rpc`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...(sessionId ? { 'Mcp-Session-Id': sessionId } : {}) },
+          body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+        });
+
+        const listResp = await fetch(`${baseUrl}/api/mcp/rpc`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...(sessionId ? { 'Mcp-Session-Id': sessionId } : {}) },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
+        });
+        const listJson = (await listResp.json()) as { result?: { tools?: unknown[] } };
+        const latencyMs = Date.now() - t0;
+        res.json({
+          ok: initResp.ok && notifResp.status === 202 && listResp.ok,
+          target: 'mcp',
+          url: `${baseUrl}/api/mcp/rpc`,
+          latencyMs,
+          protocolVersion: initJson.result?.protocolVersion ?? 'unknown',
+          serverName: initJson.result?.serverInfo?.name ?? 'omniagents-os-mcp',
+          initializedStatus: notifResp.status,
+          toolsCount: listJson.result?.tools?.length ?? 0,
+        });
+      } catch (err) {
+        res.status(502).json({ ok: false, target: 'mcp', error: (err as Error).message });
+      }
+      return;
+    }
+
+    if (target === 'provider') {
+      const providerId = String(req.body?.providerId || '');
+      const provider = (appState.llmProviders ?? []).find((p) => p.id === providerId);
+      if (!provider) {
+        res.status(404).json({ ok: false, target: 'provider', error: 'Провайдер не найден' });
+        return;
+      }
+      const probe = await probeProviderEndpoint(provider);
+      res.json({ target: 'provider', ...probe });
+      return;
+    }
+
+    if (target === 'daemon') {
+      const deviceId = String(req.body?.deviceId || '');
+      const daemon = Array.from(clients).find(
+        (c) => c.role === 'host_daemon' && c.ws.readyState === WebSocket.OPEN && (!deviceId || c.deviceId === deviceId),
+      );
+      if (!daemon) {
+        res.status(404).json({ ok: false, target: 'daemon', error: 'Нет подключённого Host Daemon по WebSocket' });
+        return;
+      }
+      const nonce = crypto.randomBytes(6).toString('hex');
+      const rttMs = await new Promise<number | null>((resolve) => {
+        const timer = setTimeout(() => {
+          pendingDaemonPings.delete(nonce);
+          resolve(null);
+        }, 2500);
+        pendingDaemonPings.set(nonce, {
+          startedAt: Date.now(),
+          resolve: (ms) => {
+            clearTimeout(timer);
+            resolve(ms);
+          },
+        });
+        daemon.ws.send(JSON.stringify({ type: 'daemon:ping', nonce }));
+      });
+      if (rttMs === null) {
+        res.status(504).json({ ok: false, target: 'daemon', deviceId: daemon.deviceId, error: 'Таймаут daemon:pong (2.5с)' });
+        return;
+      }
+      res.json({
+        ok: true,
+        target: 'daemon',
+        deviceId: daemon.deviceId,
+        deviceName: daemon.deviceName,
+        coder: daemon.daemonCoder,
+        rttMs,
+      });
+      return;
+    }
+
+    res.status(400).json({ ok: false, error: `Неизвестная цель проверки: ${target}` });
   });
 
   return { bridgeState, broadcastToClients };

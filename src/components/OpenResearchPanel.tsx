@@ -171,13 +171,17 @@ export const OpenResearchPanel: React.FC<Props> = ({ privacyScope, onRefresh, on
   };
 
   const handleDeleteSaved = async (id: string) => {
+    setErrorMsg(null);
     try {
       const resp = await fetch(`/api/research/openresearch/dossier?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
-      const data = (await resp.json()) as { dossiers?: HistoryItem[] };
+      const data = (await resp.json()) as { dossiers?: HistoryItem[]; error?: string };
+      if (!resp.ok) {
+        throw new Error(data.error || `Не удалось удалить досье (HTTP ${resp.status})`);
+      }
       if (data.dossiers) setHistory(data.dossiers);
       if (dossier?.id === id) setDossier(null);
-    } catch {
-      // ignore delete error
+    } catch (err) {
+      setErrorMsg((err as Error).message);
     }
   };
 

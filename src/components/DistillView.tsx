@@ -162,9 +162,18 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
   };
 
   const handleActivateLora = async (loraId: string) => {
-    await apiPost('/api/distill/activate-lora', { loraId });
-    setNotice('Адаптер горячо переключён в llama.cpp (--lora) без перезапуска службы.');
-    await onRefresh();
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      await apiPost('/api/distill/activate-lora', { loraId });
+      setNotice('Адаптер горячо переключён в llama.cpp (--lora) без перезапуска службы.');
+      await onRefresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (

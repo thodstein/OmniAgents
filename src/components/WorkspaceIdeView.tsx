@@ -10,20 +10,25 @@ import {
   Folder,
   FolderOpen,
   GitBranch,
+  GitCommitHorizontal,
   History,
   ListTree,
+  Minus,
   Play,
+  Plus,
   RefreshCw,
   Replace,
   RotateCcw,
   Save,
   Search,
   Send,
+  Sparkles,
   Terminal,
   Trash2,
   X,
 } from 'lucide-react';
 import { apiDelete, apiGet, apiPost, apiPut } from '../api/client';
+import { classifyDiffLine } from '../engine/agent_edit_helpers';
 import { buildClientInlineDiff, extractDiagnosticLinks } from '../utils/ideClientHelpers';
 
 export interface IdeTreeNode {
@@ -74,7 +79,8 @@ interface IdeGitStatus {
   available: boolean;
   branch: string;
   clean: boolean;
-  changedFiles: Array<{ status: string; path: string }>;
+  stagedCount?: number;
+  changedFiles: Array<{ status: string; path: string; staged?: boolean; unstaged?: boolean }>;
   recentCommits: Array<{ hash: string; message: string; when: string }>;
   error?: string;
 }
@@ -176,7 +182,9 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
   // Git Source Control
   const [gitStatus, setGitStatus] = useState<IdeGitStatus | null>(null);
   const [gitLoading, setGitLoading] = useState(false);
-  const [gitDiffPreview, setGitDiffPreview] = useState<{ path: string; diff: string } | null>(null);
+  const [gitBusy, setGitBusy] = useState(false);
+  const [gitCommitMsg, setGitCommitMsg] = useState('');
+  const [gitDiffPreview, setGitDiffPreview] = useState<{ path: string; diff: string; staged?: boolean } | null>(null);
 
   // Multi-tab real code editor
   const [tabs, setTabs] = useState<OpenEditorTab[]>([]);
@@ -187,6 +195,21 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
   const [showBackups, setShowBackups] = useState(false);
   const [showSymbols, setShowSymbols] = useState(false);
   const [showFindBar, setShowFindBar] = useState(false);
+  const [showAiBar, setShowAiBar] = useState(false);
+  const [aiInstruction, setAiInstruction] = useState('');
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiResult, setAiResult] = useState<{
+    ok: boolean;
+    noChanges: boolean;
+    filePath: string;
+    title: string;
+    reason: string;
+    proposedContent: string;
+    unifiedDiff: string;
+    addedLines: number;
+    removedLines: number;
+    durationMs: number;
+  } | null>(null);
   const [findText, setFindText] = useState('');
   const [replaceText, setReplaceText] = useState('');
   const [highlightedLine, setHighlightedLine] = useState<number | null>(null);
@@ -202,6 +225,21 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
   const [runnerCmd, setRunnerCmd] = useState('npm run lint');
   const [runnerBusy, setRunnerBusy] = useState(false);
   const [runnerLogs, setRunnerLogs] = useState<RunnerLogItem[]>([]);
+
+  // Git Branches
+  const [showBranches, setShowBranches] = useState(false);
+  const [branchesList, setBranchesList] = useState<string[]>([]);
+  const [newBranchName, setNewBranchName] = useState('');
+  const [branchBusy, setBranchBusy] = useState(false);
+
+  // Typecheck & Test quick runners
+  const [typecheckResult, setTypecheckResult] = useState<{
+    ok: boolean;
+    errorsCount: number;
+    diagnostics: string[];
+    summary: string;
+  } | null>(null);
+  const [typecheckBusy, setTypecheckBusy] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const gutterRef = useRef<HTMLDivElement | null>(null);
@@ -579,13 +617,190 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
     }
   };
 
-  const handleInspectGitDiff = async (relPath?: string) => {
+  const handleInspectGitDiff = async (relPath?: string, staged = false) => {
     try {
-      const query = relPath ? `?path=${encodeURIComponent(relPath)}` : '';
+      const qs = new URLSearchParams();
+      if (relPath) qs.set('path', relPath);
+      if (staged) qs.set('staged', '1');
+      const query = qs.toString() ? `?${qs.toString()}` : '';
       const res = await apiGet<{ ok: boolean; path: string; diff: string }>(`/api/ide/git/diff${query}`);
-      setGitDiffPreview({ path: res.path, diff: res.diff });
+      setGitDiffPreview({ path: res.path, diff: res.diff, staged });
     } catch (err) {
       setNotice(`Не удалось загрузить git diff: ${(err as Error).message}`);
+    }
+  };
+
+  const handleGitStage = async (paths?: string[]) => {
+    if (gitBusy) return;
+    setGitBusy(true);
+    try {
+      const res = await apiPost<{ ok: boolean; status: IdeGitStatus }>('/api/ide/git/stage', { paths });
+      setGitStatus(res.status);
+      setNotice(paths ? `В индекс добавлен: ${paths.join(', ')}` : 'Все изменения добавлены в индекс (git add).');
+    } catch (err) {
+      setNotice(`Ошибка git add: ${(err as Error).message}`);
+    } finally {
+      setGitBusy(false);
+    }
+  };
+
+  const handleGitUnstage = async (paths?: string[]) => {
+    if (gitBusy) return;
+    setGitBusy(true);
+    try {
+      const res = await apiPost<{ ok: boolean; status: IdeGitStatus }>('/api/ide/git/unstage', { paths });
+      setGitStatus(res.status);
+      setNotice(paths ? `Убран из индекса: ${paths.join(', ')}` : 'Индекс очищен (git reset HEAD).');
+    } catch (err) {
+      setNotice(`Ошибка unstage: ${(err as Error).message}`);
+    } finally {
+      setGitBusy(false);
+    }
+  };
+
+  const handleGitCommit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const msg = gitCommitMsg.trim();
+    if (!msg || gitBusy) return;
+    setGitBusy(true);
+    try {
+      const res = await apiPost<{ ok: boolean; hash: string; message: string; status: IdeGitStatus }>(
+        '/api/ide/git/commit',
+        { message: msg },
+      );
+      setGitStatus(res.status);
+      setGitCommitMsg('');
+      setGitDiffPreview(null);
+      setNotice(`Создан коммит ${res.hash}: ${res.message}`);
+    } catch (err) {
+      setNotice(`Ошибка коммита: ${(err as Error).message}`);
+    } finally {
+      setGitBusy(false);
+    }
+  };
+
+  const loadBranches = useCallback(async () => {
+    try {
+      const res = await apiGet<{ ok: boolean; current: string; branches: string[] }>('/api/ide/git/branches');
+      setBranchesList(res.branches || []);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleCheckoutBranch = async (branch: string, createNew = false) => {
+    if (branchBusy) return;
+    setBranchBusy(true);
+    try {
+      const res = await apiPost<{ ok: boolean; branch: string; status: IdeGitStatus }>('/api/ide/git/checkout', {
+        branch,
+        createNew,
+      });
+      setGitStatus(res.status);
+      setShowBranches(false);
+      setNewBranchName('');
+      setNotice(createNew ? `Создана и активирована ветка ${res.branch}` : `Переключено на ветку ${res.branch}`);
+      void loadBranches();
+    } catch (err) {
+      setNotice(`Ошибка переключения ветки: ${(err as Error).message}`);
+    } finally {
+      setBranchBusy(false);
+    }
+  };
+
+  const handleInspectCommitDiff = async (hash: string) => {
+    try {
+      const res = await apiGet<{ ok: boolean; hash: string; message: string; diff: string }>(
+        `/api/ide/git/commit-diff?hash=${encodeURIComponent(hash)}`,
+      );
+      setGitDiffPreview({
+        path: `Коммит ${res.hash}: ${res.message}`,
+        diff: res.diff,
+        staged: false,
+      });
+    } catch (err) {
+      setNotice(`Ошибка diff коммита: ${(err as Error).message}`);
+    }
+  };
+
+  const handleRunTypecheck = async () => {
+    setTypecheckBusy(true);
+    setTypecheckResult(null);
+    try {
+      const res = await apiGet<{
+        ok: boolean;
+        errorsCount: number;
+        diagnostics: string[];
+        summary: string;
+      }>('/api/ide/typecheck');
+      setTypecheckResult(res);
+      setNotice(res.summary);
+    } catch (err) {
+      setNotice(`Ошибка typecheck: ${(err as Error).message}`);
+    } finally {
+      setTypecheckBusy(false);
+    }
+  };
+
+  const handleRunAiReview = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!activeTab || aiBusy) return;
+    setAiBusy(true);
+    setAiResult(null);
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        noChanges: boolean;
+        filePath: string;
+        title: string;
+        reason: string;
+        proposedContent: string;
+        unifiedDiff: string;
+        addedLines: number;
+        removedLines: number;
+        durationMs: number;
+        summary: string;
+      }>('/api/ide/ai-review', {
+        filePath: activeTab.path,
+        instruction: aiInstruction.trim(),
+        addToSession: false,
+      });
+      setAiResult(res);
+      if (res.noChanges) {
+        setNotice(`AI-ревью ${res.filePath}: ${res.reason}`);
+      } else {
+        setNotice(`AI подготовил правку «${res.title}» (+${res.addedLines}/-${res.removedLines}) за ${res.durationMs} мс.`);
+      }
+    } catch (err) {
+      setNotice(`Ошибка AI-ревью: ${(err as Error).message}`);
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const handleApplyAiPatchToBuffer = () => {
+    if (!activeTab || !aiResult || aiResult.noChanges) return;
+    handleDraftChange(aiResult.proposedContent);
+    setEditorMode('diff');
+    setNotice(`AI-патч загружен в буфер ${activeTab.path}. Проверьте Diff и нажмите «Сохранить (Ctrl+S)».`);
+  };
+
+  const handleSendAiPatchToAgent = async () => {
+    if (!activeTab || !aiResult || aiResult.noChanges || sendingDiff) return;
+    setSendingDiff(true);
+    try {
+      await apiPost('/api/ide/propose-diff', {
+        filePath: activeTab.path,
+        proposedContent: aiResult.proposedContent,
+        title: aiResult.title || `AI-правка ${activeTab.path}`,
+      });
+      setAiResult(null);
+      setNotice(`AI-патч для ${activeTab.path} отправлен в очередь утверждения агента (Desktop + Mobile).`);
+      void onRefreshState();
+    } catch (err) {
+      setNotice(`Не удалось отправить AI-патч агенту: ${(err as Error).message}`);
+    } finally {
+      setSendingDiff(false);
     }
   };
 
@@ -1007,38 +1222,210 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
             </div>
           )}
 
-          {/* MODE 3: Real Git Source Control */}
+          {/* MODE 3: Real Git Source Control (Stage / Unstage / Colored Diff / Commit) */}
           {sidebarMode === 'git' && (
             <div className="flex flex-col max-h-[640px]">
               <div className="p-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
                 <div className="inline-flex items-center gap-1.5 font-mono text-xs text-slate-800 dark:text-slate-200 truncate">
-                  <GitBranch className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                  <span className="truncate">{gitStatus?.branch || 'загрузка…'}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !showBranches;
+                      setShowBranches(next);
+                      if (next) void loadBranches();
+                    }}
+                    title="Переключить или создать ветку Git"
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 hover:border-emerald-500 font-mono text-xs text-emerald-600 dark:text-emerald-400"
+                  >
+                    <GitBranch className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{gitStatus?.branch || 'загрузка…'}</span>
+                    <ChevronDown className="w-3 h-3 text-slate-400" />
+                  </button>
+                  {typeof gitStatus?.stagedCount === 'number' && gitStatus.stagedCount > 0 && (
+                    <span className="text-[10px] text-emerald-600 dark:text-emerald-400 shrink-0">
+                      · staged {gitStatus.stagedCount}
+                    </span>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void loadGitStatus()}
-                  aria-label="Обновить статус Git"
-                  className="p-1 rounded text-slate-400 hover:text-slate-900 dark:hover:text-white"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${gitLoading ? 'animate-spin' : ''}`} />
-                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void handleRunTypecheck()}
+                    disabled={typecheckBusy}
+                    title="Запустить быструю проверку типов TypeScript (tsc --noEmit)"
+                    className="px-1.5 py-0.5 rounded text-[10px] font-mono border border-slate-300 dark:border-slate-700 text-cyan-600 dark:text-cyan-400 hover:border-cyan-500 disabled:opacity-40"
+                  >
+                    {typecheckBusy ? 'tsc…' : 'tsc'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void loadGitStatus()}
+                    aria-label="Обновить статус Git"
+                    className="p-1 rounded text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${gitLoading ? 'animate-spin' : ''}`} />
+                  </button>
+                </div>
               </div>
 
+              {/* Branch switcher & creator drawer */}
+              {showBranches && (
+                <div className="p-2.5 bg-slate-100/90 dark:bg-[#080D1A] border-b border-slate-200 dark:border-slate-800 space-y-2 text-xs">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                    <span>Ветки Git</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowBranches(false)}
+                      className="text-slate-400 hover:text-slate-200"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                  <div className="space-y-1 max-h-32 overflow-y-auto">
+                    {branchesList.map((b) => {
+                      const isCurrent = b === gitStatus?.branch;
+                      return (
+                        <div
+                          key={b}
+                          className="flex items-center justify-between gap-1 py-1 px-1.5 rounded bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-[11px] font-mono"
+                        >
+                          <span className={isCurrent ? 'text-emerald-500 font-bold' : 'text-slate-300'}>
+                            {isCurrent ? '● ' : '  '}{b}
+                          </span>
+                          {!isCurrent && (
+                            <button
+                              type="button"
+                              disabled={branchBusy}
+                              onClick={() => void handleCheckoutBranch(b)}
+                              className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 hover:bg-emerald-600 hover:text-white text-[10px] text-slate-600 dark:text-slate-300"
+                            >
+                              checkout
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (newBranchName.trim()) void handleCheckoutBranch(newBranchName.trim(), true);
+                    }}
+                    className="flex gap-1 pt-1"
+                  >
+                    <input
+                      type="text"
+                      value={newBranchName}
+                      onChange={(e) => setNewBranchName(e.target.value)}
+                      placeholder="Новая ветка (feat/my-patch)..."
+                      className="flex-1 min-w-0 px-2 py-1 rounded bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 font-mono text-[11px] text-slate-900 dark:text-slate-100"
+                    />
+                    <button
+                      type="submit"
+                      disabled={branchBusy || !newBranchName.trim()}
+                      className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-medium disabled:opacity-40 whitespace-nowrap"
+                    >
+                      + Создать
+                    </button>
+                  </form>
+                </div>
+              )}
+
+              {/* Typecheck quick banner */}
+              {typecheckResult && (
+                <div
+                  className={`p-2 border-b text-[11px] font-mono flex items-start justify-between gap-2 ${
+                    typecheckResult.ok
+                      ? 'bg-emerald-950/40 border-emerald-800/60 text-emerald-300'
+                      : 'bg-rose-950/40 border-rose-800/60 text-rose-300'
+                  }`}
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="font-semibold">{typecheckResult.summary}</div>
+                    {typecheckResult.diagnostics.length > 0 && (
+                      <div className="max-h-24 overflow-y-auto space-y-0.5 text-[10px] text-slate-300">
+                        {typecheckResult.diagnostics.slice(0, 5).map((d, i) => (
+                          <div key={i} className="truncate">{d}</div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setTypecheckResult(null)}
+                    className="text-slate-400 hover:text-white shrink-0"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              )}
+
               <div className="overflow-y-auto p-2.5 space-y-3 text-xs">
+                {/* Commit Form */}
+                {gitStatus && gitStatus.available && (
+                  <form onSubmit={(e) => void handleGitCommit(e)} className="space-y-1.5">
+                    <input
+                      type="text"
+                      value={gitCommitMsg}
+                      onChange={(e) => setGitCommitMsg(e.target.value)}
+                      placeholder="Сообщение коммита..."
+                      className="w-full px-2.5 py-1.5 rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                    />
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="submit"
+                        disabled={gitBusy || !gitCommitMsg.trim() || (gitStatus.stagedCount ?? 0) === 0}
+                        className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-medium disabled:opacity-40"
+                      >
+                        <GitCommitHorizontal className="w-3.5 h-3.5" />
+                        Commit ({gitStatus.stagedCount ?? 0})
+                      </button>
+                      {(gitStatus.stagedCount ?? 0) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void handleInspectGitDiff(undefined, true)}
+                          className="px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 text-[11px] text-slate-600 dark:text-slate-300 hover:border-cyan-500"
+                        >
+                          Staged
+                        </button>
+                      )}
+                    </div>
+                  </form>
+                )}
+
                 <div>
-                  <div className="flex items-center justify-between mb-1.5">
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
                     <span className="font-semibold text-slate-700 dark:text-slate-300">
                       Изменения ({gitStatus?.changedFiles.length ?? 0})
                     </span>
                     {gitStatus && gitStatus.changedFiles.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => void handleInspectGitDiff()}
-                        className="text-[11px] text-blue-600 dark:text-blue-400 hover:underline"
-                      >
-                        Весь diff
-                      </button>
+                      <div className="flex items-center gap-1.5 text-[10px]">
+                        <button
+                          type="button"
+                          disabled={gitBusy}
+                          onClick={() => void handleGitStage()}
+                          className="text-emerald-600 dark:text-emerald-400 hover:underline disabled:opacity-40"
+                        >
+                          + все
+                        </button>
+                        {(gitStatus.stagedCount ?? 0) > 0 && (
+                          <button
+                            type="button"
+                            disabled={gitBusy}
+                            onClick={() => void handleGitUnstage()}
+                            className="text-amber-600 dark:text-amber-400 hover:underline disabled:opacity-40"
+                          >
+                            − все
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void handleInspectGitDiff(undefined, false)}
+                          className="text-blue-600 dark:text-blue-400 hover:underline"
+                        >
+                          diff
+                        </button>
+                      </div>
                     )}
                   </div>
                   {!gitStatus || gitStatus.changedFiles.length === 0 ? (
@@ -1048,23 +1435,55 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
                       {gitStatus.changedFiles.map((f) => (
                         <div
                           key={`${f.status}-${f.path}`}
-                          className="flex items-center justify-between gap-1.5 py-1 px-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800/60 font-mono text-[11px]"
+                          className="flex items-center justify-between gap-1 py-1 px-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800/60 font-mono text-[11px]"
                         >
                           <button
                             type="button"
                             onClick={() => void openFile(f.path)}
                             className="flex-1 min-w-0 text-left truncate text-slate-700 dark:text-slate-300"
                           >
-                            <span className="text-amber-500 mr-1.5 font-semibold">{f.status}</span>
+                            <span
+                              className={`mr-1.5 font-semibold ${
+                                f.staged ? 'text-emerald-500' : 'text-amber-500'
+                              }`}
+                            >
+                              {f.status}
+                            </span>
                             {f.path}
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleInspectGitDiff(f.path)}
-                            className="text-[10px] px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 text-slate-500 hover:text-blue-400 shrink-0"
-                          >
-                            diff
-                          </button>
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            {f.unstaged !== false && (
+                              <button
+                                type="button"
+                                disabled={gitBusy}
+                                title="Добавить в индекс (git add)"
+                                aria-label={`Stage ${f.path}`}
+                                onClick={() => void handleGitStage([f.path])}
+                                className="p-0.5 rounded text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/15 disabled:opacity-40"
+                              >
+                                <Plus className="w-3 h-3" />
+                              </button>
+                            )}
+                            {f.staged && (
+                              <button
+                                type="button"
+                                disabled={gitBusy}
+                                title="Убрать из индекса"
+                                aria-label={`Unstage ${f.path}`}
+                                onClick={() => void handleGitUnstage([f.path])}
+                                className="p-0.5 rounded text-amber-600 dark:text-amber-400 hover:bg-amber-500/15 disabled:opacity-40"
+                              >
+                                <Minus className="w-3 h-3" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => void handleInspectGitDiff(f.path, Boolean(f.staged && !f.unstaged))}
+                              className="text-[10px] px-1 py-0.5 rounded border border-slate-300 dark:border-slate-700 text-slate-500 hover:text-blue-400 shrink-0"
+                            >
+                              diff
+                            </button>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -1074,7 +1493,9 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
                 {gitDiffPreview && (
                   <div className="rounded border border-slate-200 dark:border-slate-800 bg-[#070B14] overflow-hidden">
                     <div className="px-2 py-1 border-b border-slate-800 flex items-center justify-between text-[10px] font-mono text-slate-400">
-                      <span className="truncate">git diff: {gitDiffPreview.path}</span>
+                      <span className="truncate">
+                        git diff {gitDiffPreview.staged ? '--cached ' : ''}: {gitDiffPreview.path}
+                      </span>
                       <button
                         type="button"
                         onClick={() => setGitDiffPreview(null)}
@@ -1083,9 +1504,26 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
                         <X className="w-3 h-3" />
                       </button>
                     </div>
-                    <pre className="p-2 text-[10px] font-mono text-slate-200 max-h-48 overflow-auto whitespace-pre-wrap break-words">
-                      {gitDiffPreview.diff}
-                    </pre>
+                    <div className="p-2 text-[10px] font-mono max-h-52 overflow-auto leading-relaxed">
+                      {gitDiffPreview.diff.split('\n').map((line, idx) => {
+                        const kind = classifyDiffLine(line);
+                        const cls =
+                          kind === 'add'
+                            ? 'text-emerald-300 bg-emerald-950/50 px-1'
+                            : kind === 'remove'
+                              ? 'text-rose-300 bg-rose-950/50 px-1'
+                              : kind === 'hunk'
+                                ? 'text-cyan-400 px-1'
+                                : kind === 'meta'
+                                  ? 'text-slate-500 px-1'
+                                  : 'text-slate-300 px-1';
+                        return (
+                          <div key={idx} className={`${cls} whitespace-pre-wrap break-words`}>
+                            {line || ' '}
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
 
@@ -1104,7 +1542,16 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
                         >
                           <div className="flex items-center justify-between font-mono text-[10px] text-slate-500">
                             <span className="text-blue-500">{c.hash}</span>
-                            <span>{c.when}</span>
+                            <div className="flex items-center gap-1.5">
+                              <span>{c.when}</span>
+                              <button
+                                type="button"
+                                onClick={() => void handleInspectCommitDiff(c.hash)}
+                                className="px-1 py-0.5 rounded border border-slate-300 dark:border-slate-700 text-slate-400 hover:text-cyan-400 text-[9px] font-mono hover:border-cyan-500"
+                              >
+                                diff
+                              </button>
+                            </div>
                           </div>
                           <div className="text-[11px] text-slate-700 dark:text-slate-300 truncate">
                             {c.message}
@@ -1223,6 +1670,18 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
                   )}
                   <button
                     type="button"
+                    onClick={() => setShowAiBar((v) => !v)}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border ${
+                      showAiBar
+                        ? 'border-cyan-500 bg-cyan-50 dark:bg-cyan-950/40 text-cyan-700 dark:text-cyan-300'
+                        : 'border-slate-300 dark:border-slate-700 text-cyan-700 dark:text-cyan-400 hover:border-cyan-500'
+                    }`}
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    AI-правка
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setShowBackups((v) => !v)}
                     className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-500"
                   >
@@ -1230,6 +1689,95 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
                     Бэкапы ({activeTab.backups.length})
                   </button>
                 </div>
+              </div>
+            )}
+
+            {/* Inline Real AI Code Review & Surgical Patch Generator */}
+            {showAiBar && activeTab && (
+              <div className="px-3.5 py-2.5 border-b border-cyan-300/60 dark:border-cyan-800/70 bg-cyan-50/40 dark:bg-[#0B1320] space-y-2 text-xs">
+                <form onSubmit={(e) => void handleRunAiReview(e)} className="flex flex-wrap items-center gap-2">
+                  <Sparkles className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
+                  <input
+                    type="text"
+                    value={aiInstruction}
+                    onChange={(e) => setAiInstruction(e.target.value)}
+                    placeholder="Опишите правку (или оставьте пустым для авто-ревью файла)..."
+                    className="flex-1 min-w-[200px] px-2.5 py-1.5 rounded bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-cyan-500"
+                  />
+                  <button
+                    type="submit"
+                    disabled={aiBusy}
+                    className="px-3 py-1.5 rounded bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-medium disabled:opacity-40 whitespace-nowrap"
+                  >
+                    {aiBusy ? 'Анализ…' : 'Сгенерировать патч'}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Закрыть панель AI-правки"
+                    onClick={() => setShowAiBar(false)}
+                    className="text-slate-400 hover:text-slate-200"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </form>
+
+                {aiResult && (
+                  <div className="rounded border border-slate-200 dark:border-slate-800 bg-[#070B14] overflow-hidden">
+                    <div className="px-2.5 py-1.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                      <span className="text-slate-200 truncate">
+                        {aiResult.noChanges
+                          ? `Без изменений · ${aiResult.durationMs} мс`
+                          : `${aiResult.title} (+${aiResult.addedLines}/-${aiResult.removedLines}) · ${aiResult.durationMs} мс`}
+                      </span>
+                      {!aiResult.noChanges && (
+                        <div className="flex items-center gap-1.5 shrink-0 font-sans">
+                          <button
+                            type="button"
+                            onClick={handleApplyAiPatchToBuffer}
+                            className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-medium"
+                          >
+                            В буфер редактора
+                          </button>
+                          <button
+                            type="button"
+                            disabled={sendingDiff}
+                            onClick={() => void handleSendAiPatchToAgent()}
+                            className="px-2 py-0.5 rounded bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-medium disabled:opacity-40"
+                          >
+                            В Diff агента
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    {aiResult.reason && (
+                      <div className="px-2.5 py-1.5 text-[11px] text-slate-300 border-b border-slate-800/70">
+                        {aiResult.reason}
+                      </div>
+                    )}
+                    {!aiResult.noChanges && aiResult.unifiedDiff && (
+                      <div className="p-2 text-[10px] font-mono max-h-44 overflow-auto leading-relaxed">
+                        {aiResult.unifiedDiff.split('\n').slice(0, 60).map((line, i) => {
+                          const kind = classifyDiffLine(line);
+                          const cls =
+                            kind === 'add'
+                              ? 'text-emerald-300 bg-emerald-950/50 px-1'
+                              : kind === 'remove'
+                                ? 'text-rose-300 bg-rose-950/50 px-1'
+                                : kind === 'hunk'
+                                  ? 'text-cyan-400 px-1'
+                                  : kind === 'meta'
+                                    ? 'text-slate-500 px-1'
+                                    : 'text-slate-300 px-1';
+                          return (
+                            <div key={i} className={`${cls} whitespace-pre-wrap break-words`}>
+                              {line || ' '}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 

@@ -134,6 +134,24 @@ export const MobileApkView: React.FC<Props> = ({ state, onRefresh, onOpenMobileC
     }
   };
 
+  const handleHandshakeCheck = async () => {
+    setStatusMsg(null);
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        mcp?: { ok: boolean; toolsCount?: number; error?: string };
+        daemonsCount?: number;
+      }>('/api/coders/handshake', { target: 'mcp' });
+      setStatusMsg(
+        res.mcp?.ok
+          ? `MCP Handshake OK (${res.mcp.toolsCount ?? 0} инструментов) · CLI-демонов: ${res.daemonsCount ?? 0}.`
+          : `Ошибка MCP Handshake: ${res.mcp?.error || 'недоступен'}`,
+      );
+    } catch (err) {
+      setStatusMsg(`Ошибка проверки подключения: ${(err as Error).message}`);
+    }
+  };
+
   const handleSendEmbeddedAgent = async (e?: React.FormEvent, quickText?: string) => {
     e?.preventDefault();
     const text = (quickText ?? agentPrompt).trim();
@@ -344,14 +362,24 @@ export const MobileApkView: React.FC<Props> = ({ state, onRefresh, onOpenMobileC
                   Внешний CLI-демон ПК (Claude Code / OpenCode / Codex / Antigravity)
                 </h3>
               </div>
-              <a
-                href={`/api/remote/daemon-script?coder=${daemonCoder}`}
-                download="omni-remote-agent-daemon.mjs"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Скачать .mjs</span>
-              </a>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleHandshakeCheck()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-emerald-400/50 text-xs font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30"
+                >
+                  <Play className="w-3 h-3" />
+                  <span>Тест MCP</span>
+                </button>
+                <a
+                  href={`/api/remote/daemon-script?coder=${daemonCoder}`}
+                  download="omni-remote-agent-daemon.mjs"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Скачать .mjs</span>
+                </a>
+              </div>
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-400">
               Запустите этот zero-dependency скрипт Node 22+ на вашем рабочем компьютере — он привяжется по WebSocket <span className="font-mono">/ws/remote</span> и позволит управлять локальными CLI-агентами прямо со смартфона со стримингом stdout/stderr.
@@ -363,6 +391,7 @@ export const MobileApkView: React.FC<Props> = ({ state, onRefresh, onOpenMobileC
                   ['claude_code', 'Claude Code (claude -p)'],
                   ['opencode', 'OpenCode (opencode run)'],
                   ['codex', 'Codex CLI (codex exec)'],
+                  ['cursor', 'Cursor (cursor agent)'],
                   ['antigravity', 'Antigravity'],
                   ['omnicoder', 'OmniCoder'],
                 ] as Array<[RemoteCoderKind, string]>

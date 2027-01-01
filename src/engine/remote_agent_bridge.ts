@@ -4,6 +4,8 @@ import path from 'node:path';
 import { blake3Hex } from './core_engine';
 import { renderQrSvg } from './qr_svg';
 
+export { SLASH_COMMAND_CATALOG, type SlashCommandSpec } from './mobile_control_helpers';
+
 export type MobilePersona = 'antigravity_mobile' | 'opencode_mobile';
 export type RemoteCoderKind =
   | 'antigravity'
@@ -16,6 +18,7 @@ export type RemoteDeviceRole = 'mobile_client' | 'desktop_client' | 'host_daemon
 export type ExecutionMode = 'plan' | 'agent' | 'auto' | 'ask';
 export type ReasoningEffort = 'low' | 'medium' | 'high';
 export type PermissionPolicy = 'ask_hitl' | 'auto_read' | 'read_only';
+export type ExecutionBackend = 'auto' | 'host_daemon' | 'custom_provider' | 'gemini_api' | 'local_pipeline';
 
 export interface SessionToolCallTrace {
   id: string;
@@ -144,6 +147,9 @@ export interface RemoteAgentSession {
   model: string;
   workspaceDir: string;
   daemonDeviceId?: string;
+  executionBackend: ExecutionBackend;
+  providerId?: string;
+  lastBackendUsed?: string;
   forkedFromSessionId?: string;
   executionMode: ExecutionMode;
   reasoningEffort: ReasoningEffort;
@@ -229,6 +235,31 @@ export function recomputeSessionContextTokens(session: RemoteAgentSession): numb
   return total;
 }
 
+const LEGACY_SKILL_ID_MAP: Record<string, string> = {
+  'skill-arch-dag': 'arch-spec-to-contract',
+  'skill-code-audit': 'security-redteam-audit',
+  'skill-ts-refactor': 'ai-slop-cleanup-refactor',
+  'skill-swarm-review': 'cross-model-reviewer',
+};
+
+const LEGACY_MCP_ID_MAP: Record<string, string> = {
+  'mcp-git': 'omni-git-mcp',
+  'mcp-fs': 'omni-fs-mcp',
+  'mcp-shell': 'omni-guard-mcp',
+  'mcp-ripgrep': 'omni-ast-mcp',
+};
+
+function migratePinnedIds(ids: unknown[], map: Record<string, string>): string[] {
+  const out: string[] = [];
+  for (const rawId of ids) {
+    const id = String(rawId || '').trim();
+    if (!id) continue;
+    const mapped = map[id] ?? id;
+    if (!out.includes(mapped)) out.push(mapped);
+  }
+  return out;
+}
+
 export function normalizeRemoteSession(raw: Partial<RemoteAgentSession>): RemoteAgentSession {
   const now = new Date().toISOString();
   const coder: RemoteCoderKind = raw.coder ?? 'antigravity';
@@ -242,6 +273,16 @@ export function normalizeRemoteSession(raw: Partial<RemoteAgentSession>): Remote
     model: raw.model || 'gemini-3.1-pro',
     workspaceDir: raw.workspaceDir || process.cwd(),
     daemonDeviceId: raw.daemonDeviceId,
+    executionBackend:
+      raw.executionBackend === 'auto' ||
+      raw.executionBackend === 'host_daemon' ||
+      raw.executionBackend === 'custom_provider' ||
+      raw.executionBackend === 'gemini_api' ||
+      raw.executionBackend === 'local_pipeline'
+        ? raw.executionBackend
+        : 'auto',
+    providerId: typeof raw.providerId === 'string' && raw.providerId.trim() ? raw.providerId.trim() : undefined,
+    lastBackendUsed: typeof raw.lastBackendUsed === 'string' && raw.lastBackendUsed.trim() ? raw.lastBackendUsed.trim() : undefined,
     forkedFromSessionId: raw.forkedFromSessionId,
     executionMode:
       raw.executionMode === 'plan' ||
@@ -262,8 +303,8 @@ export function normalizeRemoteSession(raw: Partial<RemoteAgentSession>): Remote
         : 'ask_hitl',
     customRules: typeof raw.customRules === 'string' ? raw.customRules : '',
     contextFiles: Array.isArray(raw.contextFiles) ? raw.contextFiles : [],
-    pinnedSkills: Array.isArray(raw.pinnedSkills) ? raw.pinnedSkills : [],
-    pinnedMcps: Array.isArray(raw.pinnedMcps) ? raw.pinnedMcps : [],
+    pinnedSkills: Array.isArray(raw.pinnedSkills) ? migratePinnedIds(raw.pinnedSkills, LEGACY_SKILL_ID_MAP) : [],
+    pinnedMcps: Array.isArray(raw.pinnedMcps) ? migratePinnedIds(raw.pinnedMcps, LEGACY_MCP_ID_MAP) : [],
     todos: Array.isArray(raw.todos) ? raw.todos : [],
     checkpoints: Array.isArray(raw.checkpoints) ? raw.checkpoints : [],
     diffProposals: Array.isArray(raw.diffProposals) ? raw.diffProposals : [],
@@ -341,8 +382,8 @@ export function buildDefaultRemoteSessions(workspaceDir = process.cwd()): Remote
       executionMode: 'agent',
       reasoningEffort: 'high',
       permissionPolicy: 'ask_hitl',
-      pinnedSkills: ['skill-arch-dag', 'skill-code-audit'],
-      pinnedMcps: ['mcp-git', 'mcp-fs'],
+      pinnedSkills: ['arch-spec-to-contract', 'security-redteam-audit'],
+      pinnedMcps: ['omni-git-mcp', 'omni-fs-mcp'],
       todos: [
         {
           id: 'todo-ag-1',
@@ -366,7 +407,7 @@ export function buildDefaultRemoteSessions(workspaceDir = process.cwd()): Remote
           coder: 'antigravity',
           ts: now,
           content:
-            'Сессия Antigravity подключена к ядру OmniAgents OS. Выберите режим (Plan / Agent / Auto / Ask), прикрепите @файлы или отправьте задачу (/dag, /diff, /compact, /research, /rg) — шаги, чекпоинты и диффы синхронизируются по WebSocket.',
+            'Сессия Antigravity подключена к ядру OmniAgents OS. Выберите режим (Plan / Agent / Auto / Ask), прикрепите @файлы или отправьте задачу (/dag, /diff, /compact, /research, /rg, /mcp run) — шаги, чекпоинты и диффы синхронизируются по WebSocket.',
         },
       ],
     },
@@ -376,13 +417,13 @@ export function buildDefaultRemoteSessions(workspaceDir = process.cwd()): Remote
       coder: 'opencode',
       persona: 'opencode_mobile',
       status: 'idle',
-      model: 'deepseek-r1 / claude-sonnet-4',
+      model: 'deepseek-r1',
       workspaceDir,
       executionMode: 'agent',
       reasoningEffort: 'medium',
       permissionPolicy: 'ask_hitl',
-      pinnedSkills: ['skill-ts-refactor'],
-      pinnedMcps: ['mcp-shell', 'mcp-ripgrep'],
+      pinnedSkills: ['ai-slop-cleanup-refactor'],
+      pinnedMcps: ['omni-guard-mcp', 'omni-ast-mcp'],
       todos: [
         {
           id: 'todo-oc-1',
@@ -399,7 +440,7 @@ export function buildDefaultRemoteSessions(workspaceDir = process.cwd()): Remote
           coder: 'opencode',
           ts: now,
           content:
-            'OpenCode готов: доступны /rg <запрос>, /fd <маска>, /bat <файл>, /diff <файл>, /compact, /gitleaks, /dag <цель> и прямой DCG-терминал (!команда).',
+            'OpenCode готов: доступны /rg <запрос>, /fd <маска>, /bat <файл>, /diff <файл>, /mcp run <инструмент>, /compact, /gitleaks, /dag <цель> и прямой DCG-терминал (!команда).',
         },
       ],
     },
@@ -409,13 +450,13 @@ export function buildDefaultRemoteSessions(workspaceDir = process.cwd()): Remote
       coder: 'claude_code',
       persona: 'opencode_mobile',
       status: 'idle',
-      model: 'claude-sonnet-4 / omni-swarm',
+      model: 'claude-sonnet-4-6',
       workspaceDir,
       executionMode: 'plan',
       reasoningEffort: 'high',
       permissionPolicy: 'ask_hitl',
-      pinnedSkills: ['skill-swarm-review'],
-      pinnedMcps: ['mcp-git'],
+      pinnedSkills: ['cross-model-reviewer'],
+      pinnedMcps: ['omni-git-mcp'],
       createdAt: now,
       updatedAt: now,
       messages: [
@@ -668,6 +709,11 @@ export function updateRemoteSession(
     coder?: RemoteCoderKind;
     persona?: MobilePersona;
     model?: string;
+    workspaceDir?: string;
+    daemonDeviceId?: string | null;
+    executionBackend?: ExecutionBackend;
+    providerId?: string | null;
+    lastBackendUsed?: string;
     status?: RemoteAgentSession['status'];
     executionMode?: ExecutionMode;
     reasoningEffort?: ReasoningEffort;
@@ -690,6 +736,25 @@ export function updateRemoteSession(
   }
   if (typeof patch.model === 'string' && patch.model.trim()) {
     session.model = patch.model.trim().slice(0, 80);
+  }
+  if (typeof patch.workspaceDir === 'string' && patch.workspaceDir.trim()) {
+    session.workspaceDir = patch.workspaceDir.trim().slice(0, 300);
+  }
+  if (patch.daemonDeviceId === null) {
+    session.daemonDeviceId = undefined;
+  } else if (typeof patch.daemonDeviceId === 'string' && patch.daemonDeviceId.trim()) {
+    session.daemonDeviceId = patch.daemonDeviceId.trim();
+  }
+  if (patch.executionBackend) {
+    session.executionBackend = patch.executionBackend;
+  }
+  if (patch.providerId === null) {
+    session.providerId = undefined;
+  } else if (typeof patch.providerId === 'string' && patch.providerId.trim()) {
+    session.providerId = patch.providerId.trim();
+  }
+  if (typeof patch.lastBackendUsed === 'string' && patch.lastBackendUsed.trim()) {
+    session.lastBackendUsed = patch.lastBackendUsed.trim().slice(0, 120);
   }
   if (patch.status) {
     session.status = patch.status;
@@ -1247,29 +1312,95 @@ export function generateHostBridgeDaemonScript(params: {
   const deviceName = params.deviceName ?? `Host-Agent-${coder}`;
   return `#!/usr/bin/env node
 /**
- * OmniAgents OS · External Host Agent Bridge Daemon (v8.3)
- * Подключает локального агента (${coder}: Claude Code / OpenCode / Antigravity / Codex)
- * на вашем ПК к мобильному клиенту OmniAgents Mobile через WebSocket /ws/remote.
+ * OmniAgents OS · External Host Agent Bridge Daemon (v8.4)
+ * Подключает локального агента (${coder}: Claude Code / OpenCode / Antigravity / Gemini / Codex / Cursor)
+ * на вашем ПК к OmniAgents OS и мобильному пульту через WebSocket /ws/remote.
  *
  * Запуск (Node.js 22+ без установки зависимостей):
  *   node omni-remote-agent-daemon.mjs
  *
  * Переопределение CLI-команды агента:
- *   AGENT_CMD="claude -p" node omni-remote-agent-daemon.mjs
+ *   AGENT_CMD='claude -p --model "sonnet"' node omni-remote-agent-daemon.mjs
  *   AGENT_CMD="opencode run" node omni-remote-agent-daemon.mjs
+ *   AGENT_CMD="codex exec" node omni-remote-agent-daemon.mjs
+ *   AGENT_CMD="gemini -p" node omni-remote-agent-daemon.mjs
+ *   AGENT_CMD="aider --yes --message" node omni-remote-agent-daemon.mjs
  */
 
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 
 const HTTP_BASE = process.env.OMNI_HTTP_URL || ${JSON.stringify(params.httpBaseUrl.replace(/\/+$/, ''))};
 const WS_URL = process.env.OMNI_WS_URL || ${JSON.stringify(params.wsUrl)};
 const PAIR_TOKEN = process.env.OMNI_PAIR_TOKEN || ${JSON.stringify(params.pairingToken)};
-const CODER = process.env.OMNI_CODER || ${JSON.stringify(coder)};
-const DEVICE_NAME = process.env.OMNI_DEVICE_NAME || ${JSON.stringify(deviceName)} + '@' + os.hostname();
-const AGENT_CMD = process.env.AGENT_CMD || '';
+const MCP_HTTP_URL = HTTP_BASE + '/api/mcp/rpc';
 
-async function claimDeviceToken() {
+function parseCliArgs(argv) {
+  const flags = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (!a.startsWith('--')) continue;
+    const eq = a.indexOf('=');
+    if (eq > 2) {
+      flags[a.slice(2, eq)] = a.slice(eq + 1);
+    } else if (i + 1 < argv.length && !argv[i + 1].startsWith('--')) {
+      flags[a.slice(2)] = argv[++i];
+    }
+  }
+  return flags;
+}
+
+const cliFlags = parseCliArgs(process.argv.slice(2));
+const CODER = cliFlags.coder || process.env.OMNI_CODER || ${JSON.stringify(coder)};
+const WORKSPACE_CWD = path.resolve(cliFlags.cwd || process.env.OMNI_CWD || process.cwd());
+const DEVICE_NAME = (cliFlags.name || process.env.OMNI_DEVICE_NAME || ${JSON.stringify(deviceName)}) + '@' + os.hostname();
+const AGENT_CMD = cliFlags.cmd || process.env.AGENT_CMD || '';
+const TOKEN_STORE = path.join(WORKSPACE_CWD, '.omni-daemon-token.json');
+
+const activeChildren = new Map();
+
+function splitCommandArgs(cmdLine) {
+  const tokens = [];
+  const re = /"([^"\\\\]*(?:\\\\.[^"\\\\]*)*)"|'([^']*)'|([^\\s]+)/g;
+  let m;
+  while ((m = re.exec(cmdLine)) !== null) {
+    if (m[1] !== undefined) tokens.push(m[1].replace(/\\\\(.)/g, '$1'));
+    else if (m[2] !== undefined) tokens.push(m[2]);
+    else if (m[3] !== undefined) tokens.push(m[3]);
+  }
+  return tokens;
+}
+
+function loadSavedToken() {
+  try {
+    if (!fs.existsSync(TOKEN_STORE)) return null;
+    const saved = JSON.parse(fs.readFileSync(TOKEN_STORE, 'utf-8'));
+    if (saved && saved.httpBase === HTTP_BASE && saved.deviceToken) return saved;
+  } catch {}
+  return null;
+}
+
+function saveToken(data) {
+  try {
+    fs.writeFileSync(TOKEN_STORE, JSON.stringify({
+      httpBase: HTTP_BASE,
+      deviceToken: data.deviceToken,
+      device: data.device,
+      savedAt: new Date().toISOString(),
+    }, null, 2), { mode: 0o600 });
+  } catch {}
+}
+
+async function claimDeviceToken(forceFresh = false) {
+  if (!forceFresh) {
+    const cached = loadSavedToken();
+    if (cached) {
+      console.log('[OmniDaemon] Используем сохранённый токен устройства:', cached.device?.name || DEVICE_NAME);
+      return cached;
+    }
+  }
   const res = await fetch(HTTP_BASE + '/api/remote/pair/claim', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -1287,21 +1418,47 @@ async function claimDeviceToken() {
   if (!res.ok || !data.deviceToken) {
     throw new Error('Pairing failed: ' + (data.error || res.statusText));
   }
+  saveToken(data);
   return data;
 }
 
-function runLocalAgentPrompt(prompt, onChunk, onDone) {
-  const cmd = AGENT_CMD || (
-    CODER === 'claude_code' ? 'claude -p' :
-    CODER === 'opencode' ? 'opencode run' :
-    CODER === 'codex' ? 'codex exec' :
-    'echo "[host-daemon] Received prompt:"'
-  );
-  const parts = cmd.split(' ').filter(Boolean);
+function defaultCmdForCoder(coderKind) {
+  if (coderKind === 'claude_code') return 'claude -p';
+  if (coderKind === 'opencode') return 'opencode run';
+  if (coderKind === 'codex') return 'codex exec';
+  if (coderKind === 'antigravity') return 'gemini -p';
+  if (coderKind === 'cursor') return 'cursor agent';
+  return 'echo "[host-daemon] Received prompt:"';
+}
+
+function runLocalAgentPrompt(sessionId, prompt, onChunk, onDone) {
+  const cmd = AGENT_CMD || defaultCmdForCoder(CODER);
+  const parts = splitCommandArgs(cmd);
+  if (parts.length === 0) {
+    onDone(1, '[daemon error] Пустая команда AGENT_CMD');
+    return;
+  }
   const bin = parts[0];
   const args = [...parts.slice(1), prompt];
-  const child = spawn(bin, args, { cwd: process.cwd(), env: process.env, shell: false });
+  const child = spawn(bin, args, {
+    cwd: WORKSPACE_CWD,
+    env: {
+      ...process.env,
+      OMNI_HTTP_URL: HTTP_BASE,
+      OMNI_MCP_URL: MCP_HTTP_URL,
+      OMNI_CODER: CODER,
+    },
+    shell: false,
+  });
+  activeChildren.set(sessionId, child);
   let combined = '';
+  let finished = false;
+  const finish = (code, out) => {
+    if (finished) return;
+    finished = true;
+    activeChildren.delete(sessionId);
+    onDone(code, out);
+  };
   child.stdout.on('data', (buf) => {
     const s = buf.toString();
     combined += s;
@@ -1313,37 +1470,93 @@ function runLocalAgentPrompt(prompt, onChunk, onDone) {
     onChunk(s);
   });
   child.on('error', (err) => {
-    onDone(1, combined + '\\n[daemon error] CLI "' + bin + '" не найден в PATH: ' + err.message);
+    finish(1, combined + '\\n[daemon error] CLI "' + bin + '" не найден в PATH: ' + err.message);
   });
   child.on('close', (code) => {
-    onDone(code ?? 0, combined);
+    finish(code ?? 0, combined);
   });
 }
 
-async function main() {
-  console.log('[OmniDaemon] Сопряжение с ' + HTTP_BASE + ' ...');
-  const auth = await claimDeviceToken();
-  console.log('[OmniDaemon] Устройство зарегистрировано:', auth.device.name, '(' + auth.device.id + ')');
+function stopLocalAgent(sessionId) {
+  const child = activeChildren.get(sessionId);
+  if (!child) return false;
+  try {
+    child.kill('SIGTERM');
+    setTimeout(() => {
+      try { if (!child.killed) child.kill('SIGKILL'); } catch {}
+    }, 1200);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
+function shutdownAllChildren() {
+  for (const [sid] of activeChildren) {
+    stopLocalAgent(sid);
+  }
+}
+
+process.on('SIGINT', () => {
+  shutdownAllChildren();
+  process.exit(0);
+});
+process.on('SIGTERM', () => {
+  shutdownAllChildren();
+  process.exit(0);
+});
+
+async function main() {
+  console.log('[OmniDaemon] Сопряжение с ' + HTTP_BASE + ' (cwd: ' + WORKSPACE_CWD + ', coder: ' + CODER + ')...');
+  let auth = await claimDeviceToken(false);
+  console.log('[OmniDaemon] Устройство зарегистрировано:', auth.device?.name || DEVICE_NAME, '(' + (auth.device?.id || 'local') + ')');
+
+  let retriedFreshToken = false;
+  let reconnectDelayMs = 3000;
   const connect = () => {
     const ws = new WebSocket(WS_URL + '?token=' + encodeURIComponent(auth.deviceToken));
+    let opened = false;
+    let pingTimer = null;
+
     ws.addEventListener('open', () => {
+      opened = true;
+      retriedFreshToken = false;
+      reconnectDelayMs = 3000;
       console.log('[OmniDaemon] WebSocket подключён к ' + WS_URL);
       ws.send(JSON.stringify({
         type: 'daemon:register',
         coder: CODER,
-        cwd: process.cwd(),
+        cwd: WORKSPACE_CWD,
         hostname: os.hostname(),
-        agentCmd: AGENT_CMD || 'auto(' + CODER + ')',
+        agentCmd: AGENT_CMD || defaultCmdForCoder(CODER),
       }));
+      pingTimer = setInterval(() => {
+        if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'ping' }));
+      }, 20000);
     });
     ws.addEventListener('message', (ev) => {
       try {
         const msg = JSON.parse(String(ev.data));
+        if (msg.type === 'daemon:ping') {
+          ws.send(JSON.stringify({ type: 'daemon:pong', nonce: msg.nonce, ts: Date.now() }));
+          return;
+        }
+        if (msg.type === 'daemon:stop' && msg.sessionId) {
+          const stopped = stopLocalAgent(String(msg.sessionId));
+          console.log('[OmniDaemon] Stop signal для', msg.sessionId, '-> killed:', stopped);
+          ws.send(JSON.stringify({
+            type: 'daemon:done',
+            sessionId: msg.sessionId,
+            exitCode: 130,
+            output: stopped ? '[daemon] Процесс CLI остановлен по сигналу Stop.' : '[daemon] Активный процесс не найден.',
+          }));
+          return;
+        }
         if (msg.type === 'daemon:exec' && msg.sessionId && msg.prompt) {
-          console.log('[OmniDaemon] Получена задача с телефона:', msg.prompt);
+          console.log('[OmniDaemon] Получена задача:', msg.prompt.slice(0, 120));
           runLocalAgentPrompt(
-            msg.prompt,
+            String(msg.sessionId),
+            String(msg.prompt),
             (chunk) => ws.send(JSON.stringify({ type: 'daemon:chunk', sessionId: msg.sessionId, chunk })),
             (exitCode, output) => ws.send(JSON.stringify({ type: 'daemon:done', sessionId: msg.sessionId, exitCode, output })),
           );
@@ -1352,9 +1565,21 @@ async function main() {
         console.error('[OmniDaemon] parse error:', err);
       }
     });
-    ws.addEventListener('close', () => {
-      console.log('[OmniDaemon] Соединение закрыто, переподключение через 3с...');
-      setTimeout(connect, 3000);
+    ws.addEventListener('close', async () => {
+      if (pingTimer) clearInterval(pingTimer);
+      if (!opened && !retriedFreshToken) {
+        retriedFreshToken = true;
+        try {
+          console.log('[OmniDaemon] Пробуем обновить токен устройства...');
+          auth = await claimDeviceToken(true);
+        } catch (err) {
+          console.error('[OmniDaemon] Не удалось обновить токен:', err.message);
+        }
+      }
+      const waitMs = reconnectDelayMs;
+      reconnectDelayMs = Math.min(15000, Math.round(reconnectDelayMs * 1.5));
+      console.log('[OmniDaemon] Соединение закрыто, переподключение через ' + Math.round(waitMs / 1000) + 'с...');
+      setTimeout(connect, waitMs);
     });
   };
   connect();

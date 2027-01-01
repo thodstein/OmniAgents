@@ -22,6 +22,7 @@ import {
   PauseCircle,
   Pencil,
   Play,
+  Plug,
   Plus,
   QrCode,
   Radio,
@@ -45,7 +46,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { apiPost, type OmniAppState } from '../api/client';
+import { apiGet, apiPost, apiPut, type OmniAppState } from '../api/client';
 import {
   useRemoteBridge,
   type ExecutionMode,
@@ -57,7 +58,9 @@ import {
   type WorkspaceFileChoice,
   type WorkspaceRecentFile,
 } from '../hooks/useRemoteBridge';
+import { SLASH_COMMAND_CATALOG, type SlashCommandSpec } from '../engine/mobile_control_helpers';
 import { AgentMarkdown } from './shared/AgentMarkdown';
+import { CoderConnectionPanel } from './CoderConnectionPanel';
 
 interface AgentsControlViewProps {
   state: OmniAppState;
@@ -161,6 +164,8 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
   const [diffOriginalLoaded, setDiffOriginalLoaded] = useState<string | null>(null);
   const [diffTitle, setDiffTitle] = useState('');
   const [diffBusy, setDiffBusy] = useState(false);
+  const [aiDiffInstruction, setAiDiffInstruction] = useState('');
+  const [aiDiffBusy, setAiDiffBusy] = useState(false);
   const [checkpointLabel, setCheckpointLabel] = useState('');
 
   // Skills, Rules & Macros
@@ -172,10 +177,26 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
   const [macroPrompt, setMacroPrompt] = useState('');
   const [macroBusy, setMacroBusy] = useState(false);
 
+  // Live SKILL.md Inspector & MCP Tool Tester
+  const [inspectingSkillId, setInspectingSkillId] = useState<string | null>(null);
+  const [skillDocContent, setSkillDocContent] = useState('');
+  const [skillDocMeta, setSkillDocMeta] = useState<{ dirRel: string; blake3: string; tokensEst: number } | null>(null);
+  const [skillDocLoading, setSkillDocLoading] = useState(false);
+  const [skillDocSaving, setSkillDocSaving] = useState(false);
+  const [testingMcpId, setTestingMcpId] = useState<string | null>(null);
+  const [mcpTestResult, setMcpTestResult] = useState<{
+    serverId: string;
+    tool: string;
+    ok: boolean;
+    output: string;
+    blake3?: string;
+  } | null>(null);
+
   // Inline session rename & Multi-agent broadcast
   const [renamingSession, setRenamingSession] = useState(false);
   const [renameDraft, setRenameDraft] = useState('');
   const [broadcastOpen, setBroadcastOpen] = useState(false);
+  const [connectPanelOpen, setConnectPanelOpen] = useState(false);
   const [broadcastTargets, setBroadcastTargets] = useState<string[]>([]);
   const [broadcastPromptText, setBroadcastPromptText] = useState('');
   const [broadcastBusy, setBroadcastBusy] = useState(false);
@@ -197,6 +218,9 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
   const [filePeekBusy, setFilePeekBusy] = useState(false);
 
   const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [slashFocusIdx, setSlashFocusIdx] = useState(0);
+  const [slashDismissed, setSlashDismissed] = useState(false);
+  const promptInputRef = useRef<HTMLInputElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   const bridge = useRemoteBridge({
@@ -312,18 +336,25 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
   }, [filePickerOpen, fileSearchQuery, bridge.searchWorkspaceFiles]);
 
   const availableModelOptions = useMemo(() => {
-    const base = [
-      'gemini-3.1-pro',
-      'claude-sonnet-4-6',
-      'deepseek-r1',
-      'gpt-5.3-codex',
-      'qwen3-coder-30b',
-      ...state.llmModels.filter((m) => m.enabled).map((m) => m.id),
-    ];
-    if (activeSession?.model && !base.includes(activeSession.model)) {
-      base.unshift(activeSession.model);
+    const map = new Map<string, string>();
+    const addOpt = (value: string, label: string) => {
+      if (value && !map.has(value)) map.set(value, label);
+    };
+    addOpt('gemini-3.1-pro', 'gemini-3.1-pro');
+    addOpt('claude-sonnet-4-6', 'claude-sonnet-4-6');
+    addOpt('deepseek-r1', 'deepseek-r1');
+    addOpt('gpt-5.3-codex', 'gpt-5.3-codex');
+    addOpt('qwen3-coder-30b', 'qwen3-coder-30b');
+    for (const m of state.llmModels.filter((x) => x.enabled)) {
+      addOpt(m.modelId, `${m.modelId} · ${m.displayName}`);
     }
-    return Array.from(new Set(base));
+    if (activeSession?.model && !map.has(activeSession.model)) {
+      return [
+        { value: activeSession.model, label: activeSession.model },
+        ...Array.from(map.entries()).map(([value, label]) => ({ value, label })),
+      ];
+    }
+    return Array.from(map.entries()).map(([value, label]) => ({ value, label }));
   }, [state.llmModels, activeSession?.model]);
 
   const pendingApprovals = useMemo(
@@ -349,19 +380,19 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
   const filteredSkills = useMemo(() => {
     const q = skillsQuery.trim().toLowerCase();
     const list = state.skills ?? [];
-    if (!q) return list.slice(0, 14);
+    if (!q) return list.slice(0, 52);
     return list
       .filter((s) => s.id.toLowerCase().includes(q) || s.title.toLowerCase().includes(q) || s.category.toLowerCase().includes(q))
-      .slice(0, 18);
+      .slice(0, 52);
   }, [state.skills, skillsQuery]);
 
   const filteredMcps = useMemo(() => {
     const q = skillsQuery.trim().toLowerCase();
     const list = state.mcpServers ?? [];
-    if (!q) return list.slice(0, 12);
+    if (!q) return list.slice(0, 72);
     return list
       .filter((m) => m.id.toLowerCase().includes(q) || m.domainName.toLowerCase().includes(q) || m.stack.toLowerCase().includes(q))
-      .slice(0, 16);
+      .slice(0, 72);
   }, [state.mcpServers, skillsQuery]);
 
   const isOpenCodeMode = workspaceMode === 'opencode_mobile';
@@ -371,20 +402,48 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
 
   const quickCommands = isOpenCodeMode
     ? [
+        { label: '/git', cmd: '/git' },
+        { label: '/typecheck', cmd: '/typecheck' },
+        { label: '/test', cmd: '/test' },
         { label: '/rg ws/remote', cmd: '/rg ws/remote' },
-        { label: '/fd engine', cmd: '/fd engine' },
         { label: '/diff package.json', cmd: '/diff package.json' },
-        { label: '/gitleaks src', cmd: '/gitleaks src' },
-        { label: '/compact', cmd: '/compact' },
-        { label: '!node -v', cmd: '!node -v' },
+        { label: '/coders', cmd: '/coders' },
+        { label: '/mcp', cmd: '/mcp' },
+        { label: '/help', cmd: '/help' },
       ]
     : [
+        { label: '/git', cmd: '/git' },
+        { label: '/typecheck', cmd: '/typecheck' },
+        { label: '/coders', cmd: '/coders' },
+        { label: '/mcp', cmd: '/mcp' },
+        { label: '/skill rust', cmd: '/skill rust-systems-strict' },
         { label: '/dag Аудит src', cmd: '/dag Провести аудит безопасности src и проверить BLAKE3' },
         { label: '/diff package.json', cmd: '/diff package.json' },
-        { label: '/compact', cmd: '/compact' },
         { label: '/status', cmd: '/status' },
-        { label: '/gitleaks src', cmd: '/gitleaks src' },
+        { label: '/help', cmd: '/help' },
       ];
+
+  const slashSuggestions: SlashCommandSpec[] = useMemo(() => {
+    const trimmed = promptInput.trimStart();
+    if (slashDismissed || !trimmed.startsWith('/') || trimmed.includes(' ')) return [];
+    const q = trimmed.toLowerCase();
+    return SLASH_COMMAND_CATALOG.filter((s) => s.cmd.startsWith(q) || s.description.toLowerCase().includes(q.slice(1))).slice(0, 8);
+  }, [promptInput, slashDismissed]);
+
+  useEffect(() => {
+    setSlashFocusIdx(0);
+  }, [promptInput]);
+
+  const applySlashTemplate = (spec: SlashCommandSpec) => {
+    if (spec.template.endsWith(' ')) {
+      setPromptInput(spec.template);
+      setSlashDismissed(true);
+      promptInputRef.current?.focus();
+    } else {
+      setSlashDismissed(true);
+      void handleSend(spec.template);
+    }
+  };
 
   const notify = (msg: string) => setActionNotice(msg);
 
@@ -555,6 +614,42 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
     }
   };
 
+  const handleGenerateAiDiff = async () => {
+    const target = diffFilePath.trim();
+    if (!activeSession || !target || aiDiffBusy) return;
+    setAiDiffBusy(true);
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        noChanges: boolean;
+        title: string;
+        reason: string;
+        addedLines: number;
+        removedLines: number;
+        durationMs: number;
+        proposal?: { id: string } | null;
+      }>('/api/ide/ai-review', {
+        filePath: target,
+        instruction: aiDiffInstruction.trim(),
+        addToSession: true,
+        sessionId: activeSession.id,
+      });
+      await bridge.refreshStatus();
+      if (res.noChanges) {
+        notify(`AI-ревью ${target}: ${res.reason}`);
+      } else if (res.proposal) {
+        setAiDiffInstruction('');
+        notify(`Создан AI-патч «${res.title}» (+${res.addedLines}/-${res.removedLines}) за ${res.durationMs} мс.`);
+      } else {
+        notify(res.reason || `AI-ревью ${target} завершено.`);
+      }
+    } catch (err) {
+      notify(`Ошибка AI-ревью: ${(err as Error).message}`);
+    } finally {
+      setAiDiffBusy(false);
+    }
+  };
+
   const handleResolveDiff = async (diffId: string, decision: 'apply' | 'reject') => {
     if (!activeSession) return;
     try {
@@ -585,6 +680,87 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
       ? activeSession.pinnedMcps.filter((id) => id !== mcpId)
       : [...activeSession.pinnedMcps, mcpId];
     await bridge.updateSession(activeSession.id, { pinnedMcps: next });
+  };
+
+  const handleInspectSkill = async (skillId: string) => {
+    if (inspectingSkillId === skillId) {
+      setInspectingSkillId(null);
+      return;
+    }
+    setInspectingSkillId(skillId);
+    setSkillDocLoading(true);
+    try {
+      const bundle = await apiGet<{
+        skillId: string;
+        dirRel: string;
+        skillMdContent: string;
+        skillMdTokensEst: number;
+        blake3: string;
+      }>(`/api/skills/${encodeURIComponent(skillId)}/files`);
+      setSkillDocContent(bundle.skillMdContent);
+      setSkillDocMeta({
+        dirRel: bundle.dirRel,
+        blake3: bundle.blake3,
+        tokensEst: bundle.skillMdTokensEst,
+      });
+    } catch (err) {
+      setSkillDocContent(`Ошибка загрузки SKILL.md: ${(err as Error).message}`);
+      setSkillDocMeta(null);
+    } finally {
+      setSkillDocLoading(false);
+    }
+  };
+
+  const handleSaveSkillDoc = async () => {
+    if (!inspectingSkillId || !skillDocContent.trim() || skillDocSaving) return;
+    setSkillDocSaving(true);
+    try {
+      const saved = await apiPut<{ skillId: string; skillMdBytes: number; blake3: string }>(
+        `/api/skills/${encodeURIComponent(inspectingSkillId)}/files`,
+        { skillMdContent: skillDocContent },
+      );
+      setSkillDocMeta((prev) => ({
+        dirRel: prev?.dirRel || `skills/${inspectingSkillId}`,
+        blake3: saved.blake3,
+        tokensEst: Math.ceil(skillDocContent.length / 3.8),
+      }));
+      notify(`SKILL.md для «${inspectingSkillId}» сохранён (${saved.skillMdBytes} Б · BLAKE3 ${saved.blake3.slice(0, 10)}).`);
+      await onRefresh();
+    } catch (err) {
+      notify(`Ошибка сохранения SKILL.md: ${(err as Error).message}`);
+    } finally {
+      setSkillDocSaving(false);
+    }
+  };
+
+  const handleTestMcp = async (serverId: string) => {
+    if (testingMcpId) return;
+    setTestingMcpId(serverId);
+    try {
+      const res = await apiPost<{
+        result?: { server: string; tool: string; status: string; blake3: string; output: string };
+      }>('/api/mcp/invoke', { serverId });
+      const r = res.result;
+      setMcpTestResult({
+        serverId,
+        tool: r?.tool || 'invoke',
+        ok: true,
+        output: r?.output || JSON.stringify(res, null, 2),
+        blake3: r?.blake3,
+      });
+      notify(`MCP «${serverId}» (${r?.tool || 'tool'}) ответил без ошибок.`);
+    } catch (err) {
+      const msg = (err as Error).message;
+      setMcpTestResult({
+        serverId,
+        tool: 'invoke',
+        ok: false,
+        output: msg,
+      });
+      notify(`Ошибка теста MCP «${serverId}»: ${msg}`);
+    } finally {
+      setTestingMcpId(null);
+    }
   };
 
   const handleStopRun = async () => {
@@ -888,6 +1064,19 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
 
           <button
             type="button"
+            onClick={() => setConnectPanelOpen((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border whitespace-nowrap shrink-0 transition-colors ${
+              connectPanelOpen
+                ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
+                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-500'
+            }`}
+          >
+            <Plug className="w-3.5 h-3.5" />
+            Подключить кодер
+          </button>
+
+          <button
+            type="button"
             onClick={() => setBroadcastOpen((v) => !v)}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border whitespace-nowrap shrink-0 transition-colors ${
               broadcastOpen
@@ -918,6 +1107,20 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
           </button>
         </div>
       </section>
+
+      {/* Real Coder Connection, MCP Config Installer & Backend Binding Panel */}
+      {connectPanelOpen && (
+        <CoderConnectionPanel
+          activeSession={activeSession}
+          onBindSession={async (patch) => {
+            if (!activeSession) return;
+            await bridge.updateSession(activeSession.id, patch);
+            notify('Настройки подключения сессии обновлены.');
+          }}
+          onClose={() => setConnectPanelOpen(false)}
+          onNotify={notify}
+        />
+      )}
 
       {/* Inline Multi-Agent Broadcast Panel */}
       {broadcastOpen && (
@@ -1070,7 +1273,7 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
             </div>
 
             <div className="flex flex-wrap gap-1">
-              {(['all', 'antigravity', 'opencode', 'claude_code', 'omnicoder'] as const).map((f) => (
+              {(['all', 'antigravity', 'opencode', 'claude_code', 'cursor', 'codex', 'omnicoder'] as const).map((f) => (
                 <button
                   key={f}
                   type="button"
@@ -1089,7 +1292,11 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                         ? 'Antigravity'
                         : f === 'opencode'
                           ? 'OpenCode'
-                          : 'OmniCoder'}
+                          : f === 'cursor'
+                            ? 'Cursor'
+                            : f === 'codex'
+                              ? 'Codex'
+                              : 'OmniCoder'}
                 </button>
               ))}
             </div>
@@ -1248,6 +1455,28 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                 )}
 
                 <div className="flex items-center gap-2 text-[10px] font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setConnectPanelOpen(true)}
+                    title="Открыть настройки подключения к кодеру и выбора бэкенда"
+                    className={`px-1.5 py-0.5 rounded border transition-colors ${
+                      activeSession.daemonDeviceId
+                        ? 'border-emerald-500/50 text-emerald-600 dark:text-emerald-400'
+                        : activeSession.providerId || activeSession.executionBackend === 'custom_provider'
+                          ? 'border-indigo-500/50 text-indigo-600 dark:text-indigo-400'
+                          : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-blue-500'
+                    }`}
+                  >
+                    {activeSession.daemonDeviceId
+                      ? 'daemon'
+                      : activeSession.executionBackend === 'custom_provider'
+                        ? 'api-provider'
+                        : activeSession.executionBackend === 'gemini_api'
+                          ? 'gemini-api'
+                          : activeSession.executionBackend === 'local_pipeline'
+                            ? 'local'
+                            : activeSession.lastBackendUsed?.split(':')[0] || 'auto'}
+                  </button>
                   <span>{activeSession.metrics?.totalToolCalls ?? 0} вызовов</span>
                   <span aria-hidden="true">·</span>
                   <span>{activeSession.metrics?.avgLatencyMs ?? 0} мс</span>
@@ -1303,11 +1532,11 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                     aria-label="Выбрать модель для сессии"
                     value={activeSession.model}
                     onChange={(e) => void handleModelChange(e.target.value)}
-                    className="px-2 py-1 text-[11px] font-mono rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 max-w-[148px]"
+                    className="px-2 py-1 text-[11px] font-mono rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 max-w-[168px]"
                   >
                     {availableModelOptions.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
+                      <option key={m.value} value={m.value}>
+                        {m.label}
                       </option>
                     ))}
                   </select>
@@ -1639,26 +1868,48 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                 </div>
               )}
 
-              {/* Prompt Queue Banner */}
+              {/* Prompt Queue Banner with per-item remove */}
               {activeSession.promptQueue.length > 0 && (
-                <div className="px-2.5 py-1.5 rounded bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-[11px]">
-                  <span className="text-slate-700 dark:text-slate-300 truncate">
-                    Очередь ({activeSession.promptQueue.length}): {activeSession.promptQueue[0]}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void bridge.clearPromptQueue(activeSession.id)}
-                    className="text-red-500 hover:underline shrink-0"
-                  >
-                    Очистить
-                  </button>
+                <div className="p-2 rounded bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1 text-[11px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-slate-700 dark:text-slate-300">
+                      Очередь промптов ({activeSession.promptQueue.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void bridge.clearPromptQueue(activeSession.id)}
+                      className="text-red-500 hover:underline shrink-0"
+                    >
+                      Очистить все
+                    </button>
+                  </div>
+                  <div className="space-y-1 max-h-24 overflow-y-auto">
+                    {activeSession.promptQueue.map((qp, idx) => (
+                      <div
+                        key={`${idx}-${qp.slice(0, 12)}`}
+                        className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-white dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800"
+                      >
+                        <span className="truncate text-slate-700 dark:text-slate-300">
+                          {idx + 1}. {qp}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={`Удалить задачу ${idx + 1} из очереди`}
+                          onClick={() => void bridge.removeQueuedPrompt(activeSession.id, idx)}
+                          className="p-0.5 text-slate-400 hover:text-red-500 shrink-0"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
           )}
 
           {/* Quick Slash Deck + Saved Macros */}
-          <div className="px-3.5 py-2 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0E131F] flex items-center gap-1.5 overflow-x-auto">
+          <div className="shrink-0 px-3.5 py-2 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0E131F] flex items-center gap-1.5 overflow-x-auto">
             {quickCommands.map((qc) => (
               <button
                 key={qc.label}
@@ -1682,57 +1933,107 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
             ))}
           </div>
 
-          {/* Main Composer */}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void handleSend();
-            }}
-            className="p-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex items-center gap-2"
-          >
-            <input
-              type="text"
-              value={promptInput}
-              onChange={(e) => setPromptInput(e.target.value)}
-              placeholder={
-                activeSession?.executionMode === 'plan'
-                  ? 'Опишите цель — агент построит пошаговый план без правок на диске...'
-                  : activeSession?.executionMode === 'ask'
-                    ? 'Задайте вопрос по кодовой базе и прикреплённым @файлам...'
-                    : 'Задача агенту, /dag, /diff <файл>, /rg, /compact или !команда...'
-              }
-              className="flex-1 min-w-0 px-3 py-2 rounded-md bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-blue-500"
-            />
-            {onPlanInOrchestrator && promptInput.trim() && (
-              <button
-                type="button"
-                title="Открыть задачу в Авто-Оркестраторе (DAG)"
-                onClick={() => onPlanInOrchestrator(promptInput.trim())}
-                className="shrink-0 px-2.5 py-2 rounded-md border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-blue-500 inline-flex items-center gap-1"
+          <div className="relative shrink-0">
+            {/* Slash Command Autocomplete Popup */}
+            {slashSuggestions.length > 0 && (
+              <div
+                role="listbox"
+                aria-label="Подсказки slash-команд"
+                className="absolute bottom-full left-3 right-3 mb-1.5 z-30 max-h-60 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B0F1A] shadow-xl divide-y divide-slate-100 dark:divide-slate-800"
               >
-                <Workflow className="w-3.5 h-3.5" />
-                DAG
-              </button>
+                {slashSuggestions.map((spec, idx) => (
+                  <button
+                    key={spec.cmd}
+                    type="button"
+                    role="option"
+                    aria-selected={idx === slashFocusIdx}
+                    onMouseEnter={() => setSlashFocusIdx(idx)}
+                    onClick={() => applySlashTemplate(spec)}
+                    className={`w-full px-3 py-2 flex items-center justify-between gap-3 text-left text-xs transition-colors ${
+                      idx === slashFocusIdx
+                        ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-200'
+                        : 'text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-900'
+                    }`}
+                  >
+                    <span className="font-mono font-semibold shrink-0">{spec.label}</span>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{spec.description}</span>
+                  </button>
+                ))}
+              </div>
             )}
-            {(sending || activeSession?.status === 'running') && (
-              <button
-                type="button"
-                onClick={() => void handleStopRun()}
-                className="shrink-0 inline-flex items-center gap-1 px-2.5 py-2 rounded-md bg-red-600 hover:bg-red-700 text-white text-xs font-medium whitespace-nowrap"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                Стоп
-              </button>
-            )}
-            <button
-              type="submit"
-              disabled={!promptInput.trim()}
-              className={`shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md text-xs font-medium transition-colors disabled:opacity-40 whitespace-nowrap ${accentBtn}`}
+
+            {/* Main Composer */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleSend();
+              }}
+              className="p-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex items-center gap-2"
             >
-              <Send className="w-3.5 h-3.5" />
-              {sending ? 'В очередь' : 'Отправить'}
-            </button>
-          </form>
+              <input
+                ref={promptInputRef}
+                type="text"
+                value={promptInput}
+                onChange={(e) => {
+                  setSlashDismissed(false);
+                  setPromptInput(e.target.value);
+                }}
+                onKeyDown={(e) => {
+                  if (slashSuggestions.length === 0) return;
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setSlashFocusIdx((i) => (i + 1) % slashSuggestions.length);
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setSlashFocusIdx((i) => (i - 1 + slashSuggestions.length) % slashSuggestions.length);
+                  } else if (e.key === 'Tab') {
+                    e.preventDefault();
+                    const chosen = slashSuggestions[slashFocusIdx] ?? slashSuggestions[0];
+                    if (chosen) applySlashTemplate(chosen);
+                  } else if (e.key === 'Escape') {
+                    setSlashDismissed(true);
+                  }
+                }}
+                placeholder={
+                  activeSession?.executionMode === 'plan'
+                    ? 'Опишите цель — агент построит пошаговый план без правок на диске...'
+                    : activeSession?.executionMode === 'ask'
+                      ? 'Задайте вопрос по кодовой базе и прикреплённым @файлам...'
+                      : 'Задача агенту, /git, /typecheck, /test, /diff <файл>, /rg или !команда...'
+                }
+                className="flex-1 min-w-0 px-3 py-2 rounded-md bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-blue-500"
+              />
+              {onPlanInOrchestrator && promptInput.trim() && (
+                <button
+                  type="button"
+                  title="Открыть задачу в Авто-Оркестраторе (DAG)"
+                  onClick={() => onPlanInOrchestrator(promptInput.trim())}
+                  className="shrink-0 px-2.5 py-2 rounded-md border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-blue-500 inline-flex items-center gap-1"
+                >
+                  <Workflow className="w-3.5 h-3.5" />
+                  DAG
+                </button>
+              )}
+              {(sending || activeSession?.status === 'running') && (
+                <button
+                  type="button"
+                  onClick={() => void handleStopRun()}
+                  className="shrink-0 inline-flex items-center gap-1 px-2.5 py-2 rounded-md bg-red-600 hover:bg-red-700 text-white text-xs font-medium whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Стоп
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={!promptInput.trim()}
+                className={`shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md text-xs font-medium transition-colors disabled:opacity-40 whitespace-nowrap ${accentBtn}`}
+              >
+                <Send className="w-3.5 h-3.5" />
+                {sending ? 'В очередь' : 'Отправить'}
+              </button>
+            </form>
+          </div>
         </section>
 
         {/* RIGHT COLUMN (4 cols): 5-Tab Detailed Agent Inspector */}
@@ -1976,6 +2277,26 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                     </button>
                   </div>
 
+                  {/* Real AI Patch Proposal inside Diff Tab */}
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={aiDiffInstruction}
+                      onChange={(e) => setAiDiffInstruction(e.target.value)}
+                      placeholder="Задача для AI-патча (или пусто для авто-ревью)..."
+                      className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-md bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                    />
+                    <button
+                      type="button"
+                      disabled={aiDiffBusy || !diffFilePath.trim()}
+                      onClick={() => void handleGenerateAiDiff()}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-medium disabled:opacity-40 whitespace-nowrap"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      {aiDiffBusy ? 'Анализ…' : 'AI-патч'}
+                    </button>
+                  </div>
+
                   {diffOriginalLoaded !== null && (
                     <div className="space-y-2">
                       <input
@@ -2186,14 +2507,23 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
             {/* TAB 3: SESSION-PINNED SKILLS & MCP SERVERS */}
             {inspectorTab === 'skills' && activeSession && (
               <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100">
-                    <Layers className="w-4 h-4 text-indigo-500" />
-                    Закреплённые навыки и MCP
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                    <Layers className="w-4 h-4 text-indigo-500 shrink-0" />
+                    Навыки и MCP
                   </span>
-                  <span className="font-mono text-[11px] text-slate-500 tabular-nums">
-                    {activeSession.pinnedSkills.length} нав. · {activeSession.pinnedMcps.length} MCP
-                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="font-mono text-[11px] text-slate-500 tabular-nums whitespace-nowrap">
+                      {activeSession.pinnedSkills.length} нав. · {activeSession.pinnedMcps.length} MCP
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setConnectPanelOpen(true)}
+                      className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 text-[10px] font-medium text-blue-600 dark:text-blue-400 hover:border-blue-500 whitespace-nowrap"
+                    >
+                      Кодер / Внешние MCP
+                    </button>
+                  </div>
                 </div>
 
                 <input
@@ -2205,61 +2535,162 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                 />
 
                 <div className="space-y-1.5">
-                  <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                    Навыки агента (передаются в конвейер и маршрутизатор)
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    <span>Навыки агента ({filteredSkills.length})</span>
+                    <span className="font-mono text-[10px]">инъекция SKILL.md в цикл</span>
                   </div>
                   <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-md max-h-56 overflow-y-auto">
                     {filteredSkills.map((sk) => {
                       const pinned = activeSession.pinnedSkills.includes(sk.id);
+                      const inspecting = inspectingSkillId === sk.id;
                       return (
-                        <button
+                        <div
                           key={sk.id}
-                          type="button"
-                          onClick={() => void handleToggleSkill(sk.id)}
-                          className={`w-full px-2.5 py-2 flex items-center justify-between gap-2 text-left transition-colors ${
+                          className={`px-2.5 py-2 flex items-center justify-between gap-2 transition-colors ${
                             pinned
                               ? 'bg-indigo-50/70 dark:bg-indigo-950/35'
                               : 'bg-white dark:bg-slate-950/40 hover:bg-slate-50 dark:hover:bg-slate-900/50'
                           }`}
                         >
-                          <div className="min-w-0">
-                            <div className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">{sk.title}</div>
-                            <div className="text-[10px] font-mono text-slate-500 truncate">{sk.id} · {sk.category}</div>
-                          </div>
-                          <CheckSquare className={`w-4 h-4 shrink-0 ${pinned ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-300 dark:text-slate-700'}`} />
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleSkill(sk.id)}
+                            className="flex-1 min-w-0 flex items-center gap-2 text-left"
+                          >
+                            <CheckSquare className={`w-4 h-4 shrink-0 ${pinned ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-300 dark:text-slate-700'}`} />
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">{sk.title}</div>
+                              <div className="text-[10px] font-mono text-slate-500 truncate">{sk.id} · {sk.category}</div>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleInspectSkill(sk.id)}
+                            className={`shrink-0 px-2 py-1 rounded text-[10px] font-mono border transition-colors ${
+                              inspecting
+                                ? 'border-indigo-500 bg-indigo-600 text-white'
+                                : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-500'
+                            }`}
+                          >
+                            SKILL.md
+                          </button>
+                        </div>
                       );
                     })}
                   </div>
+
+                  {inspectingSkillId && (
+                    <div className="p-2.5 rounded-md border border-indigo-400/50 bg-slate-50 dark:bg-slate-950 space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-mono font-semibold text-indigo-600 dark:text-indigo-400 truncate">
+                          {skillDocMeta?.dirRel || inspectingSkillId}/SKILL.md
+                        </span>
+                        <div className="flex items-center gap-2 shrink-0 font-mono text-[10px] text-slate-500 tabular-nums">
+                          {skillDocMeta && <span>~{skillDocMeta.tokensEst} ток.</span>}
+                          <button
+                            type="button"
+                            onClick={() => setInspectingSkillId(null)}
+                            className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                            aria-label="Закрыть SKILL.md"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                      {skillDocLoading ? (
+                        <div className="text-[11px] font-mono text-slate-500">Загрузка с диска…</div>
+                      ) : (
+                        <>
+                          <textarea
+                            rows={6}
+                            value={skillDocContent}
+                            onChange={(e) => setSkillDocContent(e.target.value)}
+                            className="w-full p-2 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 font-mono text-[11px] text-slate-900 dark:text-slate-100 leading-relaxed"
+                          />
+                          <button
+                            type="button"
+                            disabled={skillDocSaving || !skillDocContent.trim()}
+                            onClick={() => void handleSaveSkillDoc()}
+                            className="w-full py-1.5 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium disabled:opacity-40"
+                          >
+                            {skillDocSaving ? 'Сохранение…' : 'Сохранить SKILL.md на диск'}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div className="space-y-1.5 pt-2 border-t border-slate-200 dark:border-slate-800">
-                  <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                    MCP-серверы сессии
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    <span>MCP-серверы сессии ({filteredMcps.length})</span>
+                    <span className="font-mono text-[10px]">1-клик тест</span>
                   </div>
-                  <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-md max-h-44 overflow-y-auto">
+                  <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-md max-h-48 overflow-y-auto">
                     {filteredMcps.map((m) => {
                       const pinned = activeSession.pinnedMcps.includes(m.id);
+                      const isTesting = testingMcpId === m.id;
                       return (
-                        <button
+                        <div
                           key={m.id}
-                          type="button"
-                          onClick={() => void handleToggleMcp(m.id)}
-                          className={`w-full px-2.5 py-2 flex items-center justify-between gap-2 text-left transition-colors ${
+                          className={`px-2.5 py-2 flex items-center justify-between gap-2 transition-colors ${
                             pinned
                               ? 'bg-emerald-50/70 dark:bg-emerald-950/35'
                               : 'bg-white dark:bg-slate-950/40 hover:bg-slate-50 dark:hover:bg-slate-900/50'
                           }`}
                         >
-                          <div className="min-w-0">
-                            <div className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">{m.domainName}</div>
-                            <div className="text-[10px] font-mono text-slate-500 truncate">{m.id} · {m.stack}</div>
-                          </div>
-                          <CheckSquare className={`w-4 h-4 shrink-0 ${pinned ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-300 dark:text-slate-700'}`} />
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleMcp(m.id)}
+                            className="flex-1 min-w-0 flex items-center gap-2 text-left"
+                          >
+                            <CheckSquare className={`w-4 h-4 shrink-0 ${pinned ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-300 dark:text-slate-700'}`} />
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">{m.domainName}</div>
+                              <div className="text-[10px] font-mono text-slate-500 truncate">{m.id} · {m.stack}</div>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isTesting}
+                            onClick={() => void handleTestMcp(m.id)}
+                            title={`Выполнить тестовый вызов ${m.tools[0] || m.id}`}
+                            className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-mono border border-slate-200 dark:border-slate-700 text-emerald-700 dark:text-emerald-300 hover:border-emerald-500 disabled:opacity-40"
+                          >
+                            <Play className="w-2.5 h-2.5" />
+                            {isTesting ? '…' : 'Тест'}
+                          </button>
+                        </div>
                       );
                     })}
                   </div>
+
+                  {mcpTestResult && (
+                    <div
+                      className={`p-2.5 rounded-md border text-[11px] space-y-1 ${
+                        mcpTestResult.ok
+                          ? 'bg-emerald-950/20 border-emerald-500/40 text-slate-800 dark:text-slate-200'
+                          : 'bg-red-950/20 border-red-500/40 text-red-700 dark:text-red-300'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
+                        <span className="font-semibold truncate">
+                          {mcpTestResult.serverId} → {mcpTestResult.tool}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setMcpTestResult(null)}
+                          className="text-slate-400 hover:text-slate-200 shrink-0"
+                          aria-label="Скрыть результат MCP теста"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                      <pre className="p-2 rounded bg-slate-950 text-emerald-300 font-mono text-[10px] max-h-32 overflow-y-auto whitespace-pre-wrap break-all">
+                        {mcpTestResult.output}
+                      </pre>
+                    </div>
+                  )}
                 </div>
 
                 {/* Per-Session System Rules (CLAUDE.md / .cursorrules) */}

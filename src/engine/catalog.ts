@@ -36,6 +36,15 @@ export interface McpServerDefinition {
   stack: string;
   capabilities: string;
   tools: string[];
+  transport?: 'builtin' | 'streamable-http' | 'stdio';
+  endpointUrl?: string;
+  authEnvKey?: string;
+  isExternal?: boolean;
+  lastProbeOk?: boolean;
+  lastProbeAt?: string;
+  lastLatencyMs?: number;
+  lastProbeError?: string;
+  protocolVersion?: string;
 }
 
 export interface AutonomyFeature {

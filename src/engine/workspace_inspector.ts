@@ -242,18 +242,49 @@ function sanitizeSkillId(raw: string): string {
   return clean;
 }
 
-export function readSkillFilesFromDisk(workspaceRoot: string, rawSkillId: string): SkillDiskFileBundle {
+function resolveSkillDirectory(workspaceRoot: string, rawSkillId: string): {
+  skillId: string;
+  dirName: string;
+  dirRel: string;
+  dirAbs: string;
+  existsOnDisk: boolean;
+} {
   const skillId = sanitizeSkillId(rawSkillId);
-  const dirRel = `skills/${skillId}`;
-  const dirAbs = path.resolve(workspaceRoot, 'skills', skillId);
   const skillsRoot = path.resolve(workspaceRoot, 'skills');
+  let dirName = skillId;
+  const exactAbs = path.resolve(skillsRoot, skillId);
+  if (!fs.existsSync(exactAbs) && fs.existsSync(skillsRoot)) {
+    const entries = fs.readdirSync(skillsRoot, { withFileTypes: true });
+    const suffixPattern = `-${skillId}`;
+    const matched = entries.find(
+      (ent) =>
+        ent.isDirectory() &&
+        ent.name.toLowerCase().endsWith(suffixPattern) &&
+        /^\d+-/.test(ent.name),
+    );
+    if (matched) {
+      dirName = matched.name;
+    }
+  }
+  const dirAbs = path.resolve(skillsRoot, dirName);
   if (!dirAbs.startsWith(skillsRoot + path.sep)) {
     throw new Error('Недопустимый каталог навыка.');
   }
+  return {
+    skillId,
+    dirName,
+    dirRel: `skills/${dirName}`,
+    dirAbs,
+    existsOnDisk: fs.existsSync(dirAbs),
+  };
+}
+
+export function readSkillFilesFromDisk(workspaceRoot: string, rawSkillId: string): SkillDiskFileBundle {
+  const resolved = resolveSkillDirectory(workspaceRoot, rawSkillId);
+  const { skillId, dirName, dirRel, dirAbs, existsOnDisk } = resolved;
 
   const skillMdAbs = path.join(dirAbs, 'SKILL.md');
   const compactMdAbs = path.join(dirAbs, 'compact.md');
-  const existsOnDisk = fs.existsSync(dirAbs);
 
   const skillMdContent = fs.existsSync(skillMdAbs)
     ? fs.readFileSync(skillMdAbs, 'utf8')
@@ -270,7 +301,7 @@ export function readSkillFilesFromDisk(workspaceRoot: string, rawSkillId: string
   const backups: Array<{ filename: string; bytes: number; mtime: string }> = [];
   if (fs.existsSync(backupDir)) {
     for (const f of fs.readdirSync(backupDir)) {
-      if (f.startsWith(`${skillId}-`) && f.endsWith('.md')) {
+      if ((f.startsWith(`${dirName}-`) || f.startsWith(`${skillId}-`)) && f.endsWith('.md')) {
         const st = fs.statSync(path.join(backupDir, f));
         backups.push({ filename: f, bytes: st.size, mtime: st.mtime.toISOString() });
       }
@@ -303,12 +334,7 @@ export function saveSkillFilesToDisk(
   skillMdRaw: string,
   compactMdRaw?: string,
 ): SkillSaveResult {
-  const skillId = sanitizeSkillId(rawSkillId);
-  const dirAbs = path.resolve(workspaceRoot, 'skills', skillId);
-  const skillsRoot = path.resolve(workspaceRoot, 'skills');
-  if (!dirAbs.startsWith(skillsRoot + path.sep)) {
-    throw new Error('Недопустимый каталог навыка.');
-  }
+  const { skillId, dirName, dirRel, dirAbs } = resolveSkillDirectory(workspaceRoot, rawSkillId);
 
   const s1 = sanitizeSecrets(skillMdRaw);
   const s2 = compactMdRaw !== undefined ? sanitizeSecrets(compactMdRaw) : null;
@@ -324,20 +350,20 @@ export function saveSkillFilesToDisk(
     const backupDir = path.join(workspaceRoot, '.omni', 'skill-backups');
     fs.mkdirSync(backupDir, { recursive: true });
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const bName = `${skillId}-${stamp}.md`;
+    const bName = `${dirName}-${stamp}.md`;
     fs.writeFileSync(path.join(backupDir, bName), prev, 'utf8');
     backupPath = `.omni/skill-backups/${bName}`;
   }
 
   const writtenPaths: string[] = [];
   fs.writeFileSync(skillMdAbs, s1.sanitized, 'utf8');
-  writtenPaths.push(`skills/${skillId}/SKILL.md`);
+  writtenPaths.push(`${dirRel}/SKILL.md`);
 
   let compactContent = fs.existsSync(compactMdAbs) ? fs.readFileSync(compactMdAbs, 'utf8') : '';
   if (s2 !== null) {
     compactContent = s2.sanitized;
     fs.writeFileSync(compactMdAbs, compactContent, 'utf8');
-    writtenPaths.push(`skills/${skillId}/compact.md`);
+    writtenPaths.push(`${dirRel}/compact.md`);
   }
 
   const skillMdBytes = Buffer.byteLength(s1.sanitized, 'utf8');

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Activity, CheckCircle2, CheckSquare, Download, Edit3, FileCode2, FolderInput, FolderSearch, Import, Play, Plus, Save, Search, Send, ShieldCheck, X, XCircle } from 'lucide-react';
 import { apiGet, apiPost, apiPut, type DiscoveredAssetItem, type OmniAppState } from '../api/client';
 import { ExplainDisclosure } from './ExplainDisclosure';
+import { ExternalMcpHubCard } from './ExternalMcpHubCard';
 import type { SkillDiskFileBundle, SkillSaveResult } from '../engine/workspace_inspector';
 
 interface Props {
@@ -227,6 +228,16 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
     omni_gitleaks_scan: { subDir: 'src' },
     omni_jq_query: { expression: '.models | length' },
     omni_3d_inspect: { preset: 'servo_arm' },
+    omni_workspace_edit: { path: 'package.json', oldText: '"name":', newText: '"name": /* dry-run preview */', dryRun: true },
+    omni_workspace_write: { path: '.omni/notes/check.md', content: '# Live MCP write check\n', overwrite: true },
+    omni_git_status: {},
+    omni_git_diff: {},
+    omni_git_log: {},
+    omni_typecheck: {},
+    omni_run_tests: { testPath: 'src/engine/omni_engines.test.ts' },
+    omni_skill_route: { intent: 'безопасный аудит Rust и TypeScript' },
+    omni_skill_read: { skillId: 'rust-systems-strict' },
+    omni_exec_guarded: { command: 'node -v' },
   };
 
   useEffect(() => {
@@ -1007,12 +1018,15 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
         </div>
       </div>
 
-      {/* Live MCP JSON-RPC 2.0 Interactive 22-Tool Executor */}
+      {/* External Streamable HTTP MCP Hub */}
+      <ExternalMcpHubCard servers={state.mcpServers} onRefresh={onRefresh} />
+
+      {/* Live MCP JSON-RPC 2.0 Interactive Executor */}
       <div className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">
-              JSON-RPC 2.0 (/api/mcp/rpc · {rpcTools.length || 22} инструментов):
+              JSON-RPC 2.0 (/api/mcp/rpc · {rpcTools.length || 37} инструментов):
             </span>
             <button
               type="button"

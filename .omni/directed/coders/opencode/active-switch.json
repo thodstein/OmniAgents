@@ -1,8 +1,0 @@
-{
-  "activeAccount": "acc-claude-1",
-  "provider": "Claude Code",
-  "baseUrl": "https://api.anthropic.com",
-  "model": "claude-sonnet-4-6",
-  "small_model": "claude-haiku-4-5",
-  "stickyIp": "91.199.212.18 (DE-FRA Sticky)"
-}

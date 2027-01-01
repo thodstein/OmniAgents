@@ -45,6 +45,7 @@ import {
   buildMobileFollowUpChips,
   computeMobileSessionBadges,
   MOBILE_TERMINAL_KEYBAR,
+  SLASH_COMMAND_CATALOG,
   type TerminalKeyDef,
 } from '../engine/mobile_control_helpers';
 import {
@@ -136,6 +137,8 @@ export function MobileFrankensteinApp({
 
   // DAG & Fleet mobile controls
   const [dagGoal, setDagGoal] = useState('Провести аудит безопасности src и проверить BLAKE3 целостность');
+  const [newTodoDraft, setNewTodoDraft] = useState('');
+  const [checkpointLabelDraft, setCheckpointLabelDraft] = useState('');
   const [dagBusy, setDagBusy] = useState(false);
   const [dagFeedback, setDagFeedback] = useState<string | null>(null);
 
@@ -345,18 +348,30 @@ export function MobileFrankensteinApp({
 
   const quickChips = isOpenCode
     ? [
+        { label: '/git', prompt: '/git' },
+        { label: '/typecheck', prompt: '/typecheck' },
+        { label: '/test', prompt: '/test' },
         { label: '/rg blake3Hex', prompt: '/rg blake3Hex' },
-        { label: '/fd remote', prompt: '/fd remote' },
-        { label: '/gitleaks src', prompt: '/gitleaks src' },
-        { label: '/status', prompt: '/status' },
-        { label: '!node -v', prompt: '!node -v' },
+        { label: '/coders', prompt: '/coders' },
+        { label: '/mcp', prompt: '/mcp' },
+        { label: '/help', prompt: '/help' },
       ]
     : [
-        { label: '/dag Аудит ядра', prompt: '/dag Провести аудит безопасности и проверить 5 фаз DAG' },
-        { label: '/status Флот', prompt: '/status' },
-        { label: '/gitleaks Секреты', prompt: '/gitleaks src' },
-        { label: '/rg WebSocket', prompt: '/rg ws/remote' },
+        { label: '/git', prompt: '/git' },
+        { label: '/typecheck', prompt: '/typecheck' },
+        { label: '/coders', prompt: '/coders' },
+        { label: '/mcp', prompt: '/mcp' },
+        { label: '/dag Аудит', prompt: '/dag Провести аудит безопасности и проверить 5 фаз DAG' },
+        { label: '/status', prompt: '/status' },
+        { label: '/help', prompt: '/help' },
       ];
+
+  const mobileSlashSuggestions = useMemo(() => {
+    const trimmed = promptInput.trimStart();
+    if (!trimmed.startsWith('/') || trimmed.includes(' ')) return [];
+    const q = trimmed.toLowerCase();
+    return SLASH_COMMAND_CATALOG.filter((s) => s.cmd.startsWith(q)).slice(0, 6);
+  }, [promptInput]);
 
   const handleSendPrompt = async (overrideText?: string) => {
     const text = (overrideText ?? promptInput).trim();
@@ -1185,6 +1200,32 @@ export function MobileFrankensteinApp({
                 </button>
               )}
 
+              {/* Mobile Slash Autocomplete Strip */}
+              {mobileSlashSuggestions.length > 0 && (
+                <div className="shrink-0 px-2.5 py-1.5 border-t border-slate-800 bg-[#0B0F1A] flex flex-col gap-1 max-h-40 overflow-y-auto">
+                  {mobileSlashSuggestions.map((spec) => (
+                    <button
+                      key={spec.cmd}
+                      type="button"
+                      onClick={() => {
+                        if (spec.template.endsWith(' ')) {
+                          setPromptInput(spec.template);
+                          voiceBaseRef.current = spec.template;
+                        } else {
+                          setPromptInput('');
+                          voiceBaseRef.current = '';
+                          void handleSendPrompt(spec.template);
+                        }
+                      }}
+                      className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-800 flex items-center justify-between gap-2 text-left active:scale-[0.99]"
+                    >
+                      <span className="font-mono text-xs text-cyan-300 font-semibold shrink-0">{spec.label}</span>
+                      <span className="text-[11px] text-slate-400 truncate">{spec.description}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
               {/* Sticky Composer with Voice Dictation & Smart Queue */}
               <form
                 onSubmit={(e) => {
@@ -1345,9 +1386,34 @@ export function MobileFrankensteinApp({
                       {activeSession.todos.filter((t) => t.status === 'done').length}/{activeSession.todos.length} шагов · {activeSession.checkpoints.length} снимк.
                     </span>
                   </div>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const title = newTodoDraft.trim();
+                      if (!title) return;
+                      void bridge.manageTodo(activeSession.id, { action: 'add', title });
+                      setNewTodoDraft('');
+                    }}
+                    className="flex gap-1.5"
+                  >
+                    <input
+                      type="text"
+                      value={newTodoDraft}
+                      onChange={(e) => setNewTodoDraft(e.target.value)}
+                      placeholder="Добавить шаг в план..."
+                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-blue-500"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!newTodoDraft.trim()}
+                      className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium text-white ${accentBg} disabled:opacity-40`}
+                    >
+                      +
+                    </button>
+                  </form>
                   {activeSession.todos.length > 0 && (
                     <div className="space-y-1">
-                      {activeSession.todos.slice(0, 6).map((t) => (
+                      {activeSession.todos.slice(0, 8).map((t) => (
                         <div key={t.id} className="px-2.5 py-1.5 rounded bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 text-xs">
                           <button
                             type="button"
@@ -1393,22 +1459,48 @@ export function MobileFrankensteinApp({
                         ))}
                     </div>
                   )}
-                  {activeSession.checkpoints.length > 0 && (
-                    <div className="space-y-1 pt-1 border-t border-slate-800">
-                      {activeSession.checkpoints.slice(0, 3).map((cp) => (
-                        <div key={cp.id} className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
-                          <span className="truncate">{cp.label}</span>
-                          <button
-                            type="button"
-                            onClick={() => void bridge.rewindCheckpoint(activeSession.id, cp.id)}
-                            className="px-2 py-0.5 rounded border border-slate-700 text-amber-300 text-[10px] shrink-0"
-                          >
-                            Откатить
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                  <div className="space-y-1.5 pt-1 border-t border-slate-800">
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const label = checkpointLabelDraft.trim() || `Снимок ${new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`;
+                        void bridge.createCheckpoint(activeSession.id, label);
+                        setCheckpointLabelDraft('');
+                        setMobileNotice(`Создан чекпоинт «${label}».`);
+                      }}
+                      className="flex gap-1.5"
+                    >
+                      <input
+                        type="text"
+                        value={checkpointLabelDraft}
+                        onChange={(e) => setCheckpointLabelDraft(e.target.value)}
+                        placeholder="Метка чекпоинта..."
+                        className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-[11px] text-white focus:outline-none focus:border-indigo-500"
+                      />
+                      <button
+                        type="submit"
+                        className="shrink-0 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-medium"
+                      >
+                        + Снимок
+                      </button>
+                    </form>
+                    {activeSession.checkpoints.length > 0 && (
+                      <div className="space-y-1">
+                        {activeSession.checkpoints.slice(0, 4).map((cp) => (
+                          <div key={cp.id} className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                            <span className="truncate">{cp.label}</span>
+                            <button
+                              type="button"
+                              onClick={() => void bridge.rewindCheckpoint(activeSession.id, cp.id)}
+                              className="px-2 py-0.5 rounded border border-slate-700 text-amber-300 text-[10px] shrink-0"
+                            >
+                              Откатить
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -1740,6 +1832,11 @@ export function MobileFrankensteinApp({
         wakeLockActive={wakeLock.active}
         wakeLockSupported={wakeLock.supported}
         voiceLang={voice.voiceLang}
+        providers={appState?.llmProviders ?? []}
+        llmModels={appState?.llmModels ?? []}
+        daemons={bridge.status?.hostDaemons ?? []}
+        skills={appState?.skills ?? []}
+        mcpServers={appState?.mcpServers ?? []}
         onChangeVoiceLang={voice.setVoiceLang}
         onClose={() => setShowSettingsDrawer(false)}
         onUpdateSession={async (patch) => {
@@ -1782,6 +1879,33 @@ export function MobileFrankensteinApp({
         onToggleHaptics={() => updatePrefs({ haptics: !prefs.haptics })}
         onToggleSound={() => updatePrefs({ sound: !prefs.sound })}
         onToggleWakeLock={() => updatePrefs({ wakeLock: !prefs.wakeLock })}
+        savedMacros={bridge.savedMacros}
+        onCreateMacro={async (cmd, title, prompt) => {
+          await bridge.createMacro(cmd, title, prompt);
+        }}
+        onRemoveMacro={async (macroId) => {
+          await bridge.removeMacro(macroId);
+        }}
+        onExportTranscript={() => {
+          if (!activeSession) return;
+          const md = [
+            `# ${activeSession.title}`,
+            `- Агент: ${activeSession.coder} · Модель: ${activeSession.model} · Режим: ${activeSession.executionMode}`,
+            `- Контекст: ${activeSession.contextUsedTokens}/${activeSession.contextLimitTokens} ток.`,
+            `- @Файлы: ${activeSession.contextFiles.map((f) => f.path).join(', ') || 'нет'}`,
+            '',
+            ...activeSession.messages.map(
+              (m) => `### [${m.role.toUpperCase()}] ${new Date(m.ts).toLocaleString('ru-RU')}${m.toolName ? ` · ${m.toolName}` : ''}\n${m.content}\n`,
+            ),
+          ].join('\n');
+          const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `${activeSession.id}.md`;
+          a.click();
+          URL.revokeObjectURL(url);
+        }}
       />
 
       {/* QR Pairing, PWA Install & Devices Sheet */}

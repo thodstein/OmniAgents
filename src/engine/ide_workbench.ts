@@ -857,3 +857,187 @@ export function deleteIdeFileWithBackup(
   };
 }
 
+export interface IdeGitBranchesResult {
+  current: string;
+  branches: string[];
+}
+
+export function sanitizeGitBranchName(name: string): { ok: boolean; branch: string; error?: string } {
+  const trimmed = name.trim();
+  if (!trimmed) {
+    return { ok: false, branch: '', error: 'Имя ветки не может быть пустым.' };
+  }
+  if (!/^[a-zA-Z0-9_\-\./]+$/.test(trimmed)) {
+    return { ok: false, branch: '', error: 'Имя ветки содержит недопустимые символы.' };
+  }
+  if (trimmed.startsWith('/') || trimmed.endsWith('/') || trimmed.includes('..') || trimmed.includes('@{')) {
+    return { ok: false, branch: '', error: 'Некорректная структура имени ветки.' };
+  }
+  return { ok: true, branch: trimmed.slice(0, 100) };
+}
+
+export async function listIdeGitBranches(workspaceRoot: string): Promise<IdeGitBranchesResult> {
+  try {
+    const { stdout } = await execFileAsync('git', ['branch', '--list'], {
+      cwd: workspaceRoot,
+      timeout: 6000,
+    });
+    const lines = String(stdout || '').split('\n').map((l) => l.trim()).filter(Boolean);
+    let current = 'main';
+    const branches: string[] = [];
+    for (const line of lines) {
+      if (line.startsWith('* ')) {
+        const b = line.slice(2).trim();
+        current = b;
+        branches.push(b);
+      } else {
+        branches.push(line.trim());
+      }
+    }
+    return { current, branches: branches.length > 0 ? branches : [current] };
+  } catch {
+    return { current: 'main', branches: ['main'] };
+  }
+}
+
+export async function checkoutIdeGitBranch(
+  workspaceRoot: string,
+  rawBranchName: string,
+  createNew = false,
+): Promise<{ ok: boolean; branch: string; output: string }> {
+  const check = sanitizeGitBranchName(rawBranchName);
+  if (!check.ok) {
+    throw new Error(check.error || 'Некорректное имя ветки.');
+  }
+  const args = createNew
+    ? ['checkout', '-b', check.branch]
+    : ['checkout', check.branch];
+  const { stdout, stderr } = await execFileAsync('git', args, {
+    cwd: workspaceRoot,
+    timeout: 10000,
+  });
+  return {
+    ok: true,
+    branch: check.branch,
+    output: String(stdout || stderr || '').trim(),
+  };
+}
+
+export async function getIdeGitCommitDiff(
+  workspaceRoot: string,
+  commitHash: string,
+): Promise<{ ok: boolean; hash: string; message: string; author: string; date: string; diff: string }> {
+  const cleanHash = commitHash.trim();
+  if (!/^[0-9a-fA-F]{4,40}$/.test(cleanHash)) {
+    throw new Error('Некорректный хэш коммита.');
+  }
+  const metaOut = await execFileAsync('git', ['log', '-1', '--pretty=format:%h\t%s\t%an\t%cr', cleanHash], {
+    cwd: workspaceRoot,
+    timeout: 6000,
+  })
+    .then((r) => String(r.stdout || ''))
+    .catch(() => `${cleanHash}\tКоммит\tАвтор\tнедавно`);
+  const [shortHash, message, author, date] = metaOut.split('\t');
+
+  let diffText = '';
+  try {
+    const res = await execFileAsync('git', ['show', '--no-color', '--unified=3', cleanHash], {
+      cwd: workspaceRoot,
+      timeout: 10000,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    diffText = String(res.stdout || '').slice(0, 24000);
+  } catch (err) {
+    try {
+      const statRes = await execFileAsync('git', ['show', '--stat', cleanHash], {
+        cwd: workspaceRoot,
+        timeout: 6000,
+        maxBuffer: 512 * 1024,
+      });
+      diffText = `[Масштабный коммит — отображается сводка файлов]:\n${String(statRes.stdout || '').slice(0, 16000)}`;
+    } catch {
+      diffText = `Не удалось прочитать diff коммита: ${(err as Error).message}`;
+    }
+  }
+
+  return {
+    ok: true,
+    hash: shortHash || cleanHash,
+    message: message || '',
+    author: author || '',
+    date: date || '',
+    diff: diffText,
+  };
+}
+
+export async function runWorkspaceTypecheck(
+  workspaceRoot: string,
+): Promise<{ ok: boolean; errorsCount: number; diagnostics: string[]; summary: string }> {
+  try {
+    await execFileAsync('npx', ['tsc', '--noEmit'], {
+      cwd: workspaceRoot,
+      timeout: 25000,
+      maxBuffer: 512 * 1024,
+    });
+    return {
+      ok: true,
+      errorsCount: 0,
+      diagnostics: [],
+      summary: 'TypeScript: 0 ошибок компиляции (чистая проверка).',
+    };
+  } catch (err) {
+    const errorWithOutput = err as { stdout?: string; stderr?: string; code?: number };
+    const rawOut = String(errorWithOutput.stdout || errorWithOutput.stderr || (err as Error).message);
+    const diagLines = rawOut
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l.includes('error TS') || /:\d+:\d+/.test(l));
+    return {
+      ok: false,
+      errorsCount: diagLines.length || 1,
+      diagnostics: diagLines.slice(0, 30),
+      summary: diagLines.length > 0 ? `TypeScript: найдено ${diagLines.length} ошибок.` : `TypeScript ошибка: ${rawOut.slice(0, 300)}`,
+    };
+  }
+}
+
+export async function runWorkspaceTests(
+  workspaceRoot: string,
+  testPath?: string,
+): Promise<{ ok: boolean; exitCode: number; summary: string; stdout: string; stderr: string }> {
+  const args = testPath && testPath.trim()
+    ? ['tsx', '--test', testPath.trim()]
+    : ['tsx', '--test', 'src/engine/omni_engines.test.ts'];
+  try {
+    const { stdout, stderr } = await execFileAsync('npx', ['--yes', ...args], {
+      cwd: workspaceRoot,
+      timeout: 30000,
+      maxBuffer: 512 * 1024,
+    });
+    const outStr = String(stdout || '');
+    const passMatch = outStr.match(/# pass (\d+)/);
+    const failMatch = outStr.match(/# fail (\d+)/);
+    const passCount = passMatch ? Number(passMatch[1]) : 0;
+    const failCount = failMatch ? Number(failMatch[1]) : 0;
+    return {
+      ok: true,
+      exitCode: 0,
+      summary: `Тесты успешно пройдены: ${passCount} pass, ${failCount} fail.`,
+      stdout: outStr.slice(-4000),
+      stderr: String(stderr || '').slice(0, 1000),
+    };
+  } catch (err) {
+    const errorWithOutput = err as { stdout?: string; stderr?: string; code?: number };
+    const outStr = String(errorWithOutput.stdout || '');
+    const errStr = String(errorWithOutput.stderr || (err as Error).message);
+    return {
+      ok: false,
+      exitCode: errorWithOutput.code ?? 1,
+      summary: `Ошибка выполнения тестов (exit code ${errorWithOutput.code ?? 1}).`,
+      stdout: outStr.slice(-4000),
+      stderr: errStr.slice(0, 2000),
+    };
+  }
+}
+
+

@@ -223,3 +223,32 @@ export function formatNotificationSummary(title: string, body: string, maxLen = 
   const safeBody = compactBody.length > maxLen ? `${compactBody.slice(0, maxLen - 1)}…` : compactBody;
   return { title: cleanTitle, body: safeBody };
 }
+
+export interface SlashCommandSpec {
+  cmd: string;
+  template: string;
+  label: string;
+  description: string;
+  category: 'git' | 'code' | 'mcp' | 'agent';
+}
+
+export const SLASH_COMMAND_CATALOG: SlashCommandSpec[] = [
+  { cmd: '/git', template: '/git', label: '/git', description: 'Статус Git: ветка, staged/unstaged файлы и последние коммиты', category: 'git' },
+  { cmd: '/branch', template: '/branch ', label: '/branch [имя]', description: 'Список веток или переключение / создание новой Git-ветки', category: 'git' },
+  { cmd: '/diff', template: '/diff ', label: '/diff <файл> [цель]', description: 'AI Code Review и генерация реального Diff-патча (Unified Diff)', category: 'git' },
+  { cmd: '/typecheck', template: '/typecheck', label: '/typecheck', description: 'Реальная проверка типов TypeScript (tsc --noEmit)', category: 'code' },
+  { cmd: '/test', template: '/test', label: '/test [файл]', description: 'Запуск автотестов проекта через node --test (tsx)', category: 'code' },
+  { cmd: '/rg', template: '/rg ', label: '/rg <текст>', description: 'Быстрый полнотекстовый поиск по коду репозитория', category: 'code' },
+  { cmd: '/fd', template: '/fd ', label: '/fd <маска>', description: 'Поиск файлов проекта по имени или расширению', category: 'code' },
+  { cmd: '/gitleaks', template: '/gitleaks src', label: '/gitleaks [папка]', description: 'Сканирование утечек токенов и секретов в коде', category: 'code' },
+  { cmd: '/mcp', template: '/mcp', label: '/mcp [запрос]', description: 'Список встроенных и внешних Streamable HTTP MCP-серверов', category: 'mcp' },
+  { cmd: '/mcp run', template: '/mcp run ', label: '/mcp run <tool> [json]', description: 'Вызвать любой встроенный MCP-инструмент (omni_ast_skeleton, omni_rg_search, omni_d2_render...)', category: 'mcp' },
+  { cmd: '/skill', template: '/skill ', label: '/skill <id|запрос>', description: 'Чтение реального SKILL.md с диска или поиск по 52 навыкам', category: 'mcp' },
+  { cmd: '/coders', template: '/coders', label: '/coders', description: 'Скан CLI-кодеров в PATH, Ollama, WS-демонов и конфигов проекта', category: 'agent' },
+  { cmd: '/dag', template: '/dag ', label: '/dag <задача>', description: 'Запуск 5-фазного автономного DAG-конвейера с Merkle-корнем', category: 'agent' },
+  { cmd: '/research', template: '/research ', label: '/research <тема>', description: 'Deep Research по коду и научным базам (arXiv, Crossref, PubMed)', category: 'agent' },
+  { cmd: '/status', template: '/status', label: '/status', description: 'Состояние флота, WebSocket-клиентов, квот и PrivacyGate', category: 'agent' },
+  { cmd: '/compact', template: '/compact', label: '/compact', description: 'Сжатие истории контекста текущей сессии со счётчиком токенов', category: 'agent' },
+  { cmd: '/help', template: '/help', label: '/help', description: 'Полная справка по всем живым slash-командам и режимам', category: 'agent' },
+];
+

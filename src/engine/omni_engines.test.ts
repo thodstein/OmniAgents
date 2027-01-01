@@ -1915,3 +1915,706 @@ test('Autonomous agent edit helpers & real isolated git stage/unstage/commit lif
     fs.rmSync(tmpRepo, { recursive: true, force: true });
   }
 });
+
+test('36. applySurgicalEdit trimmed-line fallback, buildNewFileUnifiedDiff, and classifyDiffLine', async () => {
+  const helpers = await import('./agent_edit_helpers.ts');
+
+  // 1. Unique trimmed-line fallback preserves target block base indentation
+  const indentedSrc = [
+    'export function demo() {',
+    '    const count = 1;',
+    '    return count + 1;',
+    '}',
+  ].join('\n');
+  const trimmedEdit = helpers.applySurgicalEdit(
+    indentedSrc,
+    'const count = 1;\nreturn count + 1;',
+    'const count = 42;\nreturn count + 1;',
+  );
+  assert.equal(trimmedEdit.ok, true);
+  assert.ok(trimmedEdit.content.includes('    const count = 42;\n    return count + 1;'));
+
+  // 2. Ambiguous trimmed-line block still strictly rejected
+  const dupSrc = '  const x = 1;\n    const x = 1;\n';
+  const ambigTrim = helpers.applySurgicalEdit(dupSrc, 'const x = 1;', 'const x = 2;');
+  assert.equal(ambigTrim.ok, false);
+  assert.ok(ambigTrim.matchCount >= 2);
+
+  // 3. New file unified diff helper
+  const nf = helpers.buildNewFileUnifiedDiff('src/new_mod.ts', 'export const a = 1;\nexport const b = 2;\n');
+  assert.equal(nf.addedLines, 2);
+  assert.equal(nf.removedLines, 0);
+  assert.ok(nf.unifiedDiff.includes('--- /dev/null'));
+  assert.ok(nf.unifiedDiff.includes('+++ b/src/new_mod.ts'));
+  assert.ok(nf.unifiedDiff.includes('+export const a = 1;'));
+
+  // 4. Unified diff line classifier
+  assert.equal(helpers.classifyDiffLine('@@ -1,2 +1,3 @@'), 'hunk');
+  assert.equal(helpers.classifyDiffLine('+++ b/src/a.ts'), 'meta');
+  assert.equal(helpers.classifyDiffLine('--- a/src/a.ts'), 'meta');
+  assert.equal(helpers.classifyDiffLine('+added line'), 'add');
+  assert.equal(helpers.classifyDiffLine('-removed line'), 'remove');
+  assert.equal(helpers.classifyDiffLine(' unchanged'), 'context');
+});
+
+test('37. Git branches, commit diff inspector, and workspace typecheck', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const ide = await import('./ide_workbench');
+
+  // 1. sanitizeGitBranchName validation
+  assert.equal(ide.sanitizeGitBranchName('main').ok, true);
+  assert.equal(ide.sanitizeGitBranchName('feat/my-agent-fix').ok, true);
+  assert.equal(ide.sanitizeGitBranchName('release-1.0_beta').ok, true);
+  assert.equal(ide.sanitizeGitBranchName('').ok, false);
+  assert.equal(ide.sanitizeGitBranchName('/starts-with-slash').ok, false);
+  assert.equal(ide.sanitizeGitBranchName('has spaces in name').ok, false);
+  assert.equal(ide.sanitizeGitBranchName('has..two-dots').ok, false);
+
+  // 2. Isolated repo branch lifecycle & commit diff
+  const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-git-branch-'));
+  try {
+    execFileSync('git', ['init', '-b', 'main'], { cwd: tmpRepo });
+    execFileSync('git', ['config', 'user.email', 'test@omni.local'], { cwd: tmpRepo });
+    execFileSync('git', ['config', 'user.name', 'Omni Tester'], { cwd: tmpRepo });
+    fs.writeFileSync(path.join(tmpRepo, 'file1.txt'), 'version 1\n', 'utf-8');
+    execFileSync('git', ['add', 'file1.txt'], { cwd: tmpRepo });
+    execFileSync('git', ['commit', '-m', 'feat: initial commit'], { cwd: tmpRepo });
+
+    const branchesInitial = await ide.listIdeGitBranches(tmpRepo);
+    assert.equal(branchesInitial.current, 'main');
+    assert.ok(branchesInitial.branches.includes('main'));
+
+    // Create and checkout new branch
+    const checkoutNew = await ide.checkoutIdeGitBranch(tmpRepo, 'feat/experiment', true);
+    assert.equal(checkoutNew.ok, true);
+    assert.equal(checkoutNew.branch, 'feat/experiment');
+
+    const branchesAfter = await ide.listIdeGitBranches(tmpRepo);
+    assert.equal(branchesAfter.current, 'feat/experiment');
+    assert.ok(branchesAfter.branches.includes('feat/experiment'));
+    assert.ok(branchesAfter.branches.includes('main'));
+
+    // Switch back to main
+    const checkoutMain = await ide.checkoutIdeGitBranch(tmpRepo, 'main', false);
+    assert.equal(checkoutMain.ok, true);
+    assert.equal(checkoutMain.branch, 'main');
+
+    // Make second commit to test commit diff
+    fs.writeFileSync(path.join(tmpRepo, 'file1.txt'), 'version 2 with additions\n', 'utf-8');
+    execFileSync('git', ['add', 'file1.txt'], { cwd: tmpRepo });
+    execFileSync('git', ['commit', '-m', 'feat: update file1 content'], { cwd: tmpRepo });
+
+    const headHash = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: tmpRepo }).toString().trim();
+    const commitDiff = await ide.getIdeGitCommitDiff(tmpRepo, headHash);
+    assert.equal(commitDiff.ok, true);
+    assert.ok(commitDiff.diff.includes('+version 2 with additions'));
+    assert.ok(commitDiff.diff.includes('-version 1'));
+  } finally {
+    fs.rmSync(tmpRepo, { recursive: true, force: true });
+  }
+
+  // 3. runWorkspaceTypecheck against current project
+  const typecheck = await ide.runWorkspaceTypecheck(process.cwd());
+  assert.equal(typecheck.ok, true);
+  assert.equal(typecheck.errorsCount, 0);
+});
+
+test('38. readSkillFilesFromDisk & saveSkillFilesToDisk resolve NN-prefixed skill directories without duplicates', async () => {
+  const inspector = await import('./workspace_inspector');
+
+  // 1. Real repository lookup using unprefixed catalog ID
+  const realBundle = inspector.readSkillFilesFromDisk(process.cwd(), 'rust-systems-strict');
+  assert.equal(realBundle.existsOnDisk, true);
+  assert.equal(realBundle.dirRel, 'skills/04-rust-systems-strict');
+  assert.ok(realBundle.skillMdContent.includes('rust-systems-strict'));
+
+  // 2. Isolated temp workspace save & backup updates the prefixed directory in-place
+  const tmpWs = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-skill-resolve-'));
+  try {
+    const prefixedDir = path.join(tmpWs, 'skills', '04-rust-systems-strict');
+    fs.mkdirSync(prefixedDir, { recursive: true });
+    fs.writeFileSync(path.join(prefixedDir, 'SKILL.md'), '# Original Skill\nRule 1\n', 'utf8');
+    fs.writeFileSync(path.join(prefixedDir, 'compact.md'), '# Compact\n', 'utf8');
+
+    const saved = inspector.saveSkillFilesToDisk(
+      tmpWs,
+      'rust-systems-strict',
+      '# Updated Skill\nRule 2\n',
+      '# Compact v2\n',
+    );
+    assert.equal(saved.ok, true);
+    assert.deepEqual(saved.writtenPaths, [
+      'skills/04-rust-systems-strict/SKILL.md',
+      'skills/04-rust-systems-strict/compact.md',
+    ]);
+    assert.ok(saved.backupPath && saved.backupPath.includes('04-rust-systems-strict-'));
+    // Must NOT create duplicate unprefixed folder
+    assert.equal(fs.existsSync(path.join(tmpWs, 'skills', 'rust-systems-strict')), false);
+
+    const after = inspector.readSkillFilesFromDisk(tmpWs, 'rust-systems-strict');
+    assert.equal(after.dirRel, 'skills/04-rust-systems-strict');
+    assert.ok(after.skillMdContent.includes('Updated Skill'));
+    assert.equal(after.backups.length, 1);
+  } finally {
+    fs.rmSync(tmpWs, { recursive: true, force: true });
+  }
+});
+
+test('39. coder_connector: all 6 coder MCP bundles, safe JSON/TOML merge, stdio bridge, daemon v8.4 & provider routing', async () => {
+  const connector = await import('./coder_connector');
+  const bridge = await import('./remote_agent_bridge');
+
+  const tmpWs = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-coder-connect-'));
+  try {
+    const coders: Array<'claude_code' | 'codex' | 'opencode' | 'cursor' | 'antigravity' | 'omnicoder'> = [
+      'claude_code',
+      'codex',
+      'opencode',
+      'cursor',
+      'antigravity',
+      'omnicoder',
+    ];
+
+    // 1. Pre-seed an existing .mcp.json with another user server to verify non-destructive merge
+    fs.writeFileSync(
+      path.join(tmpWs, '.mcp.json'),
+      JSON.stringify({ mcpServers: { existing_server: { command: 'npx', args: ['-y', 'some-mcp'] } } }, null, 2),
+      'utf8',
+    );
+
+    for (const coder of coders) {
+      const bundle = connector.buildCoderIntegrationBundle({
+        coder,
+        baseUrl: 'https://example.omni.local',
+        workspaceRoot: tmpWs,
+        provider: DEFAULT_PROVIDERS[0],
+        modelId: 'gpt-4o-mini',
+      });
+      assert.ok(bundle.mcpHttpUrl === 'https://example.omni.local/api/mcp/rpc');
+      assert.ok(bundle.configContent.includes('/api/mcp/rpc'));
+      if (coder !== 'omnicoder') {
+        assert.ok(bundle.configContent.includes('omniagents'));
+      }
+      if (bundle.configFormat === 'json') {
+        const parsed = JSON.parse(bundle.configContent);
+        assert.ok(parsed && typeof parsed === 'object');
+      }
+      const written = connector.writeCoderConfigToWorkspace(tmpWs, bundle);
+      assert.equal(written.ok, true);
+      assert.ok(written.bytes > 20);
+      assert.equal(written.blake3.length, 64);
+      if (coder === 'claude_code') {
+        assert.equal(written.merged, true);
+        const mergedJson = JSON.parse(fs.readFileSync(path.join(tmpWs, '.mcp.json'), 'utf8'));
+        assert.ok(mergedJson.mcpServers.existing_server, 'existing MCP server must be preserved on merge');
+        assert.equal(mergedJson.mcpServers.omniagents.url, 'https://example.omni.local/api/mcp/rpc');
+      }
+    }
+
+    // 2. Stdio MCP bridge & upgraded Host Daemon script
+    const stdioScript = connector.generateMcpStdioBridgeScript('https://example.omni.local/api/mcp/rpc');
+    assert.ok(stdioScript.includes('readline'));
+    assert.ok(stdioScript.includes('Mcp-Session-Id'));
+    assert.ok(stdioScript.includes('https://example.omni.local/api/mcp/rpc'));
+
+    const daemonScript = bridge.generateHostBridgeDaemonScript({
+      wsUrl: 'wss://example.omni.local/ws/remote',
+      httpBaseUrl: 'https://example.omni.local',
+      pairingToken: 'pair-test-123',
+      coder: 'claude_code',
+    });
+    assert.ok(daemonScript.includes('splitCommandArgs'));
+    assert.ok(daemonScript.includes('daemon:stop'));
+    assert.ok(daemonScript.includes('daemon:pong'));
+    assert.ok(daemonScript.includes('.omni-daemon-token.json'));
+
+    // 3. Provider routing + OpenAI/Ollama payload & response extraction
+    const ollamaProv = DEFAULT_PROVIDERS.find((p) => p.format === 'ollama_chat')!;
+    const resolved = connector.resolveSessionProviderTarget({
+      providers: DEFAULT_PROVIDERS,
+      models: DEFAULT_MODELS,
+      preferredProviderId: ollamaProv.id,
+      sessionModelId: 'qwen2.5-coder:7b-instruct-q4_K_M',
+    });
+    assert.ok(resolved);
+    assert.equal(resolved.provider.id, ollamaProv.id);
+    assert.ok(resolved.endpointUrl.endsWith('/api/chat'));
+
+    const payload = connector.buildOpenAiChatPayload({
+      modelId: resolved.modelId,
+      systemPrompt: 'sys',
+      recentHistory: [{ role: 'user', content: 'hi' }],
+      userPrompt: 'audit',
+    });
+    assert.equal(payload.stream, false);
+    assert.equal((payload.messages as unknown[]).length, 3);
+
+    const parsedOpenAi = connector.extractOpenAiAssistantTurn({
+      model: 'gpt-4o-mini',
+      choices: [{ message: { content: 'готово' } }],
+      usage: { prompt_tokens: 10, completion_tokens: 5 },
+    });
+    assert.equal(parsedOpenAi.content, 'готово');
+    assert.equal(parsedOpenAi.promptTokens, 10);
+
+    const parsedOllama = connector.extractOpenAiAssistantTurn({
+      model: 'qwen2.5-coder',
+      message: { content: 'ответ ollama' },
+      prompt_eval_count: 12,
+      eval_count: 8,
+    });
+    assert.equal(parsedOllama.content, 'ответ ollama');
+    assert.equal(parsedOllama.completionTokens, 8);
+
+    // 4. Session backend binding & unbinding
+    const bState = bridge.createInitialRemoteBridgeState(tmpWs);
+    const sid = bState.sessions[0].id;
+    const bound = bridge.updateRemoteSession(bState, sid, {
+      executionBackend: 'custom_provider',
+      providerId: ollamaProv.id,
+      daemonDeviceId: 'dev-daemon-1',
+    });
+    assert.equal(bound?.executionBackend, 'custom_provider');
+    assert.equal(bound?.providerId, ollamaProv.id);
+    assert.equal(bound?.daemonDeviceId, 'dev-daemon-1');
+
+    const unbound = bridge.updateRemoteSession(bState, sid, {
+      executionBackend: 'auto',
+      providerId: null,
+      daemonDeviceId: null,
+    });
+    assert.equal(unbound?.executionBackend, 'auto');
+    assert.equal(unbound?.providerId, undefined);
+    assert.equal(unbound?.daemonDeviceId, undefined);
+  } finally {
+    fs.rmSync(tmpWs, { recursive: true, force: true });
+  }
+});
+
+test('40. mcp_client Streamable HTTP & runProviderAutonomousLoop multi-round tool-calling with fallback', async () => {
+  const http = await import('node:http');
+  const mcpClient = await import('./mcp_client');
+  const connector = await import('./coder_connector');
+
+  // 1. SSRF & PrivacyGate validation
+  assert.throws(() => mcpClient.validateExternalMcpUrl('http://169.254.169.254/latest/meta-data', 'STANDARD_CLOUD_ALLOWED'));
+  assert.throws(() => mcpClient.validateExternalMcpUrl('https://remote.example.com/mcp', 'AIRGAPPED_LOCAL_ONLY'));
+  const okLocal = mcpClient.validateExternalMcpUrl('http://127.0.0.1:3000/api/mcp/rpc', 'AIRGAPPED_LOCAL_ONLY');
+  assert.equal(okLocal.isLocal, true);
+
+  // 2. Ephemeral local Streamable HTTP MCP server
+  const mcpRequests: string[] = [];
+  const mcpServer = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => (raw += c));
+    req.on('end', () => {
+      const body = JSON.parse(raw || '{}') as { id?: number; method?: string; params?: { name?: string; arguments?: Record<string, unknown> } };
+      mcpRequests.push(String(body.method));
+      if (body.method === 'notifications/initialized') {
+        res.statusCode = 202;
+        res.end();
+        return;
+      }
+      res.setHeader('Content-Type', 'application/json');
+      if (body.method === 'initialize') {
+        res.setHeader('Mcp-Session-Id', 'test-sid-42');
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { protocolVersion: '2024-11-05', serverInfo: { name: 'ephemeral-mcp', version: '1.0' } } }));
+        return;
+      }
+      if (body.method === 'tools/list') {
+        assert.equal(req.headers['mcp-session-id'], 'test-sid-42');
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { tools: [{ name: 'echo_sum', description: 'Sum two numbers' }] } }));
+        return;
+      }
+      if (body.method === 'resources/list') {
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { resources: [{ uri: 'mem://a' }] } }));
+        return;
+      }
+      if (body.method === 'prompts/list') {
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { prompts: [{ name: 'audit' }] } }));
+        return;
+      }
+      if (body.method === 'tools/call') {
+        const a = Number(body.params?.arguments?.a ?? 0);
+        const b = Number(body.params?.arguments?.b ?? 0);
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text: `sum=${a + b}` }], isError: false } }));
+        return;
+      }
+      res.statusCode = 400;
+      res.end(JSON.stringify({ error: { message: 'unknown' } }));
+    });
+  });
+
+  // 3. Ephemeral local OpenAI-compatible server for multi-round tool_calls + 400 fallback
+  let llmRound = 0;
+  let rejectTools = false;
+  const llmServer = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => (raw += c));
+    req.on('end', () => {
+      const body = JSON.parse(raw || '{}') as { tools?: unknown[]; messages?: Array<{ role: string; content?: string }> };
+      if (rejectTools && Array.isArray(body.tools) && body.tools.length > 0) {
+        res.statusCode = 400;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ error: { message: 'tools parameter is not supported by this model' } }));
+        return;
+      }
+      res.setHeader('Content-Type', 'application/json');
+      if (rejectTools) {
+        res.end(JSON.stringify({ model: 'fallback-model', choices: [{ message: { content: 'fallback ok' } }] }));
+        return;
+      }
+      llmRound += 1;
+      if (llmRound === 1) {
+        res.end(
+          JSON.stringify({
+            model: 'mock-coder',
+            choices: [
+              {
+                message: {
+                  role: 'assistant',
+                  tool_calls: [{ id: 'call_1', function: { name: 'read_file', arguments: JSON.stringify({ path: 'package.json' }) } }],
+                },
+              },
+            ],
+            usage: { prompt_tokens: 15, completion_tokens: 8 },
+          }),
+        );
+        return;
+      }
+      if (llmRound === 2) {
+        res.end(
+          JSON.stringify({
+            model: 'mock-coder',
+            choices: [
+              {
+                message: {
+                  role: 'assistant',
+                  tool_calls: [{ id: 'call_2', function: { name: 'git_status', arguments: '{}' } }],
+                },
+              },
+            ],
+            usage: { prompt_tokens: 20, completion_tokens: 6 },
+          }),
+        );
+        return;
+      }
+      res.end(
+        JSON.stringify({
+          model: 'mock-coder',
+          choices: [{ message: { role: 'assistant', content: 'Анализ завершён через реальные инструменты.' } }],
+          usage: { prompt_tokens: 25, completion_tokens: 10 },
+        }),
+      );
+    });
+  });
+
+  await new Promise<void>((resolve) => mcpServer.listen(0, '127.0.0.1', resolve));
+  await new Promise<void>((resolve) => llmServer.listen(0, '127.0.0.1', resolve));
+
+  try {
+    const mcpPort = (mcpServer.address() as { port: number }).port;
+    const llmPort = (llmServer.address() as { port: number }).port;
+
+    const probe = await mcpClient.probeRemoteMcpServer({
+      url: `http://127.0.0.1:${mcpPort}/mcp`,
+      privacyScope: 'AIRGAPPED_LOCAL_ONLY',
+    });
+    assert.equal(probe.ok, true);
+    assert.equal(probe.serverInfo?.name, 'ephemeral-mcp');
+    assert.equal(probe.tools.length, 1);
+    assert.equal(probe.tools[0].name, 'echo_sum');
+    assert.equal(probe.resourcesCount, 1);
+    assert.equal(probe.promptsCount, 1);
+    assert.ok(mcpRequests.includes('notifications/initialized'));
+
+    const callRes = await mcpClient.callRemoteMcpTool({
+      url: `http://127.0.0.1:${mcpPort}/mcp`,
+      toolName: 'echo_sum',
+      args: { a: 19, b: 23 },
+      privacyScope: 'AIRGAPPED_LOCAL_ONLY',
+    });
+    assert.equal(callRes.ok, true);
+    assert.equal(callRes.contentText, 'sum=42');
+
+    // Multi-round tool calling loop
+    const executedTools: string[] = [];
+    const target = {
+      provider: {
+        id: 'prov-test-local',
+        name: 'Local Test OpenAI',
+        format: 'openai_chat' as const,
+        baseUrl: `http://127.0.0.1:${llmPort}/v1`,
+        envKey: '',
+        isLocal: true,
+        enabled: true,
+        description: 'test',
+        lastTestStatus: 'ok' as const,
+      },
+      modelId: 'mock-coder',
+      apiKey: '',
+      hasKeyOrLocal: true,
+      endpointUrl: `http://127.0.0.1:${llmPort}/v1/chat/completions`,
+    };
+
+    const loopRes = await connector.runProviderAutonomousLoop({
+      target,
+      privacyScope: 'AIRGAPPED_LOCAL_ONLY',
+      coder: 'claude_code',
+      executionMode: 'agent',
+      permissionPolicy: 'ask_edit',
+      reasoningEffort: 'medium',
+      attachedSnippets: [],
+      recentHistory: [],
+      userPrompt: 'Проверь package.json и git',
+      executeTool: async (name) => {
+        executedTools.push(name);
+        return { ok: true, status: 'ok', output: `result-for-${name}` };
+      },
+    });
+    assert.equal(loopRes.ok, true);
+    assert.equal(loopRes.roundsUsed, 3);
+    assert.equal(loopRes.toolCallsCount, 2);
+    assert.deepEqual(executedTools, ['read_file', 'git_status']);
+    assert.ok(loopRes.reply.includes('Анализ завершён'));
+
+    // Fallback when model rejects `tools` parameter with HTTP 400
+    rejectTools = true;
+    const fbRes = await connector.runProviderAutonomousLoop({
+      target,
+      privacyScope: 'AIRGAPPED_LOCAL_ONLY',
+      coder: 'opencode',
+      executionMode: 'agent',
+      permissionPolicy: 'ask_edit',
+      reasoningEffort: 'medium',
+      attachedSnippets: [],
+      recentHistory: [],
+      userPrompt: 'Привет',
+      executeTool: async () => ({ ok: true, status: 'ok', output: '' }),
+    });
+    assert.equal(fbRes.ok, true);
+    assert.equal(fbRes.reply, 'fallback ok');
+    assert.equal(fbRes.toolCallsCount, 0);
+  } finally {
+    mcpServer.close();
+    llmServer.close();
+  }
+});
+
+test('Unified 13-tool parity, pinnedSkillGuides/externalMcpSummaries injection & SLASH_COMMAND_CATALOG', async () => {
+  const http = await import('node:http');
+  const connector = await import('./coder_connector');
+  const bridge = await import('./remote_agent_bridge');
+
+  // 1) Verify full tool parity & slash catalog uniqueness
+  const toolNames: string[] = connector.CUSTOM_AGENT_OPENAI_TOOLS.map((t) => t.function.name);
+  for (const expected of [
+    'list_files',
+    'read_file',
+    'search_code',
+    'git_status',
+    'git_diff',
+    'typecheck',
+    'test_run',
+    'read_skill',
+    'call_external_mcp',
+    'set_plan',
+    'propose_edit',
+    'create_file_proposal',
+    'run_command',
+  ]) {
+    assert.ok(toolNames.includes(expected), `missing tool ${expected}`);
+  }
+  assert.ok(bridge.SLASH_COMMAND_CATALOG.length >= 16);
+  const slashSet = new Set(bridge.SLASH_COMMAND_CATALOG.map((s) => s.cmd));
+  assert.equal(slashSet.size, bridge.SLASH_COMMAND_CATALOG.length);
+  for (const reqCmd of ['/git', '/branch', '/typecheck', '/test', '/mcp', '/skill', '/coders', '/help']) {
+    assert.ok(slashSet.has(reqCmd), `missing slash command ${reqCmd}`);
+  }
+
+  // 2) Verify pinnedSkillGuides + externalMcpSummaries are sent and call_external_mcp fires cleanly
+  let capturedSystem = '';
+  let capturedToolNames: string[] = [];
+  let mcpInvoked = false;
+
+  const llmSrv = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('end', () => {
+      const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+        messages: Array<{ role: string; content: string }>;
+        tools?: Array<{ function: { name: string } }>;
+      };
+      if (!capturedSystem) {
+        capturedSystem = parsed.messages.find((m) => m.role === 'system')?.content || '';
+        capturedToolNames = (parsed.tools || []).map((t) => t.function.name);
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      const round = parsed.messages.filter((m) => m.role === 'assistant').length;
+      if (round === 0) {
+        res.end(
+          JSON.stringify({
+            model: 'parity-model',
+            choices: [
+              {
+                message: {
+                  role: 'assistant',
+                  content: '',
+                  tool_calls: [
+                    {
+                      id: 'ext_1',
+                      function: {
+                        name: 'call_external_mcp',
+                        arguments: JSON.stringify({ serverId: 'ext-gh', toolName: 'repo_info', args: {} }),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+        );
+      } else {
+        res.end(JSON.stringify({ model: 'parity-model', choices: [{ message: { role: 'assistant', content: 'MCP + Skill verified' } }] }));
+      }
+    });
+  });
+
+  await new Promise<void>((resolve) => llmSrv.listen(0, '127.0.0.1', () => resolve()));
+  const port = (llmSrv.address() as { port: number }).port;
+
+  try {
+    const res = await connector.runProviderAutonomousLoop({
+      target: {
+        provider: {
+          id: 'prov-parity',
+          name: 'Local Parity',
+          format: 'openai_chat',
+          baseUrl: `http://127.0.0.1:${port}/v1`,
+          envKey: '',
+          isLocal: true,
+          enabled: true,
+          description: 'parity',
+          lastTestStatus: 'ok',
+        },
+        modelId: 'parity-model',
+        apiKey: '',
+        hasKeyOrLocal: true,
+        endpointUrl: `http://127.0.0.1:${port}/v1/chat/completions`,
+      },
+      privacyScope: 'AIRGAPPED_LOCAL_ONLY',
+      coder: 'antigravity',
+      executionMode: 'agent',
+      permissionPolicy: 'ask_hitl',
+      reasoningEffort: 'medium',
+      pinnedSkillGuides: [{ id: 'rust-systems-strict', title: 'Rust Strict', content: 'Use Result and zero unwrap.' }],
+      externalMcpSummaries: [{ id: 'ext-gh', url: 'http://127.0.0.1:9999/mcp', tools: ['repo_info'] }],
+      attachedSnippets: [],
+      recentHistory: [],
+      userPrompt: 'Проверь repo_info',
+      executeTool: async (name) => {
+        if (name === 'call_external_mcp') mcpInvoked = true;
+        return { ok: true, status: 'ok', output: '{"stars":42}' };
+      },
+    });
+    assert.equal(res.ok, true);
+    assert.equal(mcpInvoked, true);
+    assert.ok(capturedSystem.includes('rust-systems-strict'));
+    assert.ok(capturedSystem.includes('Zero unwrap') || capturedSystem.includes('zero unwrap'));
+    assert.ok(capturedSystem.includes('ext-gh'));
+    assert.ok(capturedToolNames.includes('call_external_mcp'));
+    assert.ok(capturedToolNames.includes('typecheck'));
+    assert.ok(capturedToolNames.includes('create_file_proposal'));
+  } finally {
+    llmSrv.close();
+  }
+});
+
+test('Agent/Coder Bridge v2: legacy skill/MCP ID migration, daemon CLI flags, antigravityAlias provider resolution, call_omni_mcp & /mcp run', async () => {
+  const bridge = await import('./remote_agent_bridge');
+  const connector = await import('./coder_connector');
+  const { SLASH_COMMAND_CATALOG } = await import('./mobile_control_helpers');
+
+  // 1) Legacy skill & MCP ID migration inside normalizeRemoteSession + clean defaults
+  const defaults = bridge.buildDefaultRemoteSessions();
+  assert.ok(defaults.length >= 2);
+  for (const s of defaults) {
+    assert.ok(!s.pinnedSkills.includes('skill-arch-dag'));
+    assert.ok(!s.pinnedMcps.includes('mcp-git'));
+  }
+
+  const migrated = bridge.normalizeRemoteSession({
+    id: 'sess-legacy-1',
+    title: 'Legacy',
+    coder: 'antigravity',
+    persona: 'antigravity_mobile',
+    pinnedSkills: ['skill-arch-dag', 'skill-code-audit', 'rust-systems-strict'],
+    pinnedMcps: ['mcp-git', 'mcp-shell', 'omni-ast-mcp'],
+  });
+  assert.deepEqual(migrated.pinnedSkills, ['arch-spec-to-contract', 'security-redteam-audit', 'rust-systems-strict']);
+  assert.deepEqual(migrated.pinnedMcps, ['omni-git-mcp', 'omni-guard-mcp', 'omni-ast-mcp']);
+
+  // 2) Host daemon script upgrades: CLI flags, env vars, exponential reconnect, graceful child shutdown
+  const daemonCode = bridge.generateHostBridgeDaemonScript({
+    httpBaseUrl: 'http://localhost:3000',
+    wsUrl: 'ws://localhost:3000/ws/remote',
+    pairingToken: 'tok-test-123456',
+    coder: 'claude_code',
+    deviceName: 'TestHost',
+  });
+  assert.ok(daemonCode.includes('cliFlags.cwd'));
+  assert.ok(daemonCode.includes('cliFlags.cmd'));
+  assert.ok(daemonCode.includes('OMNI_MCP_URL'));
+  assert.ok(daemonCode.includes('shutdownAllChildren'));
+
+  // 3) Provider target matching by antigravityAlias & case-insensitive modelId
+  const customProvider = {
+    id: 'prov-alias',
+    name: 'AliasProvider',
+    format: 'openai_chat' as const,
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    envKey: '',
+    isLocal: true,
+    enabled: true,
+    description: 'test',
+    lastTestStatus: 'ok' as const,
+  };
+  const customModels = [
+    {
+      id: 'entry-qwen',
+      modelId: 'Qwen/Qwen3-Coder-30B',
+      displayName: 'Qwen3 Coder 30B',
+      providerId: 'prov-alias',
+      family: 'qwen' as const,
+      contextWindow: 131072,
+      maxOutputTokens: 16384,
+      supportsThinking: true,
+      supportsVision: false,
+      supportsTools: true,
+      roles: ['primary' as const],
+      targetCoders: ['all'],
+      antigravityAlias: 'qwen3-coder-30b',
+      enabled: true,
+    },
+  ];
+  const byAlias = connector.resolveSessionProviderTarget({
+    providers: [customProvider],
+    models: customModels,
+    sessionModelId: 'qwen3-coder-30b',
+  });
+  assert.ok(byAlias);
+  assert.equal(byAlias.modelId, 'Qwen/Qwen3-Coder-30B');
+  const byCaseModel = connector.resolveSessionProviderTarget({
+    providers: [customProvider],
+    models: customModels,
+    sessionModelId: 'qwen/qwen3-coder-30b',
+  });
+  assert.ok(byCaseModel);
+  assert.equal(byCaseModel.provider.id, 'prov-alias');
+
+  // 4) Unified built-in MCP tool & /mcp run slash command
+  const toolNames = connector.CUSTOM_AGENT_OPENAI_TOOLS.map((t) => t.function.name);
+  assert.ok(toolNames.includes('call_omni_mcp'));
+  assert.ok(SLASH_COMMAND_CATALOG.some((s) => s.cmd === '/mcp run'));
+});
+

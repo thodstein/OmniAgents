@@ -3,15 +3,19 @@ import {
   ArrowLeft,
   AtSign,
   Check,
+  ChevronDown,
   ChevronRight,
   FileCode2,
+  FilePlus2,
   Folder,
   GitBranch,
   GitCommit,
+  Plus,
   RefreshCw,
   Search,
+  X,
 } from 'lucide-react';
-import { apiGet, apiPost } from '../../api/client';
+import { apiGet, apiPost, apiPut } from '../../api/client';
 import { MobileDiffViewer } from './MobileDiffViewer';
 
 interface TreeNode {
@@ -87,6 +91,102 @@ export const MobileWorkspaceSheet: React.FC<MobileWorkspaceSheetProps> = ({
   const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
   const [searchBusy, setSearchBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+
+  // Branches
+  const [showBranches, setShowBranches] = useState(false);
+  const [branchesList, setBranchesList] = useState<string[]>([]);
+  const [newBranchInput, setNewBranchInput] = useState('');
+  const [branchBusy, setBranchBusy] = useState(false);
+
+  // Typecheck
+  const [typecheckBusy, setTypecheckBusy] = useState(false);
+
+  // New File Creation
+  const [showCreateFile, setShowCreateFile] = useState(false);
+  const [newFilePath, setNewFilePath] = useState('src/utils/new_helper.ts');
+  const [newFileContent, setNewFileContent] = useState('');
+  const [createFileBusy, setCreateFileBusy] = useState(false);
+
+  const loadBranches = useCallback(async () => {
+    try {
+      const res = await apiGet<{ ok: boolean; current: string; branches: string[] }>('/api/ide/git/branches');
+      setBranchesList(res.branches || []);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleCheckoutBranch = async (branchName: string, createNew = false) => {
+    if (branchBusy) return;
+    setBranchBusy(true);
+    try {
+      const res = await apiPost<{ ok: boolean; branch: string; status: GitStatusPayload }>('/api/ide/git/checkout', {
+        branch: branchName,
+        createNew,
+      });
+      if (res.status) setGit(res.status);
+      setShowBranches(false);
+      setNewBranchInput('');
+      setNotice(createNew ? `Создана и выбрана ветка ${res.branch}` : `Переключено на ${res.branch}`);
+      void loadBranches();
+    } catch (err) {
+      setNotice(`Ошибка ветки: ${(err as Error).message}`);
+    } finally {
+      setBranchBusy(false);
+    }
+  };
+
+  const handleInspectCommitDiff = async (hash: string) => {
+    setSelectedDiffPath(`Коммит ${hash.slice(0, 7)}`);
+    setDiffLoading(true);
+    setDiffText('');
+    try {
+      const res = await apiGet<{ ok: boolean; hash: string; message: string; diff: string }>(
+        `/api/ide/git/commit-diff?hash=${encodeURIComponent(hash)}`,
+      );
+      setSelectedDiffPath(`Коммит ${res.hash}: ${res.message}`);
+      setDiffText(res.diff || '');
+    } catch (err) {
+      setDiffText(`Ошибка diff коммита: ${(err as Error).message}`);
+    } finally {
+      setDiffLoading(false);
+    }
+  };
+
+  const handleRunTypecheck = async () => {
+    if (typecheckBusy) return;
+    setTypecheckBusy(true);
+    try {
+      const res = await apiGet<{ ok: boolean; summary: string; errorsCount: number }>('/api/ide/typecheck');
+      setNotice(res.summary);
+    } catch (err) {
+      setNotice(`Ошибка typecheck: ${(err as Error).message}`);
+    } finally {
+      setTypecheckBusy(false);
+    }
+  };
+
+  const handleCreateFileSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanPath = newFilePath.trim();
+    if (!cleanPath || createFileBusy) return;
+    setCreateFileBusy(true);
+    try {
+      await apiPut('/api/ide/file', {
+        path: cleanPath,
+        content: newFileContent,
+      });
+      setShowCreateFile(false);
+      setNewFileContent('');
+      setNotice(`Файл ${cleanPath} создан на диске.`);
+      void loadTree();
+      void openFile(cleanPath);
+    } catch (err) {
+      setNotice(`Ошибка создания файла: ${(err as Error).message}`);
+    } finally {
+      setCreateFileBusy(false);
+    }
+  };
 
   const loadGit = useCallback(async () => {
     setGitLoading(true);
@@ -443,20 +543,92 @@ export const MobileWorkspaceSheet: React.FC<MobileWorkspaceSheetProps> = ({
         <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
           <div className="p-3 rounded-xl bg-[#111827] border border-slate-800 space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-semibold text-white">
-                <GitBranch className={`w-4 h-4 ${accentText}`} />
-                <span className="font-mono">{git?.branch || 'git'}</span>
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !showBranches;
+                    setShowBranches(next);
+                    if (next) void loadBranches();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 hover:border-emerald-500 font-mono text-xs text-white"
+                >
+                  <GitBranch className={`w-3.5 h-3.5 ${accentText}`} />
+                  <span className="truncate">{git?.branch || 'git'}</span>
+                  <ChevronDown className="w-3 h-3 text-slate-400" />
+                </button>
               </div>
-              <span
-                className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
-                  git?.clean
-                    ? 'border-emerald-800/70 bg-emerald-950/40 text-emerald-300'
-                    : 'border-amber-800/70 bg-amber-950/40 text-amber-300'
-                }`}
-              >
-                {git?.clean ? 'чисто' : `изменено: ${git?.changedFiles.length ?? 0}`}
-              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={typecheckBusy}
+                  onClick={() => void handleRunTypecheck()}
+                  className="text-[10px] font-mono px-2 py-0.5 rounded border border-cyan-800/70 bg-cyan-950/40 text-cyan-300 hover:border-cyan-500 disabled:opacity-40"
+                >
+                  {typecheckBusy ? 'tsc…' : 'tsc'}
+                </button>
+                <span
+                  className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
+                    git?.clean
+                      ? 'border-emerald-800/70 bg-emerald-950/40 text-emerald-300'
+                      : 'border-amber-800/70 bg-amber-950/40 text-amber-300'
+                  }`}
+                >
+                  {git?.clean ? 'чисто' : `изм: ${git?.changedFiles.length ?? 0}`}
+                </span>
+              </div>
             </div>
+
+            {/* Mobile Branch Switcher / Creator Drawer */}
+            {showBranches && (
+              <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 space-y-2 text-xs">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-slate-300">
+                  <span>Ветки репозитория</span>
+                  <button type="button" onClick={() => setShowBranches(false)} className="text-slate-400 hover:text-white">
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div className="space-y-1 max-h-28 overflow-y-auto">
+                  {branchesList.map((b) => {
+                    const isCurr = b === git?.branch;
+                    return (
+                      <div key={b} className="flex items-center justify-between gap-1 py-1 px-1.5 rounded bg-slate-900 font-mono text-[11px]">
+                        <span className={isCurr ? 'text-emerald-400 font-bold' : 'text-slate-300'}>
+                          {isCurr ? '● ' : '  '}{b}
+                        </span>
+                        {!isCurr && (
+                          <button
+                            type="button"
+                            disabled={branchBusy}
+                            onClick={() => void handleCheckoutBranch(b)}
+                            className="px-2 py-0.5 rounded bg-slate-800 text-[10px] text-slate-300 hover:bg-emerald-600 hover:text-white"
+                          >
+                            switch
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="flex gap-1 pt-1">
+                  <input
+                    type="text"
+                    value={newBranchInput}
+                    onChange={(e) => setNewBranchInput(e.target.value)}
+                    placeholder="Новая ветка..."
+                    className="flex-1 min-w-0 px-2 py-1 rounded bg-slate-900 border border-slate-700 font-mono text-[11px] text-white"
+                  />
+                  <button
+                    type="button"
+                    disabled={branchBusy || !newBranchInput.trim()}
+                    onClick={() => void handleCheckoutBranch(newBranchInput.trim(), true)}
+                    className="px-2 py-1 rounded bg-emerald-600 text-white text-[10px] font-medium disabled:opacity-40"
+                  >
+                    + Ветка
+                  </button>
+                </div>
+              </div>
+            )}
 
             {git && !git.available && (
               <div className="text-xs text-slate-400">
@@ -602,11 +774,23 @@ export const MobileWorkspaceSheet: React.FC<MobileWorkspaceSheetProps> = ({
               </div>
               <div className="space-y-1.5">
                 {git.recentCommits.slice(0, 8).map((c) => (
-                  <div key={c.hash} className="text-[11px] border-b last:border-b-0 border-slate-800/80 pb-1.5 last:pb-0">
-                    <div className="text-slate-200 truncate">{c.message}</div>
-                    <div className="font-mono text-[10px] text-slate-500">
-                      {c.hash.slice(0, 7)} · {c.when}
+                  <div
+                    key={c.hash}
+                    className="text-[11px] border-b last:border-b-0 border-slate-800/80 pb-1.5 last:pb-0 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="text-slate-200 truncate">{c.message}</div>
+                      <div className="font-mono text-[10px] text-slate-500">
+                        {c.hash.slice(0, 7)} · {c.when}
+                      </div>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleInspectCommitDiff(c.hash)}
+                      className="shrink-0 px-2 py-0.5 rounded border border-slate-700 bg-slate-900 font-mono text-[10px] text-cyan-300 hover:border-cyan-500"
+                    >
+                      diff →
+                    </button>
                   </div>
                 ))}
               </div>
@@ -617,14 +801,60 @@ export const MobileWorkspaceSheet: React.FC<MobileWorkspaceSheetProps> = ({
 
       {/* FILES TREE SUB-VIEW */}
       {subView === 'files' && (
-        <div className="flex-1 min-h-0 overflow-y-auto bg-[#070B12]">
-          {tree.length === 0 ? (
-            <div className="p-4 text-xs text-slate-400">
-              {treeLoading ? 'Загрузка дерева файлов…' : 'Файлы не найдены.'}
-            </div>
-          ) : (
-            renderNodes(tree)
+        <div className="flex-1 min-h-0 flex flex-col bg-[#070B12]">
+          <div className="shrink-0 px-3 py-2 border-b border-slate-800 bg-[#0A0F19] flex items-center justify-between gap-2">
+            <span className="text-[11px] font-mono text-slate-400">Дерево файлов</span>
+            <button
+              type="button"
+              onClick={() => setShowCreateFile((v) => !v)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-emerald-600 text-white text-[11px] font-medium transition-colors"
+            >
+              <FilePlus2 className="w-3.5 h-3.5 text-emerald-400" />
+              + Новый файл
+            </button>
+          </div>
+
+          {showCreateFile && (
+            <form onSubmit={handleCreateFileSubmit} className="shrink-0 p-3 bg-slate-900 border-b border-slate-800 space-y-2 text-xs">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-slate-200">
+                <span>Создать файл на диске</span>
+                <button type="button" onClick={() => setShowCreateFile(false)} className="text-slate-400 hover:text-white">
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <input
+                type="text"
+                value={newFilePath}
+                onChange={(e) => setNewFilePath(e.target.value)}
+                placeholder="src/utils/my_helper.ts"
+                className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 font-mono text-[11px] text-white focus:outline-none focus:border-emerald-500"
+              />
+              <textarea
+                value={newFileContent}
+                onChange={(e) => setNewFileContent(e.target.value)}
+                placeholder="Начальное содержимое файла..."
+                rows={3}
+                className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 font-mono text-[11px] text-white focus:outline-none focus:border-emerald-500"
+              />
+              <button
+                type="submit"
+                disabled={createFileBusy || !newFilePath.trim()}
+                className="w-full py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium disabled:opacity-40"
+              >
+                {createFileBusy ? 'Запись на диск…' : 'Записать файл на диск'}
+              </button>
+            </form>
           )}
+
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            {tree.length === 0 ? (
+              <div className="p-4 text-xs text-slate-400">
+                {treeLoading ? 'Загрузка дерева файлов…' : 'Файлы не найдены.'}
+              </div>
+            ) : (
+              renderNodes(tree)
+            )}
+          </div>
         </div>
       )}
 

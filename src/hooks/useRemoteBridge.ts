@@ -12,6 +12,7 @@ export type RemoteCoderKind =
 export type ExecutionMode = 'plan' | 'agent' | 'auto' | 'ask';
 export type ReasoningEffort = 'low' | 'medium' | 'high';
 export type PermissionPolicy = 'ask_hitl' | 'auto_read' | 'read_only';
+export type ExecutionBackend = 'auto' | 'host_daemon' | 'custom_provider' | 'gemini_api' | 'local_pipeline';
 
 export interface SessionToolCallTrace {
   id: string;
@@ -108,6 +109,9 @@ export interface RemoteAgentSession {
   model: string;
   workspaceDir: string;
   daemonDeviceId?: string;
+  executionBackend?: ExecutionBackend;
+  providerId?: string;
+  lastBackendUsed?: string;
   forkedFromSessionId?: string;
   executionMode: ExecutionMode;
   reasoningEffort: ReasoningEffort;
@@ -535,6 +539,10 @@ export function useRemoteBridge(options?: {
         coder?: RemoteCoderKind;
         persona?: MobilePersona;
         model?: string;
+        workspaceDir?: string;
+        daemonDeviceId?: string | null;
+        executionBackend?: ExecutionBackend;
+        providerId?: string | null;
         status?: RemoteAgentSession['status'];
         executionMode?: ExecutionMode;
         reasoningEffort?: ReasoningEffort;
