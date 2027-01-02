@@ -53,6 +53,8 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
   const [batchDois, setBatchDois] = useState('10.1038/s41586-021-03819-2\n10.1016/S0140-6736(97)11096-0');
   const [doiBusy, setDoiBusy] = useState(false);
   const [doiError, setDoiError] = useState<string | null>(null);
+  const [citationFilter, setCitationFilter] = useState<'all' | 'verified' | 'blocked'>('all');
+  const [citationSearch, setCitationSearch] = useState('');
   const [citations, setCitations] = useState<SavedCitation[]>(() => {
     try {
       const raw = localStorage.getItem('omni_verified_citations_v1');
@@ -452,73 +454,98 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
 
   const currentSlide = deckData?.deck.slides[activeSlideIdx];
 
+  const filteredCitations = citations.filter((c) => {
+    if (citationFilter === 'verified' && (!c.verified || c.retracted)) return false;
+    if (citationFilter === 'blocked' && c.verified && !c.retracted) return false;
+    const q = citationSearch.trim().toLowerCase();
+    if (!q) return true;
+    return `${c.identifier} ${c.title} ${c.journalOrVenue ?? ''} ${c.source}`.toLowerCase().includes(q);
+  });
+
+  const verifiedCitationsCount = citations.filter((c) => c.verified && !c.retracted).length;
+  const blockedCitationsCount = citations.length - verifiedCitationsCount;
+
   return (
-    <div className="space-y-6">
-      {/* Studio Category Sub-tabs */}
-      <div
-        role="tablist"
-        aria-label="Разделы студии и науки"
-        className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-medium"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeStudioTab === 'allsports_3d'}
-          onClick={() => setActiveStudioTab('allsports_3d')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all whitespace-nowrap ${
-            activeStudioTab === 'allsports_3d'
-              ? 'bg-emerald-600 text-white font-semibold shadow-md'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-          }`}
+    <div className="space-y-4">
+      {/* Studio Category Sub-tabs + Inline Telemetry */}
+      <div className="flex flex-wrap items-center justify-between gap-3 p-2 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 text-xs font-medium">
+        <div
+          role="tablist"
+          aria-label="Разделы студии и науки"
+          className="flex flex-wrap items-center gap-1"
         >
-          <Dumbbell className="w-3.5 h-3.5 shrink-0" />
-          <span>AllSports 3D (1678 видов)</span>
-        </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeStudioTab === 'allsports_3d'}
+            onClick={() => setActiveStudioTab('allsports_3d')}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap ${
+              activeStudioTab === 'allsports_3d'
+                ? 'bg-emerald-600 text-white font-semibold'
+                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Dumbbell className="w-3.5 h-3.5 shrink-0" />
+            <span>AllSports 3D</span>
+          </button>
 
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeStudioTab === 'omni_slides'}
-          onClick={() => setActiveStudioTab('omni_slides')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all whitespace-nowrap ${
-            activeStudioTab === 'omni_slides'
-              ? 'bg-blue-600 text-white font-semibold shadow-md'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-          }`}
-        >
-          <Presentation className="w-3.5 h-3.5 shrink-0" />
-          <span>OmniSlides (.pptx · Typst)</span>
-        </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeStudioTab === 'omni_slides'}
+            onClick={() => setActiveStudioTab('omni_slides')}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap ${
+              activeStudioTab === 'omni_slides'
+                ? 'bg-blue-600 text-white font-semibold'
+                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Presentation className="w-3.5 h-3.5 shrink-0" />
+            <span>OmniSlides (.pptx · Typst)</span>
+          </button>
 
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeStudioTab === 'media_3d_video'}
-          onClick={() => setActiveStudioTab('media_3d_video')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all whitespace-nowrap ${
-            activeStudioTab === 'media_3d_video'
-              ? 'bg-indigo-600 text-white font-semibold shadow-md'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-          }`}
-        >
-          <Film className="w-3.5 h-3.5 shrink-0" />
-          <span>3D GLB и FFmpeg Видео</span>
-        </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeStudioTab === 'media_3d_video'}
+            onClick={() => setActiveStudioTab('media_3d_video')}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap ${
+              activeStudioTab === 'media_3d_video'
+                ? 'bg-indigo-600 text-white font-semibold'
+                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Film className="w-3.5 h-3.5 shrink-0" />
+            <span>3D GLB и FFmpeg Видео</span>
+          </button>
 
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeStudioTab === 'omni_science'}
-          onClick={() => setActiveStudioTab('omni_science')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all whitespace-nowrap ${
-            activeStudioTab === 'omni_science'
-              ? 'bg-purple-600 text-white font-semibold shadow-md'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-          }`}
-        >
-          <BookCheck className="w-3.5 h-3.5 shrink-0" />
-          <span>OmniScience и MedVerify</span>
-        </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeStudioTab === 'omni_science'}
+            onClick={() => setActiveStudioTab('omni_science')}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap ${
+              activeStudioTab === 'omni_science'
+                ? 'bg-purple-600 text-white font-semibold'
+                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <BookCheck className="w-3.5 h-3.5 shrink-0" />
+            <span>OmniScience и MedVerify</span>
+          </button>
+        </div>
+
+        <div className="hidden xl:flex items-center gap-2.5 px-2 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+          <span>Слайдов: <strong className="text-slate-900 dark:text-slate-100">{deckData?.deck.slides.length ?? 0}</strong></span>
+          <span aria-hidden="true">·</span>
+          <span>DOI ок: <strong className="text-emerald-600 dark:text-emerald-400">{verifiedCitationsCount}</strong> / блок <strong className="text-amber-600 dark:text-amber-400">{blockedCitationsCount}</strong></span>
+          {meshReport?.realGlb && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>GLB: <strong className="text-indigo-600 dark:text-indigo-400">{meshReport.realGlb.triangleCount} Δ</strong></span>
+            </>
+          )}
+        </div>
       </div>
 
       {activeStudioTab === 'allsports_3d' && (
@@ -724,6 +751,7 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
                   </div>
                 </div>
 
+                {/* Interactive Slide Filmstrip Sorter */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
                     {deckData.deck.slides.map((s, idx) => (
@@ -731,20 +759,22 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
                         key={s.index}
                         type="button"
                         onClick={() => setActiveSlideIdx(idx)}
-                        className={`px-2.5 py-1 text-xs font-mono rounded border ${
+                        title={s.title}
+                        className={`inline-flex items-center gap-1.5 max-w-[170px] px-2.5 py-1 text-xs rounded-md border transition-colors ${
                           idx === activeSlideIdx
-                            ? 'bg-blue-600 text-white border-blue-600'
-                            : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                            ? 'bg-blue-600 text-white border-blue-600 font-medium'
+                            : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                         }`}
                       >
-                        {s.index}
+                        <span className="font-mono font-bold shrink-0">#{s.index}</span>
+                        <span className="truncate">{s.title}</span>
                       </button>
                     ))}
                     <button
                       type="button"
                       disabled={savingSlide}
                       onClick={() => void handleSlideSorterAction('add', currentSlide.index)}
-                      className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-emerald-500/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 disabled:opacity-50"
+                      className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded-md border border-emerald-500/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 disabled:opacity-50"
                       title="Добавить слайд после текущего"
                     >
                       <Plus className="w-3 h-3" />
@@ -755,7 +785,7 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
                         type="button"
                         disabled={savingSlide}
                         onClick={() => void handleSlideSorterAction('delete', currentSlide.index)}
-                        className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-red-400/50 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-50"
+                        className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded-md border border-red-400/50 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-50"
                         title="Удалить текущий слайд"
                       >
                         <Trash2 className="w-3 h-3" />
@@ -998,7 +1028,7 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
                 type="button"
                 disabled={doiBusy}
                 onClick={() => void handleBatchVerify()}
-                className="px-2.5 py-1 rounded bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 font-medium disabled:opacity-50"
+                className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white font-medium disabled:opacity-50"
               >
                 Проверить список
               </button>
@@ -1059,47 +1089,87 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
         )}
 
         {citations.length > 0 && (
-          <div className="divide-y divide-slate-200 dark:divide-slate-800">
-            {citations.map((c) => (
-              <div key={c.identifier} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2 font-mono">
-                    <ShieldCheck className={`w-4 h-4 ${c.verified ? 'text-emerald-600' : 'text-red-600'}`} />
-                    <span className="font-semibold text-slate-900 dark:text-slate-100">{c.identifier}</span>
-                    <span className="text-slate-400">·</span>
-                    <span className={c.verified ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-red-600 dark:text-red-400 font-semibold'}>
-                      {c.retracted ? 'ОТОЗВАНА (RETRACTED)' : c.verified ? `Уровень ${c.evidenceGrade}` : 'ЗАБЛОКИРОВАНО'}
-                    </span>
-                    {c.httpStatus !== undefined && (
-                      <span className="text-slate-500">HTTP {c.httpStatus}</span>
-                    )}
-                    {c.liveNetworkUsed && (
-                      <span className="text-emerald-700 dark:text-emerald-400">LIVE</span>
-                    )}
-                  </div>
-                  <div className="mt-0.5 font-medium text-slate-800 dark:text-slate-200">{c.title}</div>
-                  {(c.journalOrVenue || c.year || c.citationCount !== undefined) && (
-                    <div className="text-slate-500 dark:text-slate-400 font-mono text-[11px]">
-                      {[c.journalOrVenue, c.year, c.citationCount !== undefined ? `цитирований: ${c.citationCount}` : null].filter(Boolean).join(' · ')}
-                    </div>
-                  )}
-                  <div className="text-slate-500 dark:text-slate-400">{c.reason}</div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  {c.verified && onLinkToResearch && (
-                    <button
-                      type="button"
-                      onClick={() => onLinkToResearch(`${c.title} (${c.identifier})`)}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-purple-500/40 text-purple-700 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-950/30 font-medium whitespace-nowrap"
-                    >
-                      <ExternalLink className="w-3 h-3" />
-                      В OpenResearch →
-                    </button>
-                  )}
-                  <span className="font-mono text-slate-400">{c.source}</span>
-                </div>
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="inline-flex rounded-md border border-slate-300 dark:border-slate-700 overflow-hidden text-xs">
+                {(
+                  [
+                    { id: 'all' as const, label: `Все (${citations.length})` },
+                    { id: 'verified' as const, label: `Подтверждены (${verifiedCitationsCount})` },
+                    { id: 'blocked' as const, label: `Заблокированы (${blockedCitationsCount})` },
+                  ]
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setCitationFilter(f.id)}
+                    className={`px-2.5 py-1 font-medium whitespace-nowrap ${
+                      citationFilter === f.id
+                        ? 'bg-purple-600 text-white'
+                        : 'bg-white dark:bg-[#0B0F17] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
               </div>
-            ))}
+              <input
+                type="text"
+                aria-label="Фильтр библиотеки цитат"
+                value={citationSearch}
+                onChange={(e) => setCitationSearch(e.target.value)}
+                placeholder="Поиск по DOI, названию, журналу..."
+                className="w-full sm:w-64 px-2.5 py-1 text-xs rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+              />
+            </div>
+
+            <div className="divide-y divide-slate-200 dark:divide-slate-800">
+              {filteredCitations.map((c) => (
+                <div key={c.identifier} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2 font-mono">
+                      <ShieldCheck className={`w-4 h-4 ${c.verified ? 'text-emerald-600' : 'text-red-600'}`} />
+                      <span className="font-semibold text-slate-900 dark:text-slate-100">{c.identifier}</span>
+                      <span className="text-slate-400">·</span>
+                      <span className={c.verified ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-red-600 dark:text-red-400 font-semibold'}>
+                        {c.retracted ? 'ОТОЗВАНА (RETRACTED)' : c.verified ? `Уровень ${c.evidenceGrade}` : 'ЗАБЛОКИРОВАНО'}
+                      </span>
+                      {c.httpStatus !== undefined && (
+                        <span className="text-slate-500">HTTP {c.httpStatus}</span>
+                      )}
+                      {c.liveNetworkUsed && (
+                        <span className="text-emerald-700 dark:text-emerald-400">LIVE</span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 font-medium text-slate-800 dark:text-slate-200">{c.title}</div>
+                    {(c.journalOrVenue || c.year || c.citationCount !== undefined) && (
+                      <div className="text-slate-500 dark:text-slate-400 font-mono text-[11px]">
+                        {[c.journalOrVenue, c.year, c.citationCount !== undefined ? `цитирований: ${c.citationCount}` : null].filter(Boolean).join(' · ')}
+                      </div>
+                    )}
+                    <div className="text-slate-500 dark:text-slate-400">{c.reason}</div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {c.verified && onLinkToResearch && (
+                      <button
+                        type="button"
+                        onClick={() => onLinkToResearch(`${c.title} (${c.identifier})`)}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-purple-500/40 text-purple-700 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-950/30 font-medium whitespace-nowrap"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        В OpenResearch →
+                      </button>
+                    )}
+                    <span className="font-mono text-slate-400">{c.source}</span>
+                  </div>
+                </div>
+              ))}
+              {filteredCitations.length === 0 && (
+                <div className="py-6 text-center text-xs text-slate-500">
+                  Нет публикаций под выбранный фильтр.
+                </div>
+              )}
+            </div>
           </div>
         )}
       </section>
@@ -1386,7 +1456,7 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
             <button
               type="button"
               onClick={handleFfmpegDryRun}
-              className="px-3.5 py-2 text-xs font-medium rounded-md bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 whitespace-nowrap shrink-0"
+              className="px-3.5 py-2 text-xs font-medium rounded-md bg-emerald-600 hover:bg-emerald-700 text-white whitespace-nowrap shrink-0"
             >
               Собрать dryRun + Contact-Sheet
             </button>

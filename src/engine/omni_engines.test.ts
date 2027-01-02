@@ -1154,9 +1154,13 @@ test('Live SSE events, Semantic Memory + AST Call-Graph Linker, GitHub Push dry-
   });
   assert.equal(dry.ok, true);
   assert.equal(dry.dryRun, true);
-  assert.ok(dry.filesCount >= 20);
+  assert.ok(dry.filesCount >= 200);
   assert.equal(dry.treeBlake3.length, 64);
   assert.equal(dry.filesPreview.some((f) => f.path === '.env' || f.path.includes('state.json')), false);
+  const fullFiles = (await import('../../server/githubPush')).collectPushableWorkspaceFiles(root, 600);
+  assert.equal(fullFiles.some((f) => f.relPath === 'server.ts'), true);
+  assert.equal(fullFiles.some((f) => f.relPath === 'src/components/AgentsControlView.tsx'), true);
+  assert.equal(fullFiles.some((f) => f.relPath.startsWith('skills/')), true);
 
   // 4. OAuth CSRF single-use browser-bound state
   const { state: st, nonce } = createOAuthState();

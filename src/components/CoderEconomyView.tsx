@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { apiGet, apiPost, type OmniAppState } from '../api/client';
 import { ExplainDisclosure } from './ExplainDisclosure';
+import { tokenizeCodeLine } from '../utils/syntaxHighlight';
 import type { CoderTier, LifecyclePhase } from '../engine/catalog';
 import type { CommandEvaluation, SkillRoutingOutput, SpillArtifact } from '../engine/core_engine';
 
@@ -106,6 +107,7 @@ const DCG_PRESETS = [
 
 export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
   const [activeTab, setActiveTab] = useState<CoderTab>('router');
+  const [economySubTab, setEconomySubTab] = useState<'skeleton' | 'spill' | 'rtk'>('skeleton');
 
   // SkillRouter v2 state
   const [intent, setIntent] = useState(ROUTER_PRESETS[0].intent);
@@ -452,36 +454,8 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
 
   return (
     <div className="space-y-4">
-      {/* Compact KPI Header */}
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2.5">
-        <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">Навыки SKILL.md</div>
-          <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">{state.skills.length}</div>
-        </div>
-        <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">MCP-серверы</div>
-          <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">{state.mcpServers.length}</div>
-        </div>
-        <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">Файлов репо (AST)</div>
-          <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">{workspaceFiles.length > 0 ? workspaceFiles.length : '...'}</div>
-        </div>
-        <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">Файлов CAS</div>
-          <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">{sandboxWorkFiles.length}</div>
-        </div>
-        <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">Снапшотов отката</div>
-          <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-blue-600 dark:text-blue-400">{sandboxSnapshots.length}</div>
-        </div>
-        <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">Экономия токенов</div>
-          <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">-{calc.savingsPct}%</div>
-        </div>
-      </div>
-
-      {/* Workspace Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-2 p-1.5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+      {/* Workspace Tabs + Compact Inline Telemetry Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
         <div className="flex flex-wrap gap-1" role="tablist" aria-label="Разделы OmniCoder и Контекст">
           {tabs.map((t) => {
             const Icon = t.icon;
@@ -503,7 +477,7 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
                 <span>{t.label}</span>
                 {t.badge && (
                   <span
-                    className={`px-1.5 py-0.5 text-[10px] font-mono rounded ${
+                    className={`px-1.5 py-0.5 text-[10px] font-mono rounded tabular-nums ${
                       active ? 'bg-white/20 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
                     }`}
                   >
@@ -514,8 +488,12 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
             );
           })}
         </div>
-        <div className="text-[11px] font-mono text-slate-500 px-2">
-          Изменённых в git: {gitChangedFiles.length} · .omnisess шагов: {state.sessionSteps.length}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 px-2">
+          <span>SKILL: {state.skills.length}</span>
+          <span>MCP: {state.mcpServers.length}</span>
+          <span>AST: {workspaceFiles.length > 0 ? workspaceFiles.length : '…'}</span>
+          <span>CAS: {sandboxWorkFiles.length}/{sandboxSnapshots.length}</span>
+          <span className="text-emerald-600 dark:text-emerald-400 font-semibold">-{calc.savingsPct}% ток.</span>
         </div>
       </div>
 
@@ -697,7 +675,7 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
                   type="button"
                   disabled={discoverBusy}
                   onClick={() => void handleDiscoverTools()}
-                  className="px-2.5 py-1 text-xs font-medium rounded bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 disabled:opacity-50"
+                  className="px-2.5 py-1 text-xs font-medium rounded bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-50"
                 >
                   {discoverBusy ? 'Поиск…' : 'Найти инструменты'}
                 </button>
@@ -729,237 +707,289 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
             <div>
               <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                Лаборатория 8-уровневой экономии контекста (AST .skeleton · Diff-Only · Spill-to-File)
+                Лаборатория 8-уровневой экономии контекста
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Загружайте реальные файлы проекта и мгновенно сравнивайте исходный объём с .skeleton и BLAKE3 Diff-Only.
+                Сравнение полного исходника с AST .skeleton (подсветка синтаксиса), BLAKE3 Reread-Guard и RTK-сжатием терминала.
               </p>
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {['src/engine/core_engine.ts', 'src/engine/windows_local_agent.ts', 'server/remoteBridgeServer.ts'].map((fp) => (
+            <div className="inline-flex p-0.5 rounded-md bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs">
+              {(
+                [
+                  ['skeleton', 'AST .skeleton'],
+                  ['spill', 'Reread & Spill'],
+                  ['rtk', 'RTK + Cargo'],
+                ] as const
+              ).map(([id, lbl]) => (
                 <button
-                  key={fp}
+                  key={id}
                   type="button"
-                  onClick={() => void handleLoadWorkspaceFile(fp)}
-                  className="px-2 py-1 text-[11px] font-mono rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-blue-500"
+                  onClick={() => setEconomySubTab(id)}
+                  className={`px-2.5 py-1 rounded font-medium transition-colors ${
+                    economySubTab === id
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
                 >
-                  {fp.split('/').pop()}
+                  {lbl}
                 </button>
               ))}
             </div>
           </div>
 
-          <div className="p-2.5 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-2">
-            <FolderOpen className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-            <select
-              aria-label="Реальный файл проекта для анализа контекста"
-              value={selectedWorkspaceFile}
-              onChange={(e) => setSelectedWorkspaceFile(e.target.value)}
-              className="flex-1 min-w-[200px] px-2 py-1 text-xs font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-            >
-              {workspaceFiles.length === 0 ? (
-                <option value="">Загрузка дерева проекта...</option>
-              ) : (
-                workspaceFiles.map((f) => (
-                  <option key={f} value={f}>{f}</option>
-                ))
-              )}
-            </select>
-            <button
-              type="button"
-              onClick={() => void handleLoadWorkspaceFile()}
-              disabled={loadingWorkspaceFile || !selectedWorkspaceFile}
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50"
-            >
-              <FileCode2 className="w-3.5 h-3.5" />
-              {loadingWorkspaceFile ? 'Чтение…' : 'Загрузить файл'}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSourceCode(SAMPLE_RUST_CODE);
-                setActiveSourcePath('crates/omni-sandbox/src/vault.rs');
-                setWorkspaceFileMeta(null);
-                setSkeletonOut(null);
-                setRereadOut(null);
-              }}
-              className="px-2 py-1 text-[11px] font-medium rounded border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
-            >
-              Пример Rust
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-[11px] font-mono text-slate-500">
-                <span className="truncate">Источник: {activeSourcePath}</span>
-                <span>~{sourceTokensEst} токенов ({sourceCode.length} симв.)</span>
+          {economySubTab === 'skeleton' && (
+            <div className="space-y-4">
+              <div className="p-2.5 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-2">
+                <FolderOpen className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                <select
+                  aria-label="Реальный файл проекта для анализа контекста"
+                  value={selectedWorkspaceFile}
+                  onChange={(e) => setSelectedWorkspaceFile(e.target.value)}
+                  className="flex-1 min-w-[200px] px-2 py-1 text-xs font-mono rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                >
+                  {workspaceFiles.length === 0 ? (
+                    <option value="">Загрузка дерева проекта...</option>
+                  ) : (
+                    workspaceFiles.map((f) => (
+                      <option key={f} value={f}>{f}</option>
+                    ))
+                  )}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => void handleLoadWorkspaceFile()}
+                  disabled={loadingWorkspaceFile || !selectedWorkspaceFile}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50"
+                >
+                  <FileCode2 className="w-3.5 h-3.5" />
+                  {loadingWorkspaceFile ? 'Чтение…' : 'Загрузить файл'}
+                </button>
+                <div className="flex flex-wrap gap-1">
+                  {['src/engine/core_engine.ts', 'server/githubPush.ts', 'src/engine/live_runtime.ts'].map((fp) => (
+                    <button
+                      key={fp}
+                      type="button"
+                      onClick={() => void handleLoadWorkspaceFile(fp)}
+                      className="px-2 py-1 text-[11px] font-mono rounded border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-blue-500"
+                    >
+                      {fp.split('/').pop()}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSourceCode(SAMPLE_RUST_CODE);
+                      setActiveSourcePath('crates/omni-sandbox/src/vault.rs');
+                      setWorkspaceFileMeta(null);
+                      setSkeletonOut(null);
+                      setRereadOut(null);
+                    }}
+                    className="px-2 py-1 text-[11px] font-mono rounded border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-blue-500"
+                  >
+                    vault.rs
+                  </button>
+                </div>
               </div>
-              <textarea
-                aria-label="Исходный код для AST skeleton и Diff-Only чтения"
-                rows={10}
-                value={sourceCode}
-                onChange={(e) => setSourceCode(e.target.value)}
-                className="w-full p-3 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-              />
-              {workspaceFileMeta && <div className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400">{workspaceFileMeta}</div>}
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleSkeleton()}
-                  className="px-3 py-1.5 text-xs font-medium rounded-md bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90"
-                >
-                  Извлечь .skeleton
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleReread()}
-                  className="px-3 py-1.5 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  Diff-Only Reread
-                </button>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-[11px] font-mono text-slate-500">
+                    <span className="truncate font-semibold text-slate-700 dark:text-slate-300">Полный исходник: {activeSourcePath}</span>
+                    <span className="tabular-nums">~{sourceTokensEst} ток. ({sourceCode.length} симв.)</span>
+                  </div>
+                  <textarea
+                    aria-label="Исходный код для AST skeleton и Diff-Only чтения"
+                    rows={12}
+                    value={sourceCode}
+                    onChange={(e) => setSourceCode(e.target.value)}
+                    className="w-full p-3 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleSkeleton()}
+                        className="px-3 py-1.5 text-xs font-medium rounded-md bg-indigo-600 hover:bg-indigo-700 text-white"
+                      >
+                        Извлечь .skeleton
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleReread()}
+                        className="px-3 py-1.5 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-500"
+                      >
+                        Diff-Only Reread
+                      </button>
+                    </div>
+                    {workspaceFileMeta && <span className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400 truncate">{workspaceFileMeta}</span>}
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  {skeletonOut ? (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                        <span className="text-emerald-600 dark:text-emerald-400 font-semibold tabular-nums">
+                          AST .skeleton: -{skeletonOut.savingsPct}% ({sourceTokensEst} → {skeletonTokensEst} ток.)
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="text-slate-500 tabular-nums">{skeletonOut.symbols.length} символов</span>
+                          <button
+                            type="button"
+                            onClick={handleCopySkeleton}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-blue-500"
+                          >
+                            {copiedSkel ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                            {copiedSkel ? 'Скопировано' : 'Копировать'}
+                          </button>
+                        </div>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                        <div className="h-full bg-emerald-500" style={{ width: `${Math.max(4, 100 - skeletonOut.savingsPct)}%` }} />
+                      </div>
+                      <pre className="p-3 text-[11px] leading-5 font-mono rounded-md bg-[#090D16] border border-slate-800 overflow-x-auto max-h-[268px]">
+                        {skeletonOut.skeleton.split('\n').map((line, i) => (
+                          <div key={i} className="flex gap-2">
+                            <span className="w-7 text-right text-slate-600 select-none shrink-0">{i + 1}</span>
+                            <span className="whitespace-pre">
+                              {tokenizeCodeLine(line, activeSourcePath).map((seg, sIdx) => (
+                                <span key={sIdx} className={seg.cls}>{seg.text}</span>
+                              ))}
+                            </span>
+                          </div>
+                        ))}
+                      </pre>
+                    </>
+                  ) : (
+                    <div className="h-64 rounded-md border border-dashed border-slate-300 dark:border-slate-700 flex items-center justify-center p-6 text-center text-xs text-slate-500">
+                      Нажмите «Извлечь .skeleton» слева — здесь появится синтаксически подсвеченный скелет файла и точная экономия токенов.
+                    </div>
+                  )}
+                  {rereadOut && (
+                    <div className="p-2.5 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 text-xs font-mono space-y-1">
+                      <div className="text-emerald-600 dark:text-emerald-400">
+                        Diff-Only Reread: {rereadOut.mode} · Сэкономлено {rereadOut.savedBytes} Б
+                      </div>
+                      <div className="text-slate-600 dark:text-slate-300 break-all">{rereadOut.output.slice(0, 220)}</div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {economySubTab === 'spill' && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs text-slate-600 dark:text-slate-300">
+                  Вывод инструментов &gt;4 КБ автоматически сбрасывается в <span className="font-mono">.omni/spill/</span>, оставляя агенту только резюме и постраничное чтение <span className="font-mono">read_slice</span>.
+                </div>
                 <button
                   type="button"
                   onClick={() => void handleTestSpill()}
-                  className="px-3 py-1.5 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  className="px-3 py-1.5 text-xs font-medium rounded-md bg-blue-600 hover:bg-blue-700 text-white"
                 >
-                  Тест Spill (&gt;4 КБ)
+                  Сгенерировать лог (&gt;4 КБ) → Spill
                 </button>
               </div>
-            </div>
-
-            <div className="space-y-3">
-              {skeletonOut ? (
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
-                    <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
-                      .skeleton: -{skeletonOut.savingsPct}% ({sourceTokensEst} → {skeletonTokensEst} ток.)
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <span className="text-slate-500">{skeletonOut.symbols.length} симв.</span>
-                      <button
-                        type="button"
-                        onClick={handleCopySkeleton}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-blue-500"
-                      >
-                        {copiedSkel ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
-                        {copiedSkel ? 'Скопировано' : 'Копировать'}
-                      </button>
-                    </div>
-                  </div>
-                  <div className="h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                    <div className="h-full bg-emerald-500" style={{ width: `${Math.max(4, 100 - skeletonOut.savingsPct)}%` }} />
-                  </div>
-                  <pre className="p-3 text-[11px] font-mono rounded bg-slate-950 text-emerald-300 border border-slate-800 overflow-x-auto max-h-56">
-                    {skeletonOut.skeleton}
-                  </pre>
-                </div>
-              ) : (
-                <div className="p-5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-center text-xs text-slate-500">
-                  Нажмите «Извлечь .skeleton», чтобы получить сжатый AST-скелет файла и расчёт экономии токенов.
-                </div>
-              )}
-
-              {rereadOut && (
-                <div className="p-3 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 text-xs font-mono space-y-1">
-                  <div className="text-slate-500">
-                    Diff-Only: {rereadOut.mode} · Сэкономлено {rereadOut.savedBytes} Б
-                  </div>
-                  <div className="text-blue-600 dark:text-blue-400 break-all">{rereadOut.output.slice(0, 180)}</div>
-                </div>
-              )}
-
-              {spillOut && (
-                <div className="p-3 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 text-xs font-mono space-y-2">
-                  <div className="text-amber-600 dark:text-amber-400">
-                    Spill: {spillOut.filePath} ({spillOut.originalBytes} Б → {spillOut.summaryBytes} Б)
+              {spillOut ? (
+                <div className="p-4 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 text-xs font-mono space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-amber-600 dark:text-amber-400">
+                    <span>Файл: {spillOut.filePath}</span>
+                    <span className="tabular-nums">{spillOut.originalBytes} Б → {spillOut.summaryBytes} Б (-{Math.round((1 - spillOut.summaryBytes / Math.max(1, spillOut.originalBytes)) * 100)}%)</span>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      type="number"
-                      aria-label="Начальная строка read_slice"
-                      value={sliceStart}
-                      onChange={(e) => setSliceStart(Math.max(1, Number(e.target.value) || 1))}
-                      className="w-20 px-2 py-1 rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 text-xs"
-                    />
-                    <input
-                      type="number"
-                      aria-label="Количество строк read_slice"
-                      value={sliceCount}
-                      onChange={(e) => setSliceCount(Math.max(1, Math.min(40, Number(e.target.value) || 6)))}
-                      className="w-20 px-2 py-1 rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 text-xs"
-                    />
+                    <label className="flex items-center gap-1 text-slate-500">
+                      Строка:
+                      <input
+                        type="number"
+                        aria-label="Начальная строка read_slice"
+                        value={sliceStart}
+                        onChange={(e) => setSliceStart(Math.max(1, Number(e.target.value) || 1))}
+                        className="w-20 px-2 py-1 rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                      />
+                    </label>
+                    <label className="flex items-center gap-1 text-slate-500">
+                      Кол-во:
+                      <input
+                        type="number"
+                        aria-label="Количество строк read_slice"
+                        value={sliceCount}
+                        onChange={(e) => setSliceCount(Math.max(1, Math.min(40, Number(e.target.value) || 6)))}
+                        className="w-20 px-2 py-1 rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                      />
+                    </label>
                     <button
                       type="button"
                       onClick={() => void handleReadSlice()}
-                      className="px-2.5 py-1 rounded bg-blue-600 text-white text-xs font-sans font-medium"
+                      className="px-3 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-sans font-medium"
                     >
                       read_slice({sliceStart}, {sliceCount})
                     </button>
                   </div>
                   {sliceOut && (
-                    <pre className="p-2 rounded bg-slate-950 text-emerald-300 text-[11px] overflow-x-auto">{sliceOut}</pre>
+                    <pre className="p-3 rounded bg-slate-950 text-emerald-300 text-[11px] overflow-x-auto">{sliceOut}</pre>
                   )}
                 </div>
-              )}
-            </div>
-          </div>
-
-          {/* Real RTK CLI Log Compressor & Diagnostic Clusterer (POST /api/economy/rtk) */}
-          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  RTK-компрессор вывода терминала и кластеризатор ошибок Cargo/TS
-                </h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Схлопывает повторяющиеся диагностики через <span className="font-mono">/api/economy/rtk</span> перед подачей в LLM
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => void handleCompressRtk()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium"
-              >
-                <Zap className="w-3.5 h-3.5" />
-                Сжать вывод (RTK)
-              </button>
-            </div>
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-              <textarea
-                aria-label="Сырой вывод терминала для RTK-сжатия"
-                rows={4}
-                value={rtkInput}
-                onChange={(e) => setRtkInput(e.target.value)}
-                className="w-full p-2.5 text-[11px] font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-              />
-              {rtkResult ? (
-                <div className="p-2.5 rounded-md bg-slate-950 border border-slate-800 text-[11px] font-mono space-y-1.5">
-                  <div className="flex flex-wrap justify-between gap-2 text-emerald-400">
-                    <span>
-                      Сжато: -{rtkResult.savingsPct ?? 0}% ({rtkResult.originalBytes ?? 0} → {rtkResult.compressedBytes ?? 0} Б)
-                    </span>
-                    {rtkResult.frankensteinCluster && (
-                      <span className="text-sky-400">
-                        Диагностик: {rtkResult.frankensteinCluster.rawDiagnostics} → {rtkResult.frankensteinCluster.uniqueTemplates} шаблонов
-                      </span>
-                    )}
-                  </div>
-                  <pre className="text-slate-200 max-h-24 overflow-y-auto whitespace-pre-wrap">
-                    {rtkResult.frankensteinCluster &&
-                    rtkResult.frankensteinCluster.clusteredOutput &&
-                    (!rtkResult.output || rtkResult.frankensteinCluster.clusteredOutput.length < rtkResult.output.length)
-                      ? rtkResult.frankensteinCluster.clusteredOutput
-                      : rtkResult.output || rtkResult.compressed}
-                  </pre>
-                </div>
               ) : (
-                <div className="p-4 rounded-md border border-dashed border-slate-300 dark:border-slate-700 flex items-center justify-center text-xs text-slate-500">
-                  Нажмите «Сжать вывод (RTK)» для кластеризации ошибок и оценки экономии.
+                <div className="p-6 rounded-md border border-dashed border-slate-300 dark:border-slate-700 text-center text-xs text-slate-500">
+                  Нажмите «Сгенерировать лог (&gt;4 КБ) → Spill», чтобы протестировать выгрузку длинных трейсов на диск и точечное чтение read_slice.
                 </div>
               )}
             </div>
-          </div>
+          )}
+
+          {economySubTab === 'rtk' && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Схлопывает повторяющиеся диагностики Cargo/TypeScript через <span className="font-mono">/api/economy/rtk</span> перед подачей в контекст LLM.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void handleCompressRtk()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium"
+                >
+                  <Zap className="w-3.5 h-3.5" />
+                  Сжать вывод (RTK)
+                </button>
+              </div>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                <textarea
+                  aria-label="Сырой вывод терминала для RTK-сжатия"
+                  rows={8}
+                  value={rtkInput}
+                  onChange={(e) => setRtkInput(e.target.value)}
+                  className="w-full p-2.5 text-[11px] font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                />
+                {rtkResult ? (
+                  <div className="p-3 rounded-md bg-[#090D16] border border-slate-800 text-[11px] font-mono space-y-2">
+                    <div className="flex flex-wrap justify-between gap-2 text-emerald-400">
+                      <span>
+                        Сжато: -{rtkResult.savingsPct ?? 0}% ({rtkResult.originalBytes ?? 0} → {rtkResult.compressedBytes ?? 0} Б)
+                      </span>
+                      {rtkResult.frankensteinCluster && (
+                        <span className="text-sky-400">
+                          Диагностик: {rtkResult.frankensteinCluster.rawDiagnostics} → {rtkResult.frankensteinCluster.uniqueTemplates} шаблонов
+                        </span>
+                      )}
+                    </div>
+                    <pre className="text-slate-200 max-h-44 overflow-y-auto whitespace-pre-wrap">
+                      {rtkResult.frankensteinCluster &&
+                      rtkResult.frankensteinCluster.clusteredOutput &&
+                      (!rtkResult.output || rtkResult.frankensteinCluster.clusteredOutput.length < rtkResult.output.length)
+                        ? rtkResult.frankensteinCluster.clusteredOutput
+                        : rtkResult.output || rtkResult.compressed}
+                    </pre>
+                  </div>
+                ) : (
+                  <div className="p-4 rounded-md border border-dashed border-slate-300 dark:border-slate-700 flex items-center justify-center text-xs text-slate-500">
+                    Нажмите «Сжать вывод (RTK)» для кластеризации ошибок и оценки экономии.
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </section>
       )}
 
@@ -1107,7 +1137,7 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
               <button
                 type="button"
                 onClick={() => void handleTestAtomicRollback(false)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-emerald-600 hover:bg-emerald-700 text-white"
               >
                 <Save className="w-3.5 h-3.5" />
                 Зафиксировать на диск
@@ -1123,8 +1153,23 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
             </div>
             {atomicMsg && <p className="text-xs text-slate-700 dark:text-slate-300">{atomicMsg}</p>}
             {sandboxDiff && (
-              <pre className="p-2.5 rounded bg-slate-950 text-emerald-300 border border-slate-800 text-[11px] font-mono overflow-x-auto max-h-32 whitespace-pre-wrap">
-                {sandboxDiff}
+              <pre className="p-2.5 rounded bg-[#090D16] border border-slate-800 text-[11px] font-mono overflow-x-auto max-h-40">
+                {sandboxDiff.split('\n').map((line, i) => (
+                  <div
+                    key={i}
+                    className={
+                      line.startsWith('+') && !line.startsWith('+++')
+                        ? 'text-emerald-400 bg-emerald-950/30'
+                        : line.startsWith('-') && !line.startsWith('---')
+                          ? 'text-red-400 bg-red-950/30'
+                          : line.startsWith('@@')
+                            ? 'text-sky-400'
+                            : 'text-slate-300'
+                    }
+                  >
+                    {line || ' '}
+                  </div>
+                ))}
               </pre>
             )}
             {sandboxSnapshots.length > 0 && (
@@ -1239,11 +1284,35 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
                 <span className="text-slate-500">Экономия бюджета в месяц</span>
                 <span className="font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">${calc.savedUsd.toFixed(0)}</span>
               </div>
-              <div className="h-3 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+              <div className="h-2.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
                 <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${calc.savingsPct}%` }} />
               </div>
               <div className="text-[11px] font-mono text-slate-500">
                 Сохранено {(calc.savedTokens / 1_000_000).toFixed(1)}M токенов контекста (в Tier 0 Local — $0 за API).
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+              <div className="text-[11px] font-medium text-slate-600 dark:text-slate-300">Сравнение 30-дневного счёта по провайдерам:</div>
+              <div className="divide-y divide-slate-200 dark:divide-slate-800 text-[11px] font-mono">
+                {[
+                  { name: 'Claude Sonnet 4.6 ($3/1M)', price: 3.0 },
+                  { name: 'OpenAI GPT-4.1 ($2/1M)', price: 2.0 },
+                  { name: 'Gemini 2.5 Pro ($1.25/1M)', price: 1.25 },
+                  { name: 'RTX 3060 Local (Qwen/Gemma)', price: 0 },
+                ].map((tierRow) => {
+                  const baseUsd = (calc.rawMonthlyTokens / 1_000_000) * tierRow.price;
+                  const netUsd = (calc.omniMonthlyTokens / 1_000_000) * tierRow.price;
+                  return (
+                    <div key={tierRow.name} className="py-1.5 flex items-center justify-between gap-2">
+                      <span className="text-slate-700 dark:text-slate-300 truncate">{tierRow.name}</span>
+                      <span className="tabular-nums whitespace-nowrap">
+                        <span className="text-slate-400 line-through mr-2">${baseUsd.toFixed(0)}</span>
+                        <span className="font-semibold text-emerald-600 dark:text-emerald-400">${netUsd.toFixed(0)}/мес</span>
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>

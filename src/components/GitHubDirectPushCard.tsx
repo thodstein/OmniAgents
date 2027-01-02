@@ -192,7 +192,7 @@ export const GitHubDirectPushCard: React.FC<{ defaultBranch?: string }> = ({
               type="button"
               disabled={connecting}
               onClick={() => void handleConnectOAuth()}
-              className="px-2.5 py-1 rounded bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 font-sans font-medium hover:opacity-90 disabled:opacity-60"
+              className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white font-sans font-medium disabled:opacity-60 transition-colors"
             >
               {connecting ? 'Ожидание OAuth...' : 'Подключить GitHub (OAuth)'}
             </button>

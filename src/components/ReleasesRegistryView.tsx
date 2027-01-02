@@ -722,7 +722,7 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
               type="button"
               disabled={busy}
               onClick={handleRunGc}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:border-blue-500 whitespace-nowrap shrink-0"
             >
               <Trash2 className="w-3.5 h-3.5" />
               Очистить сейчас

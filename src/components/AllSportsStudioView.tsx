@@ -170,7 +170,7 @@ export const AllSportsStudioView: React.FC<Props> = ({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Header Banner */}
       <div className="p-4 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-3">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -184,16 +184,12 @@ export const AllSportsStudioView: React.FC<Props> = ({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0 text-xs font-mono">
-            <div className="bg-slate-50 dark:bg-[#0B0F17] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300">
-              Дисциплин: <span className="font-bold text-emerald-600 dark:text-emerald-400">1,678</span>
-            </div>
-            <div className="bg-slate-50 dark:bg-[#0B0F17] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300">
-              Движений: <span className="font-bold text-sky-600 dark:text-sky-400">1,928</span>
-            </div>
-            <div className="bg-slate-50 dark:bg-[#0B0F17] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300">
-              Исследований: <span className="font-bold text-amber-600 dark:text-amber-400">90</span>
-            </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0 text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+            <span>Дисциплин <strong className="text-emerald-600 dark:text-emerald-400">1,678</strong></span>
+            <span aria-hidden="true">·</span>
+            <span>Движений <strong className="text-sky-600 dark:text-sky-400">1,928</strong></span>
+            <span aria-hidden="true">·</span>
+            <span>Исследований <strong className="text-amber-600 dark:text-amber-400">90</strong></span>
           </div>
         </div>
 
@@ -351,7 +347,7 @@ export const AllSportsStudioView: React.FC<Props> = ({
                         <AlertTriangle className="w-3.5 h-3.5" />
                         {risk.joint}: {risk.issueRu}
                       </span>
-                      <span className="font-mono text-[10px] uppercase px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/10">
+                      <span className="font-mono text-[11px] opacity-80">
                         {risk.severity}
                       </span>
                     </div>
@@ -402,7 +398,7 @@ export const AllSportsStudioView: React.FC<Props> = ({
                     <Award className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                     Подтверждено рецензируемым исследованием (90 верифицированных движений)
                   </span>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-indigo-200 dark:bg-indigo-900/60 text-indigo-800 dark:text-indigo-200">
+                  <span className="text-[11px] font-mono tabular-nums text-indigo-700 dark:text-indigo-300">
                     N={currentMotion.citation.sampleSize} · {currentMotion.citation.measurementTech}
                   </span>
                 </div>
@@ -552,7 +548,7 @@ export const AllSportsStudioView: React.FC<Props> = ({
 
             {/* 1-Click Ecosystem Bridges */}
             <div className="space-y-2 pt-3 border-t border-slate-200 dark:border-slate-800 text-xs">
-              <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+              <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                 Мосты экосистемы OmniAgents
               </div>
               <div className="flex flex-col gap-2">

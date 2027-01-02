@@ -196,29 +196,24 @@ export const MobileApkView: React.FC<Props> = ({ state, onRefresh, onOpenMobileC
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Top Launchpad: Full-Screen Mobile Frankenstein Client (Antigravity Mobile + OpenCode Mobile) */}
-      <div className="p-5 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="p-4 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1.5 min-w-0">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             <Smartphone className="w-5 h-5 text-blue-600 shrink-0" />
             <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 leading-snug">
               Удалённое управление агентами и Мобильный Франкенштейн (PWA)
             </h2>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono border ${
-                bridge.wsState === 'connected'
-                  ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
-                  : 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-800 text-amber-700 dark:text-amber-300'
-              }`}
-            >
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+            <span className={`inline-flex items-center gap-1 font-medium whitespace-nowrap ${bridge.wsState === 'connected' ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
               {bridge.wsState === 'connected' ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
-              <span>
-                /ws/remote · {bridge.status?.liveWsClientsCount ?? 0} WS · {bridge.status?.hostDaemonsCount ?? 0} CLI-демонов
-              </span>
+              /ws/remote ({bridge.wsState === 'connected' ? 'подключён' : 'оффлайн'})
             </span>
+            <span className="whitespace-nowrap">· WS: <strong className="text-slate-800 dark:text-slate-200">{bridge.status?.liveWsClientsCount ?? 0}</strong></span>
+            <span className="whitespace-nowrap">· CLI-демонов: <strong className="text-slate-800 dark:text-slate-200">{bridge.status?.hostDaemonsCount ?? 0}</strong></span>
+            <span className="whitespace-nowrap">· Устройств: <strong className="text-slate-800 dark:text-slate-200">{bridge.status?.devices.length ?? 0}</strong></span>
           </div>
           <p className="text-xs text-slate-600 dark:text-slate-400 max-w-3xl">
             Двусторонний WebSocket-мост <span className="font-mono">/ws/remote</span> с PIN/QR-сопряжением, живыми сессиями агентов (Antigravity, OpenCode, Claude Code, OmniCoder), синхронизацией HITL-аппрувов, DCG-терминалом и подключением внешних локальных CLI-агентов с вашего ПК.
@@ -229,7 +224,7 @@ export const MobileApkView: React.FC<Props> = ({ state, onRefresh, onOpenMobileC
           <button
             type="button"
             onClick={() => onOpenMobileClient?.('antigravity_mobile')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition-colors"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition-colors whitespace-nowrap"
           >
             <Sparkles className="w-3.5 h-3.5" />
             <span>Открыть Antigravity Mobile</span>
@@ -238,7 +233,7 @@ export const MobileApkView: React.FC<Props> = ({ state, onRefresh, onOpenMobileC
           <button
             type="button"
             onClick={() => onOpenMobileClient?.('opencode_mobile')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium transition-colors"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium transition-colors whitespace-nowrap"
           >
             <Terminal className="w-3.5 h-3.5" />
             <span>Открыть OpenCode Mobile</span>
@@ -249,8 +244,8 @@ export const MobileApkView: React.FC<Props> = ({ state, onRefresh, onOpenMobileC
       </div>
 
       {/* Workspace Tabs: QR Bridge / Windows PC & LLM / External CLI Daemon */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-2">
-        <div role="tablist" aria-label="Разделы мобильного моста и ПК-управления" className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 p-1.5 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+        <div role="tablist" aria-label="Разделы мобильного моста и ПК-управления" className="flex flex-wrap items-center gap-1">
           {(
             [
               ['bridge', 'QR-мост & Телефон'],
@@ -264,9 +259,9 @@ export const MobileApkView: React.FC<Props> = ({ state, onRefresh, onOpenMobileC
               aria-selected={mobileTab === id}
               type="button"
               onClick={() => setMobileTab(id)}
-              className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                 mobileTab === id
-                  ? 'bg-blue-600 text-white shadow-sm'
+                  ? 'bg-blue-600 text-white'
                   : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70'
               }`}
             >
@@ -274,8 +269,8 @@ export const MobileApkView: React.FC<Props> = ({ state, onRefresh, onOpenMobileC
             </button>
           ))}
         </div>
-        <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-          Устройств: {bridge.status?.devices.length ?? 0} · CLI-демонов: {bridge.status?.hostDaemonsCount ?? 0}
+        <span className="hidden sm:inline px-2 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+          {pairing ? `${pairing.hostname} · ${pairing.platform}` : 'Remote Bridge v8.1'}
         </span>
       </div>
 
@@ -516,11 +511,11 @@ export const MobileApkView: React.FC<Props> = ({ state, onRefresh, onOpenMobileC
                         }`}
                       />
                       <span className="truncate">{dev.name}</span>
-                      <span className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 font-mono text-[10px] text-slate-600 dark:text-slate-300">
-                        {dev.role}
+                      <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
+                        · {dev.role}
                       </span>
                     </div>
-                    <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+                    <div className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
                       Токен: {dev.tokenPreview} · Активность: {new Date(dev.lastSeenAt).toLocaleTimeString('ru-RU')}
                     </div>
                   </div>
@@ -569,26 +564,28 @@ export const MobileApkView: React.FC<Props> = ({ state, onRefresh, onOpenMobileC
             <div className="p-3.5 min-h-[470px] max-h-[540px] flex-1 overflow-y-auto space-y-3">
               {tab === 'agents' && (
                 <div className="space-y-2.5">
-                  <div className="flex gap-1.5 overflow-x-auto pb-1">
+                  <div className="grid grid-cols-2 gap-1.5">
                     {[...bridge.sessions]
                       .filter((s) => !s.archived || s.id === activeSession?.id)
                       .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)))
+                      .slice(0, 6)
                       .map((s) => (
                         <button
                           key={s.id}
                           type="button"
+                          title={s.title}
                           onClick={() => setSelectedSessionId(s.id)}
-                          className={`shrink-0 px-2.5 py-1 rounded text-[11px] font-medium border inline-flex items-center gap-1 ${
+                          className={`min-w-0 px-2.5 py-1.5 rounded-md text-[11px] font-medium border inline-flex items-center gap-1 transition-colors ${
                             s.id === activeSession?.id
                               ? 'bg-blue-600 border-blue-600 text-white'
-                              : 'bg-slate-900 border-slate-800 text-slate-300'
+                              : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
                           }`}
                         >
                           {s.pinned && <Pin className="w-2.5 h-2.5 text-amber-300 shrink-0" />}
                           {s.parentSessionId && (
-                            <span className="text-[9px] font-mono text-cyan-300">sub:{s.subagentRole || 'task'}</span>
+                            <span className="text-[9px] font-mono text-cyan-300 shrink-0">sub</span>
                           )}
-                          <span>{s.title.split('·')[0].trim()}</span>
+                          <span className="truncate">{s.title.split('·')[0].trim()}</span>
                         </button>
                       ))}
                   </div>
@@ -876,25 +873,26 @@ export const MobileApkView: React.FC<Props> = ({ state, onRefresh, onOpenMobileC
               })()}
             </div>
 
-            <nav aria-label="Предпросмотр вкладок Mobile" className="grid grid-cols-5 border-t border-slate-800 text-[11px]">
+            <nav aria-label="Предпросмотр вкладок Mobile" className="grid grid-cols-5 border-t border-slate-800 bg-[#0E131F] text-[10px]">
               {(
                 [
-                  ['agents', 'Агенты'],
-                  ['fleet', 'Флот'],
-                  ['terminal', 'PTY'],
-                  ['deck', 'HITL'],
-                  ['studio', 'Слайды'],
-                ] as const
-              ).map(([key, label]) => (
+                  { key: 'agents' as const, label: 'Агенты', Icon: Bot },
+                  { key: 'fleet' as const, label: 'Флот', Icon: Radio },
+                  { key: 'terminal' as const, label: 'PTY', Icon: Terminal },
+                  { key: 'deck' as const, label: 'HITL', Icon: ShieldCheck },
+                  { key: 'studio' as const, label: 'Слайды', Icon: Mic },
+                ]
+              ).map(({ key, label, Icon }) => (
                 <button
                   key={key}
                   type="button"
                   onClick={() => setTab(key)}
-                  className={`py-2.5 text-center font-medium transition-colors ${
+                  className={`min-h-[44px] py-1.5 flex flex-col items-center justify-center gap-0.5 font-medium transition-colors ${
                     tab === key ? 'text-blue-400 bg-blue-500/10' : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  {label}
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{label}</span>
                 </button>
               ))}
             </nav>

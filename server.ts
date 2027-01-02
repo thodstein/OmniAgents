@@ -12,7 +12,7 @@ import { promisify } from 'node:util';
 import JSZip from 'jszip';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
-import { pushWorkspaceToGitHub } from './server/githubPush';
+import { collectPushableWorkspaceFiles, pushWorkspaceToGitHub } from './server/githubPush';
 import {
   consumeOAuthState,
   createOAuthState,
@@ -5316,18 +5316,9 @@ async function startServer() {
     const remote = String(req.query.remote || 'https://github.com/YOUR_ORG/omniagents-os.git').replace(/[^A-Za-z0-9_.:/@-]/g, '');
     const zip = new JSZip();
 
-    const includeFiles = [
-      '.github/workflows/release.yml',
-      'canonical/tools.lock.toml',
-      'Cargo.toml',
-      'package.json',
-      'scripts/build_patched_donors.sh',
-    ];
-    for (const rel of includeFiles) {
-      const abs = path.join(WORKSPACE_ROOT, rel);
-      if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
-        zip.file(rel, fs.readFileSync(abs, 'utf-8'));
-      }
+    const workspaceFiles = collectPushableWorkspaceFiles(WORKSPACE_ROOT, 600);
+    for (const f of workspaceFiles) {
+      zip.file(f.relPath, f.content);
     }
 
     const pushScript = [
@@ -5338,7 +5329,7 @@ async function startServer() {
       'if [ ! -d .git ]; then git init -b "${BRANCH}"; fi',
       'git add -A',
       'git status -sb',
-      `git commit -m "feat(omniagents): release ${state.appVersion} + OpenResearch Frankenstein" || true`,
+      `git commit -m "feat(omniagents): release ${state.appVersion} + full workspace sync" || true`,
       'if ! git remote get-url origin >/dev/null 2>&1; then git remote add origin "${REMOTE}"; fi',
       'git push -u origin "${BRANCH}"',
       '',
@@ -5346,7 +5337,7 @@ async function startServer() {
     zip.file('push-to-github.sh', pushScript);
     zip.file(
       'PUSH_INSTRUCTIONS.md',
-      `# OmniAgents OS ${state.appVersion} — GitHub Push Bundle\n\n- Target branch: \`${branch}\`\n- Target remote: \`${remote}\`\n- Run in project root:\n\`\`\`bash\nbash push-to-github.sh\n\`\`\`\n`,
+      `# OmniAgents OS ${state.appVersion} — Full GitHub Push Bundle (${workspaceFiles.length} files)\n\n- Target branch: \`${branch}\`\n- Target remote: \`${remote}\`\n- Run inside unpacked directory:\n\`\`\`bash\nbash push-to-github.sh\n\`\`\`\n`,
     );
 
     const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });

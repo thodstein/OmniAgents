@@ -61,7 +61,7 @@ const SKIP_FILES = new Set([
   'state.json.bak',
 ]);
 
-const ALLOWED_EXTS = /\.(ts|tsx|js|mjs|cjs|rs|toml|md|json|yml|yaml|patch|sh|py|dart|html|css|svg|txt)$/i;
+const ALLOWED_EXTS = /\.(ts|tsx|js|mjs|cjs|rs|toml|md|json|yml|yaml|patch|sh|py|dart|html|css|svg|txt|lock|kt|kts|xml|gradle|properties|typ|sql|ps1)$/i;
 
 export function validateGitHubTarget(owner: string, repo: string, branch: string): { valid: boolean; error?: string } {
   if (!SAFE_OWNER_RE.test(owner)) {
@@ -78,7 +78,7 @@ export function validateGitHubTarget(owner: string, repo: string, branch: string
 
 export function collectPushableWorkspaceFiles(
   workspaceRoot: string,
-  maxFiles = 180,
+  maxFiles = 600,
 ): Array<{ relPath: string; content: string; sizeBytes: number; blake3: string }> {
   const collected: Array<{ relPath: string; content: string; sizeBytes: number; blake3: string }> = [];
   const resolvedRoot = path.resolve(workspaceRoot);
@@ -116,7 +116,7 @@ export function collectPushableWorkspaceFiles(
       } else if (ALLOWED_EXTS.test(ent.name) || ent.name === '.env.example' || ent.name === '.gitignore' || ent.name === 'Dockerfile') {
         try {
           const stat = fs.statSync(nextAbs);
-          if (stat.size > 160_000) continue; // keep API commit snappy & bounded
+          if (stat.size > 1_500_000) continue; // skip multi-MB binary-scale assets
           const content = fs.readFileSync(nextAbs, 'utf-8');
           if (content.includes('\u0000')) continue; // skip binary-like content
           collected.push({
@@ -134,19 +134,33 @@ export function collectPushableWorkspaceFiles(
 
   const topTargets = [
     '.github',
+    '.cursor',
+    '.codex',
+    '.gemini',
     'canonical',
     'patches',
     'crates',
     'server',
     'src',
     'scripts',
+    'skills',
+    'mobile',
+    'sidecar',
+    'distill',
+    'public',
     'package.json',
     'tsconfig.json',
     'vite.config.ts',
     'index.html',
     '.env.example',
+    '.gitignore',
+    '.mcp.json',
+    'metadata.json',
+    'opencode.json',
     'server.ts',
     'Cargo.toml',
+    'Cargo.lock',
+    'bun.lock',
   ];
 
   for (const target of topTargets) {
@@ -156,7 +170,7 @@ export function collectPushableWorkspaceFiles(
     const stat = fs.statSync(abs);
     if (stat.isDirectory()) {
       walk(abs, target);
-    } else if (stat.size <= 240_000) {
+    } else if (stat.size <= 1_500_000) {
       try {
         const content = fs.readFileSync(abs, 'utf-8');
         collected.push({
@@ -223,10 +237,10 @@ export async function pushWorkspaceToGitHub(input: GitHubPushInput): Promise<Git
     };
   }
 
-  const files = collectPushableWorkspaceFiles(input.workspaceRoot, input.maxFiles ?? 160);
+  const files = collectPushableWorkspaceFiles(input.workspaceRoot, input.maxFiles ?? 600);
   const totalBytes = files.reduce((acc, f) => acc + f.sizeBytes, 0);
   const treeBlake3 = blake3Hex(files.map((f) => `${f.relPath}:${f.blake3}`).join('|'));
-  const filesPreview: GitHubPushFile[] = files.slice(0, 60).map((f) => ({
+  const filesPreview: GitHubPushFile[] = files.slice(0, 120).map((f) => ({
     path: f.relPath,
     sizeBytes: f.sizeBytes,
     blake3: f.blake3,
@@ -323,40 +337,45 @@ export async function pushWorkspaceToGitHub(input: GitHubPushInput): Promise<Git
     };
   }
 
-  // 2. Create Git tree inline with UTF-8 file contents (bounded batches of 60 files for reliability)
-  const treeEntries = files.slice(0, 120).map((f) => ({
-    path: f.relPath,
-    mode: '100644' as const,
-    type: 'blob' as const,
-    content: f.content,
-  }));
+  // 2. Create chained Git trees in batches so all 300+ files commit cleanly without hitting single-request size caps
+  let currentTreeSha = parentCommit.data.tree.sha;
+  const CHUNK_SIZE = 75;
+  for (let i = 0; i < files.length; i += CHUNK_SIZE) {
+    const treeEntries = files.slice(i, i + CHUNK_SIZE).map((f) => ({
+      path: f.relPath,
+      mode: '100644' as const,
+      type: 'blob' as const,
+      content: f.content,
+    }));
 
-  const treeRes = await githubApiJson<{ sha: string }>(
-    `/repos/${repoEnc}/git/trees`,
-    input.token,
-    {
-      method: 'POST',
-      body: JSON.stringify({
-        base_tree: parentCommit.data.tree.sha,
-        tree: treeEntries,
-      }),
-    },
-  );
-  if (!treeRes.ok || !treeRes.data?.sha) {
-    return {
-      ok: false,
-      dryRun: false,
-      owner,
-      repo,
-      branch,
-      baseBranch,
-      commitMessage,
-      filesCount: files.length,
-      totalBytes,
-      treeBlake3,
-      filesPreview,
-      error: `Ошибка создания дерева Git (HTTP ${treeRes.status}): ${treeRes.errorText || ''}`,
-    };
+    const treeRes = await githubApiJson<{ sha: string }>(
+      `/repos/${repoEnc}/git/trees`,
+      input.token,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          base_tree: currentTreeSha,
+          tree: treeEntries,
+        }),
+      },
+    );
+    if (!treeRes.ok || !treeRes.data?.sha) {
+      return {
+        ok: false,
+        dryRun: false,
+        owner,
+        repo,
+        branch,
+        baseBranch,
+        commitMessage,
+        filesCount: files.length,
+        totalBytes,
+        treeBlake3,
+        filesPreview,
+        error: `Ошибка создания дерева Git (HTTP ${treeRes.status}): ${treeRes.errorText || ''}`,
+      };
+    }
+    currentTreeSha = treeRes.data.sha;
   }
 
   // 3. Create commit
@@ -367,7 +386,7 @@ export async function pushWorkspaceToGitHub(input: GitHubPushInput): Promise<Git
       method: 'POST',
       body: JSON.stringify({
         message: commitMessage,
-        tree: treeRes.data.sha,
+        tree: currentTreeSha,
         parents: [parentSha],
       }),
     },
@@ -450,7 +469,7 @@ export async function pushWorkspaceToGitHub(input: GitHubPushInput): Promise<Git
     branch,
     baseBranch,
     commitMessage,
-    filesCount: treeEntries.length,
+    filesCount: files.length,
     totalBytes,
     treeBlake3,
     filesPreview,
