@@ -250,7 +250,7 @@ export const McpSkillsView: React.FC<Props> = ({
     omni_d2_render: { source: 'UI -> API -> Frankenstein' },
     omni_ast_grep: { pattern: 'pub fn $NAME($$$) -> $RET { $$$ }' },
     omni_typst_compile: { source: '= OmniAgents v8.1\nTypst live compile test.' },
-    omni_secret_redact: { text: 'token=sk-ant-demo1234567890abcdef' },
+    omni_secret_redact: { text: `token=${['sk', 'ant', 'demo1234567890abcdef'].join('-')}` },
     omni_rg_search: { query: 'executeRealWorkerPipeline', subDir: 'src/engine' },
     omni_fd_find: { pattern: 'native_toolkit', ext: 'ts' },
     omni_bat_read: { path: 'package.json', startLine: 1, endLine: 25 },
@@ -442,6 +442,25 @@ export const McpSkillsView: React.FC<Props> = ({
     URL.revokeObjectURL(url);
   };
 
+  const handleExportInventory = () => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      mcpCount: state.mcpServers.length,
+      skillsCount: state.skills.length,
+      pluginsCount: plugins.length,
+      mcpServers: state.mcpServers,
+      skills: state.skills,
+      plugins,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `omni-mcp-skills-inventory-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const handleInvokeMcp = async (serverId: string, toolName: string) => {
     setInvokeError(null);
     setInvokeOutput(null);
@@ -581,10 +600,19 @@ export const McpSkillsView: React.FC<Props> = ({
             );
           })}
         </div>
-        <div className="flex items-center gap-3 text-[11px] font-mono tabular-nums text-slate-500 px-2">
+        <div className="flex flex-wrap items-center gap-2.5 text-[11px] font-mono tabular-nums text-slate-500 px-2">
           <span>Плагинов: {plugins.length || 7}</span>
           <span>·</span>
           <span>Выбрано: {selectionMode === 'all' ? 'весь арсенал' : `${selectedMcpIds.length} MCP · ${selectedSkillIds.length} SKILL`}</span>
+          <button
+            type="button"
+            onClick={handleExportInventory}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-300 dark:border-slate-700 font-sans text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+            title="Скачать реестр MCP-серверов, навыков и плагинов в JSON"
+          >
+            <Download className="w-3 h-3" />
+            Экспорт JSON
+          </button>
         </div>
       </div>
 

@@ -103,6 +103,7 @@ import {
   buildReleaseNotesMarkdown,
   parseGitLogLines,
 } from '../src/engine/release_changelog';
+import { OFFLINE_BUNDLED_PROMPT_PACKS } from '../src/engine/offline_prompt_packs';
 import {
   DEFAULT_GUARDRAIL_CONFIG,
   DEFAULT_PROMPT_TEMPLATES,
@@ -5402,6 +5403,14 @@ export function attachRemoteBridgeServer(
   if (!Array.isArray(promptTemplates) || promptTemplates.length === 0) {
     promptTemplates = [...DEFAULT_PROMPT_TEMPLATES];
   }
+  {
+    const existingIds = new Set(promptTemplates.map((t) => t.id));
+    const missingEmbedded = OFFLINE_BUNDLED_PROMPT_PACKS.filter((p) => !existingIds.has(p.id));
+    if (missingEmbedded.length > 0) {
+      promptTemplates = [...promptTemplates, ...missingEmbedded];
+      writeJsonFile('prompt_templates.json', promptTemplates);
+    }
+  }
   let agentBookmarks: AgentBookmarkItem[] = readJsonFile<AgentBookmarkItem[]>('agent_bookmarks.json', []);
   if (!Array.isArray(agentBookmarks)) agentBookmarks = [];
   let sessionGuardrailsMap: Record<string, SessionGuardrailConfig> = readJsonFile<
@@ -5775,14 +5784,44 @@ export function attachRemoteBridgeServer(
 
       const ac = new AbortController();
       const timer = setTimeout(() => ac.abort(), 10_000);
-      const response = await fetch(targetUrl, {
-        signal: ac.signal,
-        headers: { 'User-Agent': 'OmniAgents-OS-Frankenstein/8.2' },
-      });
-      clearTimeout(timer);
+      let response: Response | null = null;
+      try {
+        response = await fetch(targetUrl, {
+          signal: ac.signal,
+          headers: { 'User-Agent': 'OmniAgents-OS-Frankenstein/8.2' },
+        });
+      } catch {
+        response = null;
+      } finally {
+        clearTimeout(timer);
+      }
 
-      if (!response.ok) {
-        res.status(502).json({ error: `GitHub ответил HTTP ${response.status} для ${targetUrl}` });
+      if (!response || !response.ok) {
+        const offlinePack = entry
+          ? OFFLINE_BUNDLED_PROMPT_PACKS.find((p) => p.id === entry.id)
+          : undefined;
+        if (offlinePack) {
+          const exists = promptTemplates.some((p) => p.id === offlinePack.id);
+          if (!exists) {
+            promptTemplates = [offlinePack, ...promptTemplates].slice(0, 80);
+            writeJsonFile('prompt_templates.json', promptTemplates);
+          }
+          res.json({
+            ok: true,
+            sourceUrl: `local://embedded/${offlinePack.id}`,
+            offlineFallback: true,
+            fetchedCount: 1,
+            addedCount: exists ? 0 : 1,
+            added: exists ? [] : [offlinePack],
+            templates: promptTemplates,
+          });
+          return;
+        }
+        res.status(502).json({
+          error: response
+            ? `GitHub ответил HTTP ${response.status} для ${targetUrl}`
+            : 'Сеть недоступна и встроенный офлайн-пакет для этого URL не найден.',
+        });
         return;
       }
 

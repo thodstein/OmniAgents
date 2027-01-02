@@ -100,6 +100,48 @@ export const AVAILABLE_PLUGINS: PluginBundleItem[] = [
     summary: 'Автоматически маскирует API-ключи sk-*, ghp_*, AIza* до записи в память и логи',
     commandHint: 'node scripts/omni-mcp-stdio.mjs (tool: omni_secret_redact)',
   },
+  {
+    id: 'promptfoo-qa-hook',
+    name: 'Promptfoo QA & Eval Gate',
+    kind: 'pipeline-hook',
+    summary: 'Локальный генератор YAML-наборов promptfoo и контрактных проверок HTTP/Red-Team/tsc',
+    commandHint: 'POST /api/agents/swarm/verify-app (embedded frankenstein_swarm.ts)',
+  },
+  {
+    id: 'fabric-patterns-plugin',
+    name: 'Fabric Prompt Patterns (Local)',
+    kind: 'frankenstein-engine',
+    summary: 'Встроенный парсер и библиотека паттернов danielmiessler/fabric + f/prompts.chat',
+    commandHint: 'GET /api/agents/templates (embedded frankenstein_swarm.ts)',
+  },
+  {
+    id: 'swarm-topology-plugin',
+    name: 'Swarm Topologies Engine (4 режима)',
+    kind: 'frankenstein-engine',
+    summary: 'Локальный движок handoff, parallel_hive, writer_judge и hierarchical (openai/swarm + claude-flow)',
+    commandHint: 'POST /api/agents/swarm/execute (embedded frankenstein_swarm.ts)',
+  },
+  {
+    id: 'sequential-thinking-plugin',
+    name: 'Sequential Thinking Middleware',
+    kind: 'pipeline-hook',
+    summary: 'Ветвление гипотез и ревизия шагов рассуждений (modelcontextprotocol/servers)',
+    commandHint: 'MCP: omni-seq-think-mcp (tools: think_step, think_branch, think_conclude)',
+  },
+  {
+    id: 'markitdown-ingest-plugin',
+    name: 'MarkItDown Converter Plugin',
+    kind: 'frankenstein-engine',
+    summary: 'Очистка HTML/таблиц/документов в компактный Markdown для экономии контекста (microsoft/markitdown)',
+    commandHint: 'MCP: omni-markitdown-mcp (tools: convert_to_md, extract_tables_md)',
+  },
+  {
+    id: 'mcp-inspector-plugin',
+    name: 'MCP Schema & Latency Inspector',
+    kind: 'pipeline-hook',
+    summary: 'Локальный аудит JSON-схем, SSRF и задержек инструментов (modelcontextprotocol/inspector)',
+    commandHint: 'MCP: omni-mcp-inspector-mcp (tools: inspect_server_schema, fuzz_tool_args)',
+  },
 ];
 
 export interface DirectInjectionRequest {

@@ -165,6 +165,83 @@ export const FleetView: React.FC<Props> = ({
   } | null>(null);
   const [liveLogs, setLiveLogs] = useState<Array<{ id: string; ts: string; level: string; workerId?: string; step: string; message: string }>>([]);
   const [sseConnected, setSseConnected] = useState(false);
+  const [latestQaRun, setLatestQaRun] = useState<{
+    overallVerdict: 'PASS' | 'WARN' | 'FAIL';
+    scorePct: number;
+    passedChecks: number;
+    totalChecks: number;
+  } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    apiGet<{
+      runs?: Array<{
+        overallVerdict: 'PASS' | 'WARN' | 'FAIL';
+        scorePct: number;
+        passedChecks: number;
+        totalChecks: number;
+      }>;
+    }>('/api/agents/swarm/verify-runs')
+      .then((res) => {
+        if (active && Array.isArray(res.runs) && res.runs.length > 0) {
+          setLatestQaRun(res.runs[0]);
+        }
+      })
+      .catch(() => {
+        // silent fallback if endpoint is unavailable
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleExportWorkers = (format: 'json' | 'csv') => {
+    const rows = state.workers.filter((w) => (workerFilter === 'all' ? true : w.status === workerFilter));
+    const dateTag = new Date().toISOString().slice(0, 10);
+    let content = '';
+    let mime = 'application/json;charset=utf-8';
+    let ext = 'json';
+    if (format === 'json') {
+      content = JSON.stringify({ exportedAt: new Date().toISOString(), filter: workerFilter, count: rows.length, workers: rows }, null, 2);
+    } else {
+      mime = 'text/csv;charset=utf-8';
+      ext = 'csv';
+      const esc = (v: unknown) => {
+        const s = String(v ?? '');
+        return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+      };
+      const header = ['id', 'title', 'topology', 'coder', 'modelId', 'phase', 'status', 'worktreeBranch', 'tokensSavedPct', 'vramMb', 'createdAt'];
+      const lines = [
+        header.join(','),
+        ...rows.map((w) =>
+          [
+            w.id,
+            w.title,
+            w.topology,
+            w.coder,
+            w.modelId ?? '',
+            w.phase,
+            w.status,
+            w.worktreeBranch,
+            w.tokensSavedPct,
+            w.vramMb,
+            w.createdAt,
+          ]
+            .map(esc)
+            .join(','),
+        ),
+      ];
+      content = lines.join('\n');
+    }
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `omni-workers-${workerFilter}-${dateTag}.${ext}`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setNotice(`Экспортировано воркеров (${rows.length}) в формат ${format.toUpperCase()}.`);
+  };
 
   useEffect(() => {
     const es = new EventSource('/api/fleet/stream');
@@ -798,9 +875,28 @@ export const FleetView: React.FC<Props> = ({
             </button>
           ))}
         </div>
-        <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-          {state.workers.filter((w) => w.status === 'running').length} в работе · {pendingApprovals.length} HITL ожидают
-        </span>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => onNavigateTab('agents')}
+            title="Открыть Управление агентами и QA-рой"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-mono tabular-nums transition-colors ${
+              latestQaRun
+                ? latestQaRun.overallVerdict === 'PASS'
+                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
+                  : latestQaRun.overallVerdict === 'WARN'
+                    ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20'
+                    : 'border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300 hover:bg-rose-500/20'
+                : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+            {latestQaRun ? `QA-рой ${latestQaRun.scorePct}% (${latestQaRun.overallVerdict})` : 'QA-рой'}
+          </button>
+          <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+            {state.workers.filter((w) => w.status === 'running').length} в работе · {pendingApprovals.length} HITL ожидают
+          </span>
+        </div>
       </div>
 
       {notice && (
@@ -1524,6 +1620,24 @@ export const FleetView: React.FC<Props> = ({
                 </button>
               ))}
             </div>
+            <button
+              type="button"
+              onClick={() => handleExportWorkers('csv')}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+              title="Скачать список воркеров в CSV"
+            >
+              <Download className="w-3.5 h-3.5" />
+              CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => handleExportWorkers('json')}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+              title="Скачать список воркеров в JSON"
+            >
+              <Download className="w-3.5 h-3.5" />
+              JSON
+            </button>
             <button
               type="button"
               disabled={waveBusy || runningWorkersCount === 0}

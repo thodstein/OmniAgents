@@ -4470,3 +4470,100 @@ test('Test 62: Frankenstein GitHub Prompt Importer (fabric/prompts.chat), Swarm 
   );
 });
 
+test('Test 63: Self-contained offline MCP engines (seq-think, memory-graph, markitdown, fetch-md, mcp-inspector, playwright-a11y) & bundled prompt packs', async () => {
+  const localMcp = await import('./local_mcp_engines');
+  const packsMod = await import('./offline_prompt_packs');
+  const catMod = await import('./catalog');
+  const dirMod = await import('./director_and_bypass');
+
+  // Catalog counts & embedded files check
+  assert.ok(catMod.MCP_SERVERS_72.length >= 82, `Expected >=82 MCP servers, got ${catMod.MCP_SERVERS_72.length}`);
+  assert.ok(catMod.GITHUB_ECOSYSTEM_SKILLS.length >= 6);
+  assert.ok(dirMod.AVAILABLE_PLUGINS.length >= 13, `Expected >=13 plugins, got ${dirMod.AVAILABLE_PLUGINS.length}`);
+  assert.ok(packsMod.OFFLINE_BUNDLED_PROMPT_PACKS.length >= 7);
+
+  for (const num of ['53-sequential-thinking-solver', '54-conventional-commit-pr', '55-arch-graph-mapper', '56-promptfoo-eval-suite', '57-swarm-orchestrator-play', '58-mcp-contract-auditor']) {
+    assert.ok(fs.existsSync(path.join(process.cwd(), 'skills', num, 'SKILL.md')), `Missing SKILL.md for ${num}`);
+  }
+
+  // Pure HTML/table -> Markdown conversion & link extraction
+  const html = '<h1>Title</h1><p>Hello <strong>world</strong></p><script>alert(1)</script><a href="https://example.com">Docs</a><table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>';
+  const md = localMcp.convertHtmlOrTextToMarkdown(html);
+  assert.ok(md.includes('# Title') && md.includes('**world**') && !md.includes('<script>'));
+  const tables = localMcp.extractMarkdownTables(html);
+  assert.equal(tables.length, 1);
+  assert.ok(tables[0].includes('| A | B |'));
+  const links = localMcp.extractLinksFromContent(html);
+  assert.equal(links.length, 1);
+  assert.equal(links[0].url, 'https://example.com');
+
+  // Local MCP Inspector & argument fuzzer
+  const inspection = localMcp.inspectLocalMcpCatalog(catMod.MCP_SERVERS_72);
+  assert.equal(inspection.healthy, true);
+  assert.ok(inspection.inspectedCount >= 82);
+  const fuzz = localMcp.fuzzMcpToolArgs('fetch_markdown');
+  assert.ok(fuzz.results.some((r) => r.caseName === 'ssrf_metadata' && r.rejectedDanger));
+  assert.ok(fuzz.results.some((r) => r.caseName === 'xss_probe' && r.rejectedDanger));
+
+  // Local A11y tree snapshot & assertion
+  const a11y = localMcp.buildLocalA11ySnapshot('<main><button aria-label="Save">S</button><input placeholder="Search" /></main>', 'Demo.tsx');
+  assert.equal(a11y.scorePct, 100);
+  assert.equal(a11y.issues.length, 0);
+
+  // Persisted seq-think & memory-graph in isolated temp dir
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-local-mcp-'));
+  try {
+    const step1 = localMcp.executeLocalEcosystemMcpTool({
+      workspaceRoot: process.cwd(),
+      omniDataDir: tmpDir,
+      servers: catMod.MCP_SERVERS_72,
+      toolName: 'think_step',
+      args: { sessionId: 's-test', thought: 'Check invariants', confidence: 0.9 },
+    });
+    assert.ok(step1 && step1.offline === true && step1.totalForSession === 1);
+
+    const concluded = localMcp.executeLocalEcosystemMcpTool({
+      workspaceRoot: process.cwd(),
+      omniDataDir: tmpDir,
+      servers: catMod.MCP_SERVERS_72,
+      toolName: 'think_conclude',
+      args: { sessionId: 's-test' },
+    });
+    assert.ok(concluded && concluded.avgConfidencePct === 90);
+
+    localMcp.executeLocalEcosystemMcpTool({
+      workspaceRoot: process.cwd(),
+      omniDataDir: tmpDir,
+      servers: catMod.MCP_SERVERS_72,
+      toolName: 'graph_upsert_entity',
+      args: { id: 'core', name: 'OmniCore', entityType: 'module', observation: 'offline ready' },
+    });
+    localMcp.executeLocalEcosystemMcpTool({
+      workspaceRoot: process.cwd(),
+      omniDataDir: tmpDir,
+      servers: catMod.MCP_SERVERS_72,
+      toolName: 'graph_link',
+      args: { from: 'core', to: 'swarm', relationType: 'orchestrates' },
+    });
+    const queried = localMcp.executeLocalEcosystemMcpTool({
+      workspaceRoot: process.cwd(),
+      omniDataDir: tmpDir,
+      servers: catMod.MCP_SERVERS_72,
+      toolName: 'graph_query',
+      args: { query: 'offline' },
+    });
+    assert.ok(queried && (queried.entities as unknown[]).length === 1 && (queried.relations as unknown[]).length === 1);
+
+    const ssrfBlocked = localMcp.executeLocalEcosystemMcpTool({
+      workspaceRoot: process.cwd(),
+      omniDataDir: tmpDir,
+      servers: catMod.MCP_SERVERS_72,
+      toolName: 'fetch_markdown',
+      args: { url: 'http://169.254.169.254/latest/meta-data/' },
+    });
+    assert.ok(ssrfBlocked && ssrfBlocked.blocked === true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+

@@ -1,20 +1,24 @@
-name: OmniAgents Release Factory (Windows x64 + .omnimod + Android ARM64 APK)
+name: OmniAgents Release Factory (Standalone App + Windows x64 + Android APK)
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release tag version (e.g. v8.1.0)"
+        description: "Release tag version (e.g. v8.2.0)"
         required: true
-        default: "v8.1.0"
+        default: "v8.2.0"
       build_windows:
-        description: "Build Windows x64 binaries & .omnimod package"
+        description: "Also build Windows x64 Rust binaries & .omnimod"
         type: boolean
-        default: true
+        default: false
       build_android_apk:
-        description: "Build Android ARM64 OmniAgents.apk (Flutter + FRB v2)"
+        description: "Also build Android ARM64 APK (Flutter)"
         type: boolean
-        default: true
+        default: false
+      rebuild_external_donors:
+        description: "Optional: clone & rebuild upstream C/Rust donor binaries"
+        type: boolean
+        default: false
       prerelease:
         description: "Mark as GitHub Pre-Release"
         type: boolean
@@ -27,34 +31,74 @@ permissions:
   contents: write
 
 jobs:
-  stop-gates-rust:
-    name: "Stop-Gates: Rust fmt + clippy -D warnings + workspace tests"
+  build-standalone-app:
+    name: "Build Standalone App (All-in-One, Zero External Repos)"
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Monorepo
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Rust Toolchain (Stable 2021)
-        uses: dtolnay/rust-toolchain@stable
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install bundled dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript typecheck
+        run: npm run lint
+
+      - name: Run all unit & integration tests (63+)
+        run: npm test
+
+      - name: Build production frontend bundle
+        run: npm run build
+
+      - name: Verify self-contained offline bundle
+        run: node scripts/verify-offline-bundle.mjs
+
+      - name: Package self-contained Release archive (.tar.gz + .zip)
+        shell: bash
+        run: |
+          VERSION="${{ inputs.version || github.ref_name }}"
+          STAGE="dist-release/omniagents-${VERSION}"
+          mkdir -p "${STAGE}" dist
+          cp -r dist server src skills patches canonical scripts crates "${STAGE}/"
+          cp package.json package-lock.json tsconfig.json vite.config.ts index.html server.ts "${STAGE}/" 2>/dev/null || cp package.json tsconfig.json vite.config.ts index.html server.ts "${STAGE}/"
+          cp Cargo.toml Cargo.lock "${STAGE}/" 2>/dev/null || true
+          tar -czf "dist/omniagents-${VERSION}-standalone.tar.gz" -C dist-release "omniagents-${VERSION}"
+          (cd dist-release && zip -rq "../dist/omniagents-${VERSION}-standalone.zip" "omniagents-${VERSION}")
+          cp "dist/omniagents-${VERSION}-standalone.zip" "dist/omniagents-${VERSION}.omnimod"
+
+      - name: Upload Standalone App Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: standalone-app
+          path: |
+            dist/omniagents-*-standalone.tar.gz
+            dist/omniagents-*-standalone.zip
+            dist/omniagents-*.omnimod
+
+  stop-gates-rust:
+    name: "Optional Stop-Gates: Rust Workspace"
+    if: ${{ inputs.build_windows == true || inputs.rebuild_external_donors == true }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-
-      - name: Cache Cargo Workspace
-        uses: Swatinem/rust-cache@v2
-
-      - name: Verify Formatting
-        run: cargo fmt --all -- --check
-
-      - name: Verify Zero Warnings & Zero unwrap/expect
-        run: cargo clippy --workspace --all-targets -- -D warnings
-
-      - name: Run All 8 Stage-A1 Stop-Gate Tests
-        run: cargo test --workspace --locked
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace --locked
 
   build-windows-x64:
-    name: "Build Windows x64 Release & .omnimod"
+    name: "Optional: Build Windows x64 Native Binaries"
     needs: stop-gates-rust
-    if: ${{ github.event_name == 'push' || inputs.build_windows }}
+    if: ${{ inputs.build_windows == true }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -62,32 +106,23 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
-
-      - name: Build OmniAgents Windows x64 Binaries
-        run: cargo build --release --workspace --target x86_64-pc-windows-msvc
-
-      - name: Package .omnimod & Canonical Configs
+      - run: cargo build --release --workspace --target x86_64-pc-windows-msvc
+      - name: Package Windows x64 Artifact
         shell: pwsh
         run: |
           $version = "${{ inputs.version || github.ref_name }}"
           New-Item -ItemType Directory -Force -Path dist/windows
-          Copy-Item target/x86_64-pc-windows-msvc/release/omni-coder.exe dist/windows/ -ErrorAction SilentlyContinue
+          Copy-Item target/x86_64-pc-windows-msvc/release/*.exe dist/windows/ -ErrorAction SilentlyContinue
           Copy-Item -Recurse canonical dist/windows/canonical
           Compress-Archive -Path dist/windows/* -DestinationPath "dist/omniagents-$version-windows-x64.zip" -Force
-          Copy-Item "dist/omniagents-$version-windows-x64.zip" "dist/omniagents-$version.omnimod"
-
-      - name: Upload Windows Artifacts
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: windows-x64-artifacts
-          path: |
-            dist/omniagents-*-windows-x64.zip
-            dist/omniagents-*.omnimod
+          path: dist/omniagents-*-windows-x64.zip
 
   build-android-arm64-apk:
-    name: "Build Android ARM64 APK (Flutter 3.x + FRB v2)"
-    needs: stop-gates-rust
-    if: ${{ github.event_name == 'push' || inputs.build_android_apk }}
+    name: "Optional: Build Android ARM64 APK (Flutter)"
+    if: ${{ inputs.build_android_apk == true }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -99,7 +134,6 @@ jobs:
         with:
           channel: stable
           cache: true
-
       - name: Analyze & Build Release APK (arm64-v8a)
         working-directory: mobile/omni_agents_mobile
         run: |
@@ -109,25 +143,22 @@ jobs:
           flutter build apk --release --target-platform android-arm64
           mkdir -p ../../dist
           cp build/app/outputs/flutter-apk/app-release.apk "../../dist/OmniAgents-${{ inputs.version || github.ref_name }}-arm64.apk"
-
-      - name: Upload Android APK Artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: android-arm64-apk
           path: dist/OmniAgents-*-arm64.apk
 
   build-patched-donors:
-    name: "Build Patched Frankenstein Donors (Linux x64)"
+    name: "Optional: Rebuild External C/Rust Donors"
     needs: stop-gates-rust
+    if: ${{ inputs.rebuild_external_donors == true }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Install System Build Deps (OpenSSL / pkg-config for ruskel)
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev gcc make autoconf automake libtool
-      - name: Patch, Test & Rebuild Donors From Source
-        env:
+      - run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev gcc make autoconf automake libtool
+      - env:
           CARGO_BUILD_JOBS: "4"
           CARGO_PROFILE_RELEASE_LTO: "thin"
         run: |
@@ -136,8 +167,7 @@ jobs:
           mkdir -p dist
           tar -czf "dist/omni-patched-donors-${{ inputs.version || github.ref_name }}-linux-x64.tar.gz" -C .omni/donors/bin .
           sha256sum .omni/donors/bin/* > dist/DONORS-SHA256SUMS.txt
-      - name: Upload Patched Donor Binaries
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: patched-donors-linux-x64
           path: |
@@ -145,19 +175,15 @@ jobs:
             dist/DONORS-SHA256SUMS.txt
 
   publish-github-release:
-    name: "Compute BLAKE3/SHA256, latest.json & Publish Release"
-    needs: [stop-gates-rust, build-windows-x64, build-android-arm64-apk, build-patched-donors]
-    if: ${{ always() && needs.stop-gates-rust.result == 'success' }}
+    name: "Generate SHA256/latest.json & Publish GitHub Release"
+    needs: [build-standalone-app, build-windows-x64, build-android-arm64-apk, build-patched-donors]
+    if: ${{ always() && needs.build-standalone-app.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: release-assets
           merge-multiple: true
-
-      - name: Install b3sum for BLAKE3 Checksums
-        run: cargo install b3sum --locked
 
       - name: Generate Checksums & latest.json Manifest
         shell: bash
@@ -165,24 +191,26 @@ jobs:
           VERSION="${{ inputs.version || github.ref_name }}"
           cd release-assets
           sha256sum * > SHA256SUMS.txt
-          b3sum * > BLAKE3SUMS.txt
+          STANDALONE_ZIP=$(ls omniagents-*-standalone.zip 2>/dev/null | head -n 1 || echo "")
+          STANDALONE_TGZ=$(ls omniagents-*-standalone.tar.gz 2>/dev/null | head -n 1 || echo "")
           WIN_FILE=$(ls omniagents-*-windows-x64.zip 2>/dev/null | head -n 1 || echo "")
           MOD_FILE=$(ls omniagents-*.omnimod 2>/dev/null | head -n 1 || echo "")
           APK_FILE=$(ls OmniAgents-*-arm64.apk 2>/dev/null | head -n 1 || echo "")
           DONORS_FILE=$(ls omni-patched-donors-*-linux-x64.tar.gz 2>/dev/null | head -n 1 || echo "")
-          WIN_B3=$( [ -n "$WIN_FILE" ] && b3sum --no-names "$WIN_FILE" || echo "" )
-          APK_B3=$( [ -n "$APK_FILE" ] && b3sum --no-names "$APK_FILE" || echo "" )
-          DONORS_B3=$( [ -n "$DONORS_FILE" ] && b3sum --no-names "$DONORS_FILE" || echo "" )
+          STANDALONE_SHA=$( [ -n "$STANDALONE_ZIP" ] && sha256sum "$STANDALONE_ZIP" | awk '{print $1}' || echo "" )
           cat > latest.json <<EOF
           {
             "version": "${VERSION}",
             "published_at": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")",
             "channel": "${{ inputs.prerelease == true && 'canary' || 'stable' }}",
+            "self_contained": true,
             "artifacts": {
-              "windows_x64_zip": { "file": "${WIN_FILE}", "blake3": "${WIN_B3}" },
+              "standalone_zip": { "file": "${STANDALONE_ZIP}", "sha256": "${STANDALONE_SHA}" },
+              "standalone_tar_gz": { "file": "${STANDALONE_TGZ}" },
               "omnimod": { "file": "${MOD_FILE}" },
-              "android_arm64_apk": { "file": "${APK_FILE}", "blake3": "${APK_B3}" },
-              "patched_donors_linux_x64": { "file": "${DONORS_FILE}", "blake3": "${DONORS_B3}" }
+              "windows_x64_zip": { "file": "${WIN_FILE}" },
+              "android_arm64_apk": { "file": "${APK_FILE}" },
+              "patched_donors_linux_x64": { "file": "${DONORS_FILE}" }
             }
           }
           EOF

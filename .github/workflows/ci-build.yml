@@ -1,0 +1,37 @@
+name: OmniAgents CI Build & Offline Verification
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  verify-standalone:
+    name: Build, Typecheck, Tests & Offline Self-Containment Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies (from lockfile/package.json)
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript typecheck
+        run: npm run lint
+
+      - name: Run all unit & integration tests
+        run: npm test
+
+      - name: Build production frontend bundle
+        run: npm run build
+
+      - name: Verify self-contained offline bundle (zero external repos)
+        run: node scripts/verify-offline-bundle.mjs

@@ -429,9 +429,10 @@ export const MobileApkView: React.FC<Props> = ({ state, onRefresh, onOpenMobileC
             {bridge.status ? (
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
                 <div className="sm:col-span-4 flex justify-center">
-                  <div
-                    className="w-40 h-40 rounded-xl bg-white p-2 border border-slate-200 dark:border-slate-700 shadow-sm"
-                    dangerouslySetInnerHTML={{ __html: bridge.status.qrSvg }}
+                  <img
+                    src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(bridge.status.qrSvg)}`}
+                    alt="QR-код для сопряжения мобильного устройства"
+                    className="w-40 h-40 rounded-xl bg-white p-2 border border-slate-200 dark:border-slate-700 shadow-sm object-contain"
                   />
                 </div>
                 <div className="sm:col-span-8 space-y-3 min-w-0">

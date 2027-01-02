@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
+  Check,
   ChevronDown,
   ChevronRight,
   ChevronUp,
   Code2,
+  Copy,
   Cpu,
+  Download,
   Eye,
   FileCode2,
   FileDiff,
@@ -461,6 +464,44 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
   }, []);
 
   const isDirty = activeTab ? activeTab.draftContent !== activeTab.savedContent : false;
+
+  const [copiedBuffer, setCopiedBuffer] = useState(false);
+
+  const activeBufferMetrics = useMemo(() => {
+    if (!activeTab) return { lines: 0, words: 0, bytes: 0, estTokens: 0 };
+    const text = activeTab.draftContent;
+    const lines = text.length === 0 ? 0 : text.split('\n').length;
+    const trimmed = text.trim();
+    const words = trimmed ? trimmed.split(/\s+/).length : 0;
+    const bytes = new Blob([text]).size;
+    const estTokens = Math.max(1, Math.ceil(text.length / 4));
+    return { lines, words, bytes, estTokens };
+  }, [activeTab]);
+
+  const handleCopyActiveBuffer = async () => {
+    if (!activeTab) return;
+    try {
+      await navigator.clipboard.writeText(activeTab.draftContent);
+      setCopiedBuffer(true);
+      setNotice(`Буфер ${activeTab.path} скопирован в буфер обмена.`);
+      window.setTimeout(() => setCopiedBuffer(false), 1600);
+    } catch {
+      setNotice('Не удалось скопировать содержимое файла.');
+    }
+  };
+
+  const handleDownloadActiveBuffer = () => {
+    if (!activeTab) return;
+    const blob = new Blob([activeTab.draftContent], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const name = activeTab.path.split('/').pop() || 'file.txt';
+    a.href = url;
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(url);
+    setNotice(`Файл ${name} скачан (${activeBufferMetrics.bytes.toLocaleString('ru-RU')} Б).`);
+  };
 
   const inlineDiff = useMemo(() => {
     if (!activeTab) return { lines: [], added: 0, removed: 0 };
@@ -2511,14 +2552,36 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
             {/* Editor Status Strip */}
             {activeTab && (
               <div className="px-3 py-1 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F17] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-500">
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
                   <span>Ln {cursorPos.line}, Col {cursorPos.col}</span>
                   <span>{activeTab.language}</span>
                   <span>UTF-8</span>
+                  <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">|</span>
+                  <span>{activeBufferMetrics.lines.toLocaleString('ru-RU')} стр</span>
+                  <span>{activeBufferMetrics.words.toLocaleString('ru-RU')} сл</span>
+                  <span>~{activeBufferMetrics.estTokens.toLocaleString('ru-RU')} ток</span>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span>{activeTab.bytes.toLocaleString('ru-RU')} Б</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>{activeBufferMetrics.bytes.toLocaleString('ru-RU')} Б</span>
                   {isDirty && <span className="text-amber-500 font-semibold">● Изменён</span>}
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyActiveBuffer()}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 font-sans text-[10px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                    title="Скопировать содержимое активного файла"
+                  >
+                    {copiedBuffer ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                    {copiedBuffer ? 'Скопировано' : 'Копировать'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadActiveBuffer}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 font-sans text-[10px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                    title="Скачать текущий буфер файла"
+                  >
+                    <Download className="w-3 h-3" />
+                    Скачать
+                  </button>
                 </div>
               </div>
             )}

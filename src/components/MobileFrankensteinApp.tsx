@@ -3,6 +3,7 @@ import {
   Archive,
   ArrowLeft,
   AtSign,
+  Bookmark,
   Bot,
   Brain,
   Check,
@@ -12,6 +13,7 @@ import {
   GitFork,
   KeyRound,
   Layers,
+  ListChecks,
   ListPlus,
   Mic,
   MicOff,
@@ -74,6 +76,7 @@ import { MobileDiffViewer } from './mobile/MobileDiffViewer';
 import { MobileWorkspaceSheet } from './mobile/MobileWorkspaceSheet';
 import { MobileSessionSettingsDrawer } from './mobile/MobileSessionSettingsDrawer';
 import { MobileWindowsPanel } from './mobile/MobileWindowsPanel';
+import { MobilePowerToolsSheet, MobileSwarmQaCard } from './mobile/MobilePowerToolsSheet';
 import { AgentWatchersPanel } from './AgentWatchersPanel';
 import { AgentMarkdown } from './shared/AgentMarkdown';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -182,6 +185,42 @@ export function MobileFrankensteinApp({
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [editingMessageText, setEditingMessageText] = useState('');
   const [winHitlCount, setWinHitlCount] = useState(0);
+  const [showPowerTools, setShowPowerTools] = useState(false);
+  const [powerToolsTab, setPowerToolsTab] = useState<'templates' | 'search' | 'bookmarks' | 'guardrails'>('templates');
+  const [bookmarksVersion, setBookmarksVersion] = useState(0);
+
+  const handleBookmarkMessage = async (messageId: string) => {
+    if (!activeSession) return;
+    try {
+      await apiPost('/api/remote/bookmarks', {
+        sessionId: activeSession.id,
+        messageId,
+        tag: 'important',
+      });
+      setBookmarksVersion((v) => v + 1);
+      setMobileNotice('Сохранено в закладки (синхр. с Desktop).');
+    } catch (err) {
+      setMobileNotice(`Ошибка закладки: ${(err as Error).message}`);
+    }
+  };
+
+  const handleExtractTodosFromMessage = async (messageId: string) => {
+    if (!activeSession) return;
+    try {
+      const res = await apiPost<{ ok: boolean; addedCount: number }>('/api/agents/extract-todos', {
+        sessionId: activeSession.id,
+        messageId,
+      });
+      await bridge.refreshStatus();
+      setMobileNotice(
+        res.addedCount > 0
+          ? `В план добавлено шагов: ${res.addedCount}.`
+          : 'Новых шагов в сообщении не найдено.',
+      );
+    } catch (err) {
+      setMobileNotice(`Ошибка извлечения TODO: ${(err as Error).message}`);
+    }
+  };
 
   // Mobile @file context picker
   const [mobileFilePickerOpen, setMobileFilePickerOpen] = useState(false);
@@ -1001,6 +1040,18 @@ export function MobileFrankensteinApp({
                       </button>
                       <button
                         type="button"
+                        onClick={() => {
+                          setPowerToolsTab('templates');
+                          setShowPowerTools(true);
+                        }}
+                        className="px-1.5 py-0.5 rounded border border-cyan-700/70 bg-cyan-950/50 text-[10px] font-medium text-cyan-200 hover:border-cyan-400 inline-flex items-center gap-1"
+                        title="Шаблоны, поиск по всем сессиям, закладки и лимиты"
+                      >
+                        <Sparkles className="w-2.5 h-2.5" />
+                        <span>Инстр.+</span>
+                      </button>
+                      <button
+                        type="button"
                         onClick={async () => {
                           const cp = await bridge.createCheckpoint(activeSession.id, 'Снимок с Mobile');
                           setMobileNotice(`Чекпоинт ${cp.merkleHash.slice(0, 8)} сохранён.`);
@@ -1164,6 +1215,24 @@ export function MobileFrankensteinApp({
                                   {tts.speakingId === m.id ? <Square className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
                                 </button>
                               )}
+                              <button
+                                type="button"
+                                aria-label="В закладки"
+                                title="Сохранить в закладки"
+                                onClick={() => void handleBookmarkMessage(m.id)}
+                                className="text-slate-400 hover:text-amber-400"
+                              >
+                                <Bookmark className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="Извлечь в план TODO"
+                                title="Извлечь задачи в план"
+                                onClick={() => void handleExtractTodosFromMessage(m.id)}
+                                className="text-slate-400 hover:text-cyan-400"
+                              >
+                                <ListChecks className="w-3 h-3" />
+                              </button>
                               <button
                                 type="button"
                                 aria-label="Копировать ответ"
@@ -1963,6 +2032,16 @@ export function MobileFrankensteinApp({
                 </div>
               </div>
 
+              {/* Swarm Mode (4 topologies) & Live QA-рой (promptfoo + tsc) */}
+              <MobileSwarmQaCard
+                activeSessionId={activeSession?.id}
+                accentBg={accentBg}
+                onNotify={(msg) => setDagFeedback(msg)}
+                onSessionsChanged={async () => {
+                  await bridge.refreshStatus();
+                }}
+              />
+
               {/* Background Watchers (Cron/Guard parity with Desktop) */}
               <div className="dark p-3.5 rounded-xl bg-[#111827] border border-slate-800">
                 <AgentWatchersPanel
@@ -2402,6 +2481,30 @@ export function MobileFrankensteinApp({
         </nav>
       </div>
 
+      {/* Mobile Power Tools Sheet (Templates, Search, Bookmarks, Guardrails) */}
+      <MobilePowerToolsSheet
+        open={showPowerTools}
+        initialTab={powerToolsTab}
+        activeSessionId={activeSession?.id}
+        bookmarksVersion={bookmarksVersion}
+        accentBg={accentBg}
+        onClose={() => setShowPowerTools(false)}
+        onInsertTemplate={(body) => {
+          setPromptInput((prev) => (prev.trim() ? `${prev.trim()}\n${body}` : body));
+          voiceBaseRef.current = body;
+          setMobileNotice('Шаблон вставлен в поле ввода.');
+        }}
+        onJumpToSession={(sid) => {
+          setActiveSessionId(sid);
+          setTab('agents');
+          setMobileNotice('Открыта выбранная сессия.');
+        }}
+        onNotify={(msg) => setMobileNotice(msg)}
+        onSessionsChanged={async () => {
+          await bridge.refreshStatus();
+        }}
+      />
+
       {/* Session Settings, Subagents, Permissions, Prompt Queue, Alerts & Wake Lock Drawer */}
       <MobileSessionSettingsDrawer
         open={showSettingsDrawer}
@@ -2593,9 +2696,10 @@ export function MobileFrankensteinApp({
                     </span>
                   </div>
                   <div className="flex items-center gap-3">
-                    <div
-                      className="w-28 h-28 shrink-0 rounded-lg overflow-hidden bg-white p-1.5"
-                      dangerouslySetInnerHTML={{ __html: bridge.status.qrSvg }}
+                    <img
+                      src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(bridge.status.qrSvg)}`}
+                      alt="QR-код сопряжения"
+                      className="w-28 h-28 shrink-0 rounded-lg overflow-hidden bg-white p-1.5 object-contain"
                     />
                     <div className="min-w-0 flex-1 space-y-2">
                       <div className="text-[11px] font-mono text-slate-400 break-all line-clamp-3">

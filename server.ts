@@ -122,6 +122,7 @@ import {
   AUTONOMY_FEATURES_48,
   CODER_PLATFORMS_8,
   CORE_SKILLS_50,
+  GITHUB_ECOSYSTEM_SKILLS,
   INITIAL_DONOR_TOOLS,
   MCP_SERVERS_72,
   type CoderPlatformDefinition,
@@ -189,6 +190,7 @@ import {
   type VaultSealedCredential,
   type WorkerExecutionReport,
 } from './src/engine/director_and_bypass';
+import { executeLocalEcosystemMcpTool } from './src/engine/local_mcp_engines';
 import {
   ALL_9_CODER_IDS,
   buildAntigravityCatalogPayload,
@@ -403,7 +405,7 @@ function createInitialState(): PersistedState {
     vramUsedMb: 3420,
     ramUsedGb: 11.4,
     nvmeFreeGb: 148.6,
-    skills: [...CORE_SKILLS_50],
+    skills: [...CORE_SKILLS_50, ...GITHUB_ECOSYSTEM_SKILLS],
     donors: [...INITIAL_DONOR_TOOLS],
     archives: [
       {
@@ -812,6 +814,14 @@ function loadState(): PersistedState {
         if (!parsed.omniRoute || !parsed.omniRoute.config || !Array.isArray(parsed.omniRoute.combos)) {
           parsed.omniRoute = createDefaultOmniRouteState();
           changed = true;
+        }
+        {
+          const existingSkillIds = new Set(parsed.skills.map((s) => s.id));
+          const missingEcosystemSkills = GITHUB_ECOSYSTEM_SKILLS.filter((s) => !existingSkillIds.has(s.id));
+          if (missingEcosystemSkills.length > 0) {
+            parsed.skills = [...parsed.skills, ...missingEcosystemSkills];
+            changed = true;
+          }
         }
         if (!parsed.skills.some((s) => s.id === 'allsports-refine-motion')) {
           const allSportsSkill: SkillDefinition = {
@@ -2095,6 +2105,18 @@ async function startServer() {
   async function executeLiveMcpTool(toolName: string, args: Record<string, unknown>, serverHint?: string) {
     const t = toolName.trim();
     const allMcps = [...MCP_SERVERS_72, ...(state.customMcps ?? [])];
+
+    const localEcoResult = executeLocalEcosystemMcpTool({
+      workspaceRoot: WORKSPACE_ROOT,
+      omniDataDir: OMNI_DATA_DIR,
+      servers: allMcps,
+      serverHint,
+      toolName: t,
+      args,
+    });
+    if (localEcoResult !== null) {
+      return localEcoResult;
+    }
 
     if (t === 'omni_discover_tools') {
       return contextEconomy.discoverTools(allMcps, String(args.query ?? ''), Number(args.limit ?? 8));
@@ -5262,7 +5284,7 @@ async function startServer() {
       file === 'latest.json' ||
       file === 'SHA256SUMS.txt' ||
       file === 'BLAKE3SUMS.txt' ||
-      /^omniagents[-_][a-zA-Z0-9_.-]+\.(?:zip|omnimod)$/.test(file);
+      /^omniagents[-_][a-zA-Z0-9_.-]+\.(?:zip|omnimod|tar\.gz)$/.test(file);
     if (!version || !isAllowed) {
       res.status(400).json({ error: 'Недопустимая версия или имя файла релиза' });
       return;
