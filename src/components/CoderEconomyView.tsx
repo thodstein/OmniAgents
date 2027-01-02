@@ -156,6 +156,41 @@ export const CoderEconomyView: React.FC<Props> = ({
   const [sliceCount, setSliceCount] = useState(6);
   const [sliceOut, setSliceOut] = useState<string>('');
   const [copiedSkel, setCopiedSkel] = useState(false);
+  const [budgetBusy, setBudgetBusy] = useState(false);
+  const [budgetErr, setBudgetErr] = useState<string | null>(null);
+  const [workspaceBudget, setWorkspaceBudget] = useState<{
+    scannedAt: string;
+    totalFiles: number;
+    totalBytes: number;
+    totalTokens: number;
+    totalSkeletonTokens: number;
+    avgFileTokens: number;
+    estSavingsPct: number;
+    topHeavyFiles: Array<{ path: string; bytes: number; lines: number; estTokens: number; estSkeletonTokens: number }>;
+  } | null>(null);
+
+  const handleScanWorkspaceBudget = async () => {
+    setBudgetBusy(true);
+    setBudgetErr(null);
+    try {
+      const res = await apiGet<{
+        ok: boolean;
+        scannedAt: string;
+        totalFiles: number;
+        totalBytes: number;
+        totalTokens: number;
+        totalSkeletonTokens: number;
+        avgFileTokens: number;
+        estSavingsPct: number;
+        topHeavyFiles: Array<{ path: string; bytes: number; lines: number; estTokens: number; estSkeletonTokens: number }>;
+      }>('/api/economy/workspace-budget');
+      setWorkspaceBudget(res);
+    } catch (err) {
+      setBudgetErr((err as Error).message);
+    } finally {
+      setBudgetBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (initialCodeSnippet) {
@@ -1345,6 +1380,98 @@ export const CoderEconomyView: React.FC<Props> = ({
                 })}
               </div>
             </div>
+          </div>
+
+          <div className="lg:col-span-12 p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Реальный сканер бюджета токенов репозитория
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Сканирует живые файлы src/, server/ и server.ts через GET /api/economy/workspace-budget и находит самые тяжёлые модули
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={budgetBusy}
+                onClick={() => void handleScanWorkspaceBudget()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-40 whitespace-nowrap"
+              >
+                <FileCode2 className="w-3.5 h-3.5" />
+                {budgetBusy ? 'Сканирование…' : 'Сканировать репозиторий'}
+              </button>
+            </div>
+
+            {budgetErr && (
+              <div role="alert" className="px-3 py-2 rounded bg-red-500/10 border border-red-500/30 text-xs text-red-500">
+                {budgetErr}
+              </div>
+            )}
+
+            {workspaceBudget && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono">
+                  <div className="p-2.5 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800">
+                    <span className="text-slate-500 block text-[10px]">Просканировано файлов</span>
+                    <strong className="text-sm text-slate-900 dark:text-slate-100">{workspaceBudget.totalFiles}</strong>
+                  </div>
+                  <div className="p-2.5 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800">
+                    <span className="text-slate-500 block text-[10px]">Сырой объём (токены)</span>
+                    <strong className="text-sm text-slate-900 dark:text-slate-100">{workspaceBudget.totalTokens.toLocaleString('ru-RU')}</strong>
+                  </div>
+                  <div className="p-2.5 rounded bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900">
+                    <span className="text-emerald-700 dark:text-emerald-300 block text-[10px]">Оценка .skeleton</span>
+                    <strong className="text-sm text-emerald-700 dark:text-emerald-400">
+                      {workspaceBudget.totalSkeletonTokens.toLocaleString('ru-RU')} (-{workspaceBudget.estSavingsPct}%)
+                    </strong>
+                  </div>
+                  <div className="p-2.5 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800">
+                    <span className="text-slate-500 block text-[10px]">Средний файл</span>
+                    <strong className="text-sm text-slate-900 dark:text-slate-100">{workspaceBudget.avgFileTokens.toLocaleString('ru-RU')} ток.</strong>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-md">
+                  <table className="w-full text-xs font-mono">
+                    <thead className="bg-slate-50 dark:bg-[#0B0F17] text-slate-500 text-left">
+                      <tr>
+                        <th className="px-3 py-1.5 font-medium">Файл</th>
+                        <th className="px-3 py-1.5 font-medium text-right">Строк</th>
+                        <th className="px-3 py-1.5 font-medium text-right">Токенов</th>
+                        <th className="px-3 py-1.5 font-medium text-right">.skeleton</th>
+                        <th className="px-3 py-1.5 font-medium text-right">Действие</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                      {workspaceBudget.topHeavyFiles.map((f) => (
+                        <tr key={f.path} className="hover:bg-slate-50 dark:hover:bg-slate-800/30">
+                          <td className="px-3 py-1.5 text-slate-800 dark:text-slate-200 truncate max-w-[320px]">{f.path}</td>
+                          <td className="px-3 py-1.5 text-right tabular-nums text-slate-500">{f.lines.toLocaleString('ru-RU')}</td>
+                          <td className="px-3 py-1.5 text-right tabular-nums text-amber-600 dark:text-amber-400">{f.estTokens.toLocaleString('ru-RU')}</td>
+                          <td className="px-3 py-1.5 text-right tabular-nums text-emerald-600 dark:text-emerald-400">{f.estSkeletonTokens.toLocaleString('ru-RU')}</td>
+                          <td className="px-3 py-1.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedWorkspaceFile(f.path);
+                                setActiveSourcePath(f.path);
+                                setActiveTab('economy');
+                                setEconomySubTab('skeleton');
+                                void handleLoadWorkspaceFile(f.path);
+                              }}
+                              className="px-2 py-0.5 rounded border border-blue-500/40 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/30"
+                            >
+                              Замерить
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
           </div>
         </section>
       )}

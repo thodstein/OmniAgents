@@ -541,6 +541,148 @@ export function searchIdeWorkspace(
   };
 }
 
+export interface IdeReplaceOptions {
+  subDir?: string;
+  isRegex?: boolean;
+  caseSensitive?: boolean;
+  dryRun?: boolean;
+  maxFiles?: number;
+}
+
+export interface IdeReplaceMatchItem {
+  file: string;
+  count: number;
+}
+
+export interface IdeReplaceResult {
+  query: string;
+  replacement: string;
+  filesScanned: number;
+  filesChanged: string[];
+  replacementsCount: number;
+  dryRun: boolean;
+  backupsCreated: string[];
+  matchesPerFile: IdeReplaceMatchItem[];
+}
+
+export function replaceWorkspaceText(
+  workspaceRoot: string,
+  query: string,
+  replacement: string,
+  options: IdeReplaceOptions = {},
+): IdeReplaceResult {
+  const cleanQuery = query.trim();
+  if (!cleanQuery) {
+    return {
+      query: '',
+      replacement,
+      filesScanned: 0,
+      filesChanged: [],
+      replacementsCount: 0,
+      dryRun: Boolean(options.dryRun),
+      backupsCreated: [],
+      matchesPerFile: [],
+    };
+  }
+
+  let regex: RegExp;
+  try {
+    if (options.isRegex) {
+      regex = new RegExp(cleanQuery, options.caseSensitive ? 'g' : 'gi');
+    } else {
+      const escaped = cleanQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      regex = new RegExp(escaped, options.caseSensitive ? 'g' : 'gi');
+    }
+  } catch {
+    const escaped = cleanQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    regex = new RegExp(escaped, options.caseSensitive ? 'g' : 'gi');
+  }
+
+  let candidateFiles: string[] = [];
+  let filesScanned = 0;
+
+  if (options.isRegex) {
+    const baseDir = options.subDir?.trim()
+      ? resolveSafeWorkspacePath(workspaceRoot, options.subDir.trim()).abs
+      : workspaceRoot;
+    const maxFiles = Math.min(Math.max(options.maxFiles ?? 500, 1), 1500);
+    const skipDirs = new Set(['node_modules', '.git', 'dist', '.omni', 'target', 'archive', '.next']);
+    const allowedExt = /\.(ts|tsx|js|jsx|mjs|cjs|json|md|rs|toml|yml|yaml|css|html|sh|ps1|py|txt)$/i;
+
+    const walk = (dir: string) => {
+      if (filesScanned >= maxFiles || !fs.existsSync(dir)) return;
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        if (filesScanned >= maxFiles) break;
+        if (entry.isDirectory()) {
+          if (skipDirs.has(entry.name)) continue;
+          walk(path.join(dir, entry.name));
+        } else if (entry.isFile() && allowedExt.test(entry.name)) {
+          const abs = path.join(dir, entry.name);
+          const rel = path.relative(workspaceRoot, abs).replace(/\\/g, '/');
+          candidateFiles.push(rel);
+          filesScanned++;
+        }
+      }
+    };
+    walk(baseDir);
+  } else {
+    const searchRes = searchIdeWorkspace(workspaceRoot, cleanQuery, options.subDir, 150);
+    candidateFiles = Array.from(new Set(searchRes.matches.map((m) => m.file)));
+    filesScanned = searchRes.filesScanned;
+  }
+
+  const filesChanged: string[] = [];
+  const backupsCreated: string[] = [];
+  const matchesPerFile: IdeReplaceMatchItem[] = [];
+  let totalReplacements = 0;
+
+  for (const relPath of candidateFiles) {
+    try {
+      const safe = resolveSafeWorkspacePath(workspaceRoot, relPath);
+      if (!fs.existsSync(safe.abs)) continue;
+      const stat = fs.statSync(safe.abs);
+      if (!stat.isFile() || stat.size > MAX_EDITABLE_BYTES) continue;
+      const original = fs.readFileSync(safe.abs, 'utf-8');
+      regex.lastIndex = 0;
+      const matches = original.match(regex);
+      if (!matches || matches.length === 0) continue;
+
+      const count = matches.length;
+      totalReplacements += count;
+      matchesPerFile.push({ file: safe.rel, count });
+      filesChanged.push(safe.rel);
+
+      if (!options.dryRun) {
+        regex.lastIndex = 0;
+        const nextContent = original.replace(regex, replacement);
+        const writeRes = saveIdeFileWithBackup(workspaceRoot, safe.rel, nextContent);
+        if (writeRes.backupId) {
+          backupsCreated.push(writeRes.backupId);
+        }
+      }
+    } catch {
+      // skip protected or unreadable files
+    }
+  }
+
+  return {
+    query: cleanQuery,
+    replacement,
+    filesScanned,
+    filesChanged,
+    replacementsCount: totalReplacements,
+    dryRun: Boolean(options.dryRun),
+    backupsCreated,
+    matchesPerFile,
+  };
+}
+
 export interface IdeGitFileChange {
   status: string;
   path: string;

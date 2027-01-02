@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   AtSign,
+  Bookmark,
   BookmarkPlus,
   Bot,
   Brain,
@@ -20,6 +21,7 @@ import {
   GitFork,
   History,
   Layers,
+  ListPlus,
   ListTodo,
   Minimize2,
   PauseCircle,
@@ -78,6 +80,7 @@ import { CoderConnectionPanel } from './CoderConnectionPanel';
 import { AgentWatchersPanel } from './AgentWatchersPanel';
 import { AgentBroadcastPanel } from './AgentBroadcastPanel';
 import { AgentSubagentsPermissionsPanel } from './AgentSubagentsPermissionsPanel';
+import { AgentPowerSuitePanel, type PowerPanelSection } from './AgentPowerSuitePanel';
 
 interface AgentsControlViewProps {
   state: OmniAppState;
@@ -225,6 +228,30 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
   const [broadcastTargets, setBroadcastTargets] = useState<string[]>([]);
   const [broadcastPromptText, setBroadcastPromptText] = useState('');
   const [broadcastBusy, setBroadcastBusy] = useState(false);
+
+  // Multi-Agent Consensus Arena state
+  const [consensusArenaOpen, setConsensusArenaOpen] = useState(false);
+  const [consensusCoderA, setConsensusCoderA] = useState<RemoteCoderKind>('claude_code');
+  const [consensusCoderB, setConsensusCoderB] = useState<RemoteCoderKind>('antigravity');
+  const [consensusPrompt, setConsensusPrompt] = useState('Проверить CAS BLAKE3 целостность и устранить утечку памяти в буфере');
+  const [consensusBusy, setConsensusBusy] = useState(false);
+  const [consensusErr, setConsensusErr] = useState<string | null>(null);
+  const [consensusResult, setConsensusResult] = useState<{
+    agreementScore: number;
+    sharedKeywords: string[];
+    coderAProposal: string;
+    coderBProposal: string;
+    synthesizedPatch: string;
+    unifiedRationale: string;
+    matchedFiles: string[];
+    blake3: string;
+    mode: 'live_llm' | 'workspace_static_analysis';
+  } | null>(null);
+
+  // Agent Power Suite panel (search, prompt templates, analytics, compare, guardrails, bookmarks, batch)
+  const [powerPanelOpen, setPowerPanelOpen] = useState(false);
+  const [powerPanelSection, setPowerPanelSection] = useState<PowerPanelSection>('search');
+  const [bookmarksVersion, setBookmarksVersion] = useState(0);
 
   // Recent workspace files (Diff tab)
   const [recentFiles, setRecentFiles] = useState<WorkspaceRecentFile[]>([]);
@@ -996,6 +1023,39 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
     }
   };
 
+  const handleBookmarkMessage = async (messageId: string) => {
+    if (!activeSession) return;
+    try {
+      await apiPost('/api/remote/bookmarks', {
+        sessionId: activeSession.id,
+        messageId,
+        tag: 'important',
+      });
+      setBookmarksVersion((v) => v + 1);
+      notify('Сообщение сохранено в закладки (откройте «Инструменты+ → Закладки»).');
+    } catch (err) {
+      notify(`Не удалось сохранить закладку: ${(err as Error).message}`);
+    }
+  };
+
+  const handleExtractTodosFromMessage = async (messageId: string) => {
+    if (!activeSession) return;
+    try {
+      const res = await apiPost<{ ok: boolean; addedCount: number; added: string[] }>(
+        '/api/agents/extract-todos',
+        { sessionId: activeSession.id, messageId }
+      );
+      await bridge.refreshStatus();
+      if (res.addedCount > 0) {
+        notify(`В план сессии добавлено задач: ${res.addedCount}.`);
+      } else {
+        notify('Новых задач в этом сообщении не найдено (либо все уже в плане).');
+      }
+    } catch (err) {
+      notify(`Ошибка извлечения задач: ${(err as Error).message}`);
+    }
+  };
+
   const handleSaveRules = async () => {
     if (!activeSession || rulesSaving) return;
     setRulesSaving(true);
@@ -1581,26 +1641,26 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
   return (
     <div className="space-y-4">
       {/* Top Control Header */}
-      <section className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="min-w-0 space-y-0.5">
-          <h1 className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100">
+      <section className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 flex flex-col gap-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 min-w-0">
+          <h1 className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
             Управление агентами
           </h1>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-            <span className={`inline-flex items-center gap-1 ${bridge.wsState === 'connected' ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
+            <span className={`inline-flex items-center gap-1 whitespace-nowrap ${bridge.wsState === 'connected' ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
               {bridge.wsState === 'connected' ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
               {bridge.wsState === 'connected' ? 'WS /ws/remote' : 'Подключение…'}
             </span>
             <span aria-hidden="true">·</span>
-            <span>{bridge.sessions.length} сессий</span>
+            <span className="whitespace-nowrap">{bridge.sessions.length} сессий</span>
             <span aria-hidden="true">·</span>
-            <span>{bridge.status?.liveWsClientsCount ?? 0} узлов</span>
+            <span className="whitespace-nowrap">{bridge.status?.liveWsClientsCount ?? 0} узлов</span>
             <span aria-hidden="true">·</span>
-            <span>{bridge.status?.hostDaemonsCount ?? 0} CLI-демонов</span>
+            <span className="whitespace-nowrap">{bridge.status?.hostDaemonsCount ?? 0} CLI-демонов</span>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-800/80">
           {/* Segmented App Style Switch: Antigravity vs OpenCode */}
           <div className="inline-flex p-0.5 rounded-md bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
             <button
@@ -1653,6 +1713,36 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
           >
             <Share2 className="w-3.5 h-3.5" />
             Рассылка
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setConsensusArenaOpen((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border whitespace-nowrap shrink-0 transition-colors ${
+              consensusArenaOpen
+                ? 'border-purple-500 bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300'
+                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-purple-500'
+            }`}
+          >
+            <Brain className="w-3.5 h-3.5 text-purple-500" />
+            Арена консенсуса
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setPowerPanelSection('search');
+              setPowerPanelOpen((v) => !v);
+            }}
+            aria-expanded={powerPanelOpen}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border whitespace-nowrap shrink-0 transition-colors ${
+              powerPanelOpen
+                ? 'border-cyan-500 bg-cyan-50 dark:bg-cyan-950/40 text-cyan-700 dark:text-cyan-300'
+                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-cyan-500'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5 text-cyan-500" />
+            Инструменты+
           </button>
 
           <button
@@ -1748,6 +1838,217 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
           </div>
         </form>
       )}
+
+      {/* Inline Multi-Agent Consensus Arena Panel */}
+      {consensusArenaOpen && (
+        <div className="p-4 rounded-xl bg-white dark:bg-[#111827] border border-purple-500/40 space-y-3">
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
+            <div className="flex items-center gap-2">
+              <span className="p-1 rounded bg-purple-500/10 text-purple-500">
+                <Brain className="w-4 h-4" />
+              </span>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  Арена консенсуса двух агентов (Multi-Agent Debate &amp; Consensus)
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Параллельное решение одной задачи двумя независимыми кодерами со сравнением и синтезом единого патча
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setConsensusArenaOpen(false)}
+              className="p-1 rounded text-slate-400 hover:text-white"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-1">
+              <label className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">Кодер A</label>
+              <select
+                value={consensusCoderA}
+                onChange={(e) => setConsensusCoderA(e.target.value as RemoteCoderKind)}
+                className="w-full px-2 py-1.5 rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700"
+              >
+                {CODERS.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label} ({c.defaultModel})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-1">
+              <label className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">Кодер B</label>
+              <select
+                value={consensusCoderB}
+                onChange={(e) => setConsensusCoderB(e.target.value as RemoteCoderKind)}
+                className="w-full px-2 py-1.5 rounded bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700"
+              >
+                {CODERS.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label} ({c.defaultModel})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={consensusPrompt}
+              onChange={(e) => setConsensusPrompt(e.target.value)}
+              placeholder="Задача для состязания агентов (напр. Исправить утечку памяти в буфере)..."
+              className="flex-1 px-3 py-2 rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-xs font-mono"
+            />
+            <button
+              type="button"
+              disabled={consensusBusy || !consensusPrompt.trim()}
+              onClick={() => {
+                setConsensusBusy(true);
+                setConsensusErr(null);
+                void apiPost<{
+                  ok: boolean;
+                  agreementScore: number;
+                  sharedKeywords: string[];
+                  coderAProposal: string;
+                  coderBProposal: string;
+                  synthesizedPatch: string;
+                  unifiedRationale: string;
+                  matchedFiles: string[];
+                  blake3: string;
+                  mode: 'live_llm' | 'workspace_static_analysis';
+                }>('/api/agents/consensus', {
+                  prompt: consensusPrompt.trim(),
+                  coderA: consensusCoderA,
+                  coderB: consensusCoderB,
+                })
+                  .then((res) => {
+                    setConsensusResult({
+                      agreementScore: res.agreementScore,
+                      sharedKeywords: res.sharedKeywords ?? [],
+                      coderAProposal: res.coderAProposal,
+                      coderBProposal: res.coderBProposal,
+                      synthesizedPatch: res.synthesizedPatch,
+                      unifiedRationale: res.unifiedRationale,
+                      matchedFiles: res.matchedFiles ?? [],
+                      blake3: res.blake3 ?? '',
+                      mode: res.mode ?? 'workspace_static_analysis',
+                    });
+                  })
+                  .catch((err) => {
+                    setConsensusErr((err as Error).message);
+                  })
+                  .finally(() => {
+                    setConsensusBusy(false);
+                  });
+              }}
+              className="px-4 py-2 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-medium disabled:opacity-40 whitespace-nowrap"
+            >
+              {consensusBusy ? 'Анализ…' : 'Запустить консенсус'}
+            </button>
+          </div>
+
+          {consensusErr && (
+            <div role="alert" className="px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-500">
+              {consensusErr}
+            </div>
+          )}
+
+          {consensusResult && (
+            <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-purple-500/30 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+                <span className="font-semibold text-purple-400">
+                  Согласие агентов: {consensusResult.agreementScore}% · {consensusResult.mode === 'live_llm' ? 'Live LLM' : 'Анализ кода'} · blake3:{consensusResult.blake3.slice(0, 10)}
+                </span>
+                <span className="text-slate-500 text-[11px]">{consensusResult.unifiedRationale}</span>
+              </div>
+
+              {(consensusResult.matchedFiles.length > 0 || consensusResult.sharedKeywords.length > 0) && (
+                <div className="flex flex-wrap gap-2 text-[11px] font-mono text-slate-400">
+                  {consensusResult.matchedFiles.length > 0 && (
+                    <span>
+                      Файлы: <strong className="text-slate-200">{consensusResult.matchedFiles.slice(0, 4).join(', ')}</strong>
+                    </span>
+                  )}
+                  {consensusResult.sharedKeywords.length > 0 && (
+                    <span>
+                      Инварианты: <strong className="text-purple-300">{consensusResult.sharedKeywords.join(', ')}</strong>
+                    </span>
+                  )}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 font-mono text-[11px]">
+                <pre className="p-2.5 rounded bg-slate-900 border border-slate-800 text-slate-300 whitespace-pre-wrap break-words">
+                  {consensusResult.coderAProposal}
+                </pre>
+                <pre className="p-2.5 rounded bg-slate-900 border border-slate-800 text-slate-300 whitespace-pre-wrap break-words">
+                  {consensusResult.coderBProposal}
+                </pre>
+              </div>
+
+              <div className="space-y-1">
+                <span className="font-semibold text-emerald-400 font-mono text-[11px] block">
+                  Единый синтезированный патч:
+                </span>
+                <pre className="p-2.5 rounded bg-emerald-950/30 border border-emerald-500/40 text-emerald-300 font-mono text-[11px] whitespace-pre-wrap break-words">
+                  {consensusResult.synthesizedPatch}
+                </pre>
+              </div>
+
+              {activeSession && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void bridge.sendSessionPrompt(
+                      activeSession.id,
+                      `Применить синтезированный консенсус-патч:\n${consensusResult.synthesizedPatch}`
+                    );
+                    setConsensusArenaOpen(false);
+                    notify('Синтезированный консенсус-патч отправлен в активную сессию агента.');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  Применить патч в сессию «{activeSession.title}»
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Agent Power Suite Panel: Search, Prompt Playbook, Analytics, Compare, Guardrails, Bookmarks, Batch Ops */}
+      <AgentPowerSuitePanel
+        open={powerPanelOpen}
+        initialSection={powerPanelSection}
+        sessions={bridge.sessions}
+        activeSessionId={activeSession?.id ?? null}
+        onClose={() => setPowerPanelOpen(false)}
+        onSelectSession={(sid) => {
+          setSelectedSessionId(sid);
+          setPowerPanelOpen(false);
+        }}
+        onInsertPrompt={(text, sendNow) => {
+          if (sendNow) {
+            void handleSend(text);
+          } else {
+            setPromptInput(text);
+            notify('Шаблон вставлен в поле ввода промпта.');
+          }
+          setPowerPanelOpen(false);
+        }}
+        onCompactActive={() => void handleCompactContext()}
+        onRefreshSessions={async () => {
+          await bridge.refreshStatus();
+        }}
+        onNotify={notify}
+        bookmarksVersion={bookmarksVersion}
+      />
 
       {actionNotice && (
         <div
@@ -2444,6 +2745,26 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                         <Copy className="w-2.5 h-2.5" />
                         {copiedMessageId === m.id ? 'Скопировано' : 'Копировать'}
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleBookmarkMessage(m.id)}
+                        className="inline-flex items-center gap-1 hover:underline"
+                        title="Добавить сообщение в закладки"
+                      >
+                        <Bookmark className="w-2.5 h-2.5" />
+                        Закладка
+                      </button>
+                      {!isUser && !isSystem && !isTool && (
+                        <button
+                          type="button"
+                          onClick={() => void handleExtractTodosFromMessage(m.id)}
+                          className="inline-flex items-center gap-1 hover:underline"
+                          title="Извлечь чек-лист/шаги в план сессии"
+                        >
+                          <ListPlus className="w-2.5 h-2.5" />
+                          → В план
+                        </button>
+                      )}
                       {isUser && (
                         <>
                           <button
@@ -2915,6 +3236,30 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                         DAG
                       </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPromptInput(
+                          'Провести аудит безопасности репозитория, проверить отсутствие утечек секретов в git и валидировать BLAKE3 CAS целостность.'
+                        )
+                      }
+                      title="Вставить пресет аудита безопасности"
+                      className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-[10px] font-mono text-emerald-600 dark:text-emerald-400 hover:border-emerald-500"
+                    >
+                      🛡 Безопасность
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPromptInput(
+                          'Оптимизировать критический путь выполнения: исключить избыточные аллокации и ускорить парсинг.'
+                        )
+                      }
+                      title="Вставить пресет оптимизации скорости"
+                      className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-[10px] font-mono text-blue-600 dark:text-blue-400 hover:border-blue-500"
+                    >
+                      ⚡ Скорость
+                    </button>
                   </div>
 
                   <div className="flex items-center gap-1.5">

@@ -2,8 +2,10 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Blocks,
+  Check,
   CheckCircle2,
   ChevronDown,
+  Code2,
   Copy,
   Download,
   Eye,
@@ -21,9 +23,12 @@ import {
   Sliders,
   Sparkles,
   Trash2,
+  Upload,
+  X,
   Zap,
 } from 'lucide-react';
 import { apiDelete, apiGet, apiPost, type OmniAppState } from '../api/client';
+import { validateImportedDagJson } from '../engine/release_changelog';
 import type {
   OrchestrationDAG,
   OrchestrationPhase,
@@ -98,7 +103,11 @@ export const AgentOrchestratorView: React.FC<Props> = ({
   const [activeRecipeId, setActiveRecipeId] = useState<string>('allsports-3d-valgus-refine');
   const [dag, setDag] = useState<OrchestrationDAG | null>(null);
   const [runsHistory, setRunsHistory] = useState<PersistedOrchestratorRun[]>([]);
-  const [workspaceSubTab, setWorkspaceSubTab] = useState<'dag' | 'decisions' | 'history'>('dag');
+  const [workspaceSubTab, setWorkspaceSubTab] = useState<'dag' | 'graph' | 'decisions' | 'history'>('dag');
+  const [chaosMonkeyEnabled, setChaosMonkeyEnabled] = useState(false);
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [exportFormat, setExportFormat] = useState<'github_actions' | 'bash_pipeline'>('github_actions');
+  const [copiedExport, setCopiedExport] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [executingAll, setExecutingAll] = useState(false);
@@ -254,7 +263,7 @@ export const AgentOrchestratorView: React.FC<Props> = ({
       setNotice('Все активные шаги пайплайна уже выполнены.');
       return;
     }
-    await handleExecuteStep(nextPending, false);
+    await handleExecuteStep(nextPending, chaosMonkeyEnabled);
   };
 
   const handleRunWorkspaceAutoSense = async () => {
@@ -497,6 +506,37 @@ export const AgentOrchestratorView: React.FC<Props> = ({
     a.download = `orchestrator-${dag.dagId}.md`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleExportDagJson = () => {
+    if (!dag) return;
+    const blob = new Blob([JSON.stringify(dag, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `orchestrator-dag-${dag.dagId}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setNotice(`Пресет DAG экспортирован: orchestrator-dag-${dag.dagId}.json`);
+  };
+
+  const handleImportDagFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const validated = validateImportedDagJson(text);
+      if (!validated.ok) {
+        setError(validated.error);
+        return;
+      }
+      setDag(validated.dag as unknown as OrchestrationDAG);
+      setError(null);
+      setNotice(`Импортирован DAG «${validated.title}» (${validated.nodeCount} шагов).`);
+    } catch (err) {
+      setError(`Ошибка импорта DAG: ${(err as Error).message}`);
+    }
   };
 
   const handleDeleteRun = async (runId: string) => {
@@ -771,6 +811,36 @@ export const AgentOrchestratorView: React.FC<Props> = ({
                           Отправить в задачу Роя
                         </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setToolsMenuOpen(false);
+                          setShowExportModal(true);
+                        }}
+                        className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
+                      >
+                        <Download className="w-3.5 h-3.5 text-blue-500" />
+                        Экспорт CI &amp; Bash пайплайна
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setToolsMenuOpen(false);
+                          const next = !chaosMonkeyEnabled;
+                          setChaosMonkeyEnabled(next);
+                          setNotice(
+                            next
+                              ? 'Chaos Monkey ВКЛ: следующий шаг сымитирует сбой для проверки rollback-контура.'
+                              : 'Chaos Monkey ВЫКЛ: шаги выполняются штатно.',
+                          );
+                        }}
+                        className={`w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium ${
+                          chaosMonkeyEnabled ? 'text-amber-500' : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        <Flame className="w-3.5 h-3.5" />
+                        Chaos Monkey: {chaosMonkeyEnabled ? 'ВКЛ (Сбой)' : 'ВЫКЛ'}
+                      </button>
                       <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
                     </>
                   )}
@@ -1102,6 +1172,18 @@ export const AgentOrchestratorView: React.FC<Props> = ({
           </button>
           <button
             type="button"
+            onClick={() => setWorkspaceSubTab('graph')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+              workspaceSubTab === 'graph'
+                ? 'bg-blue-600 text-white'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Network className="w-3.5 h-3.5" />
+            Интерактивный граф (SVG)
+          </button>
+          <button
+            type="button"
             onClick={() => setWorkspaceSubTab('decisions')}
             className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
               workspaceSubTab === 'decisions'
@@ -1125,11 +1207,33 @@ export const AgentOrchestratorView: React.FC<Props> = ({
           </button>
         </div>
 
-        {streamingStepId && (
-          <span className="text-xs font-mono text-blue-500 animate-pulse">
-            Выполняется шаг: {streamingStepId}
-          </span>
-        )}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {streamingStepId && (
+            <span className="text-xs font-mono text-blue-500 animate-pulse mr-1">
+              Выполняется шаг: {streamingStepId}
+            </span>
+          )}
+          <button
+            type="button"
+            disabled={!dag}
+            onClick={handleExportDagJson}
+            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-500 disabled:opacity-40"
+          >
+            <Download className="w-3 h-3" />
+            Экспорт JSON
+          </button>
+          <label className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-emerald-500 cursor-pointer">
+            <Upload className="w-3 h-3" />
+            Импорт JSON
+            <input
+              type="file"
+              accept=".json,application/json"
+              aria-label="Импортировать DAG из JSON файла"
+              onChange={(e) => void handleImportDagFile(e)}
+              className="hidden"
+            />
+          </label>
+        </div>
       </div>
 
       {/* Sub-Tab 1: Master-Detail DAG Pipeline + Live Step Inspector */}
@@ -1712,6 +1816,325 @@ export const AgentOrchestratorView: React.FC<Props> = ({
                 <span className="text-[11px] text-slate-400 truncate max-w-md">{v.detail}</span>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* Sub-Tab 2: Interactive SVG Topological Visual Graph */}
+      {workspaceSubTab === 'graph' && dag && (
+        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                <Network className="w-4 h-4 text-blue-500" />
+                Визуальный граф топологического порядка (Kahn algorithm)
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Фазы от Безопасности (0) до Фиксации (4) с расчётом весов и резервных контуров (Fallback Chains)
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleExecuteNextStep}
+                disabled={executingAll || executingStepIdx !== null}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium disabled:opacity-40"
+              >
+                <Play className="w-3.5 h-3.5" />
+                Выполнить следующий шаг
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowExportModal(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-blue-500"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Экспорт CI/CD
+              </button>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto rounded-lg bg-slate-950 p-4 border border-slate-800">
+            <svg
+              className="w-full min-w-[880px] h-[360px]"
+              viewBox="0 0 900 340"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+            >
+              {/* Phase Column Backgrounds & Labels */}
+              {[
+                { name: 'Фаза 0: Безопасность', x: 20 },
+                { name: 'Фаза 1: Контекст', x: 195 },
+                { name: 'Фаза 2: Ядро (Core)', x: 370 },
+                { name: 'Фаза 3: Верификация', x: 545 },
+                { name: 'Фаза 4: Фиксация (CAS)', x: 720 },
+              ].map((col, idx) => (
+                <g key={col.name}>
+                  <rect
+                    x={col.x}
+                    y={10}
+                    width={155}
+                    height={315}
+                    rx={8}
+                    fill="#0F172A"
+                    stroke="#1E293B"
+                    strokeWidth={1}
+                  />
+                  <text
+                    x={col.x + 10}
+                    y={32}
+                    fill="#94A3B8"
+                    fontSize={11}
+                    fontFamily="monospace"
+                    fontWeight="bold"
+                  >
+                    {col.name}
+                  </text>
+                </g>
+              ))}
+
+              {/* Connecting Bezier Curves */}
+              {dag.nodes.map((node, i) => {
+                if (i === dag.nodes.length - 1) return null;
+                const nextNode = dag.nodes[i + 1];
+                const phaseColMap: Record<string, number> = {
+                  Phase0_SafetyAndPolicy: 20,
+                  Phase1_DiscoveryAndContext: 195,
+                  Phase2_CoreExecution: 370,
+                  Phase3_VerificationAndImpact: 545,
+                  Phase4_CommitAndSeal: 720,
+                };
+                const fromX = (phaseColMap[node.phase] ?? 20) + 145;
+                const fromY = 55 + (node.sequence % 3) * 80 + 30;
+                const toX = phaseColMap[nextNode.phase] ?? 195;
+                const toY = 55 + (nextNode.sequence % 3) * 80 + 30;
+                const midX = (fromX + toX) / 2;
+
+                const isEdgeRunning = node.state === 'running' || nextNode.state === 'running';
+                const isEdgeDone = node.state === 'succeeded';
+
+                return (
+                  <path
+                    key={`edge-${node.id}-${nextNode.id}`}
+                    d={`M ${fromX} ${fromY} C ${midX} ${fromY}, ${midX} ${toY}, ${toX} ${toY}`}
+                    fill="none"
+                    stroke={isEdgeDone ? '#10B981' : isEdgeRunning ? '#F59E0B' : '#334155'}
+                    strokeWidth={isEdgeRunning ? 2.5 : 1.5}
+                    strokeDasharray={isEdgeRunning ? '5 3' : undefined}
+                  />
+                );
+              })}
+
+              {/* Step Node Cards */}
+              {dag.nodes.map((node) => {
+                const phaseColMap: Record<string, number> = {
+                  Phase0_SafetyAndPolicy: 20,
+                  Phase1_DiscoveryAndContext: 195,
+                  Phase2_CoreExecution: 370,
+                  Phase3_VerificationAndImpact: 545,
+                  Phase4_CommitAndSeal: 720,
+                };
+                const x = (phaseColMap[node.phase] ?? 20) + 7;
+                const y = 55 + (node.sequence % 3) * 80;
+                const isSelected = inspectedNodeId === node.id;
+
+                let strokeColor = '#334155';
+                if (isSelected) strokeColor = '#3B82F6';
+                else if (node.state === 'running') strokeColor = '#F59E0B';
+                else if (node.state === 'succeeded') strokeColor = '#10B981';
+                else if (node.state === 'fallback_invoked') strokeColor = '#F59E0B';
+                else if (node.state === 'failed') strokeColor = '#EF4444';
+
+                return (
+                  <g
+                    key={node.id}
+                    onClick={() => setInspectedNodeId(node.id)}
+                    className="cursor-pointer transition-transform hover:opacity-90"
+                  >
+                    <rect
+                      x={x}
+                      y={y}
+                      width={140}
+                      height={62}
+                      rx={6}
+                      fill="#1E293B"
+                      stroke={strokeColor}
+                      strokeWidth={isSelected || node.state === 'running' ? 2 : 1}
+                    />
+                    <text
+                      x={x + 10}
+                      y={y + 22}
+                      fill="#F8FAFC"
+                      fontSize={11}
+                      fontWeight="bold"
+                      fontFamily="system-ui"
+                    >
+                      {`#${node.sequence} ${node.tool.name.slice(0, 14)}`}
+                    </text>
+                    <text
+                      x={x + 10}
+                      y={y + 39}
+                      fill="#94A3B8"
+                      fontSize={9}
+                      fontFamily="monospace"
+                    >
+                      {node.tool.kind}
+                    </text>
+                    <text
+                      x={x + 10}
+                      y={y + 53}
+                      fill={
+                        node.state === 'succeeded'
+                          ? '#34D399'
+                          : node.state === 'running'
+                            ? '#FBBF24'
+                            : node.state === 'fallback_invoked'
+                              ? '#F59E0B'
+                              : '#64748B'
+                      }
+                      fontSize={9}
+                      fontFamily="monospace"
+                      fontWeight="bold"
+                    >
+                      {node.state === 'succeeded'
+                        ? '✓ Готово'
+                        : node.state === 'running'
+                          ? '● В работе…'
+                          : node.state === 'fallback_invoked'
+                            ? '⚠ Fallback'
+                            : 'Ожидает'}
+                    </text>
+                  </g>
+                );
+              })}
+            </svg>
+          </div>
+        </div>
+      )}
+
+      {/* CI & Bash Pipeline Exporter Modal */}
+      {showExportModal && dag && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="max-w-2xl w-full rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
+              <div className="flex items-center gap-2">
+                <Code2 className="w-5 h-5 text-blue-500" />
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                  Экспорт автономного DAG пайплайна
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowExportModal(false)}
+                className="p-1 rounded-md text-slate-400 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setExportFormat('github_actions')}
+                className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                  exportFormat === 'github_actions'
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                GitHub Actions (.github/workflows/omni_dag.yml)
+              </button>
+              <button
+                type="button"
+                onClick={() => setExportFormat('bash_pipeline')}
+                className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                  exportFormat === 'bash_pipeline'
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                Bash Shell Script (run_omni_pipeline.sh)
+              </button>
+            </div>
+
+            <pre className="p-3.5 rounded-lg bg-slate-950 text-slate-200 font-mono text-xs overflow-x-auto max-h-80 whitespace-pre">
+              {exportFormat === 'github_actions'
+                ? `name: OmniAgents Autonomous DAG Pipeline
+# Generated by OmniAgents OS v8.2
+# Goal: ${dag.userPrompt.slice(0, 120)}
+
+on:
+  push:
+    branches: [ main, wt/* ]
+  workflow_dispatch:
+
+jobs:
+  run_pipeline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Environment
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Verify Types
+        run: npx tsc --noEmit
+${dag.nodes
+  .map(
+    (n) => `      - name: Step ${n.sequence} [${n.phase}] ${n.tool.name}
+        run: |
+          echo "Executing ${n.tool.id}..."
+          # Target: ${n.tool.kind}`,
+  )
+  .join('\n')}`
+                : `#!/usr/bin/env bash
+# OmniAgents Autonomous Pipeline Runner
+set -euo pipefail
+echo "=== Starting DAG: ${dag.userPrompt.slice(0, 60)} ==="
+${dag.nodes
+  .map((n) => `echo "[Step ${n.sequence}] ${n.tool.name}"\n# Run: ${n.tool.id}`)
+  .join('\n')}
+echo "=== All ${dag.nodes.length} steps completed successfully! ==="`}
+            </pre>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => {
+                  const content =
+                    exportFormat === 'github_actions'
+                      ? `name: OmniAgents Autonomous DAG Pipeline\n# Generated by OmniAgents OS v8.2\n# Goal: ${dag.userPrompt.slice(0, 120)}\n\non:\n  push:\n    branches: [ main, wt/* ]\n  workflow_dispatch:\n\njobs:\n  run_pipeline:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: Setup Environment\n        uses: actions/setup-node@v4\n        with:\n          node-version: 20\n      - name: Verify Types\n        run: npx tsc --noEmit\n${dag.nodes.map((n) => `      - name: Step ${n.sequence} [${n.phase}] ${n.tool.name}\n        run: |\n          echo "Executing ${n.tool.id}..."\n          # Target: ${n.tool.kind}`).join('\n')}\n`
+                      : `#!/usr/bin/env bash\n# OmniAgents Autonomous Pipeline Runner\nset -euo pipefail\necho "=== Starting DAG: ${dag.userPrompt.slice(0, 60)} ==="\n${dag.nodes.map((n) => `echo "[Step ${n.sequence}] ${n.tool.name}"\n# Run: ${n.tool.id}`).join('\n')}\necho "=== All ${dag.nodes.length} steps completed successfully! ==="\n`;
+                  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = exportFormat === 'github_actions' ? 'omni_dag.yml' : 'run_omni_pipeline.sh';
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-500 text-xs font-medium"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Скачать файл
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const content =
+                    exportFormat === 'github_actions'
+                      ? `name: OmniAgents Autonomous DAG Pipeline\n# Generated by OmniAgents OS v8.2\n# Goal: ${dag.userPrompt.slice(0, 120)}\n\non:\n  push:\n    branches: [ main, wt/* ]\n  workflow_dispatch:\n\njobs:\n  run_pipeline:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: Setup Environment\n        uses: actions/setup-node@v4\n        with:\n          node-version: 20\n      - name: Verify Types\n        run: npx tsc --noEmit\n${dag.nodes.map((n) => `      - name: Step ${n.sequence} [${n.phase}] ${n.tool.name}\n        run: |\n          echo "Executing ${n.tool.id}..."\n          # Target: ${n.tool.kind}`).join('\n')}\n`
+                      : `#!/usr/bin/env bash\n# OmniAgents Autonomous Pipeline Runner\nset -euo pipefail\necho "=== Starting DAG: ${dag.userPrompt.slice(0, 60)} ==="\n${dag.nodes.map((n) => `echo "[Step ${n.sequence}] ${n.tool.name}"\n# Run: ${n.tool.id}`).join('\n')}\necho "=== All ${dag.nodes.length} steps completed successfully! ==="\n`;
+                  navigator.clipboard?.writeText(content).catch(() => {});
+                  setCopiedExport(true);
+                  setTimeout(() => setCopiedExport(false), 2000);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium"
+              >
+                <Check className="w-3.5 h-3.5" />
+                {copiedExport ? 'Скопировано!' : 'Скопировать'}
+              </button>
+            </div>
           </div>
         </div>
       )}

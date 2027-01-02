@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Archive, CheckCircle2, Download, FileCode2, GitBranch, Package, RefreshCw, RotateCcw, Terminal, Trash2 } from 'lucide-react';
+import { Archive, CheckCircle2, Copy, Download, FileCode2, GitBranch, Package, RefreshCw, RotateCcw, Terminal, Trash2 } from 'lucide-react';
 import { apiGet, apiPost, type OmniAppState } from '../api/client';
 import type { DonorUpdateResult } from '../engine/distill_slides_science';
 import { ExplainDisclosure } from './ExplainDisclosure';
@@ -18,6 +18,39 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh, onOpen
   const [donorPage, setDonorPage] = useState(1);
   const [releaseVersion, setReleaseVersion] = useState('v8.1.1');
   const [releasePrerelease, setReleasePrerelease] = useState(false);
+  const [changelogBusy, setChangelogBusy] = useState(false);
+  const [changelogCopied, setChangelogCopied] = useState(false);
+  const [releaseNotes, setReleaseNotes] = useState<{
+    version: string;
+    branch: string;
+    dirtyFilesCount: number;
+    totalCommits: number;
+    markdown: string;
+    blake3: string;
+    groups: Record<string, Array<{ hash: string }>>;
+  } | null>(null);
+
+  const handleLoadChangelog = async (ver?: string) => {
+    setChangelogBusy(true);
+    try {
+      const targetVer = (ver ?? releaseVersion).trim() || 'v8.1.1';
+      const res = await apiGet<{
+        ok: boolean;
+        version: string;
+        branch: string;
+        dirtyFilesCount: number;
+        totalCommits: number;
+        markdown: string;
+        blake3: string;
+        groups: Record<string, Array<{ hash: string }>>;
+      }>(`/api/releases/changelog?version=${encodeURIComponent(targetVer)}`);
+      setReleaseNotes(res);
+    } catch (err) {
+      setNotice(`Ошибка чтения Git log: ${(err as Error).message}`);
+    } finally {
+      setChangelogBusy(false);
+    }
+  };
   const [domainFilter, setDomainFilter] = useState('Все');
   const [donorSearch, setDonorSearch] = useState('');
   const [updateLogs, setUpdateLogs] = useState<DonorUpdateResult[]>([]);
@@ -641,6 +674,75 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh, onOpen
                 <p className="text-slate-500 dark:text-slate-400">{rel.changelog}</p>
               </div>
             ))}
+          </div>
+
+          {/* Real Git Changelog Generator & Pre-Release Audit */}
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  Генератор Changelog из Git и предрелизный аудит
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Группирует реальные коммиты (feat/fix/refactor/test) и проверяет чистоту рабочего дерева
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={changelogBusy}
+                onClick={() => void handleLoadChangelog()}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-blue-500/50 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/30 disabled:opacity-40 whitespace-nowrap"
+              >
+                <RefreshCw className={`w-3 h-3 ${changelogBusy ? 'animate-spin' : ''}`} />
+                {changelogBusy ? 'Сборка…' : 'Собрать из Git'}
+              </button>
+            </div>
+
+            {releaseNotes && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-slate-600 dark:text-slate-300">
+                  <span>Ветка: <strong>{releaseNotes.branch}</strong></span>
+                  <span>Коммитов: <strong>{releaseNotes.totalCommits}</strong></span>
+                  <span className={releaseNotes.dirtyFilesCount > 0 ? 'text-amber-500' : 'text-emerald-500'}>
+                    Изменённых файлов: <strong>{releaseNotes.dirtyFilesCount}</strong>
+                  </span>
+                  <span className="text-slate-400">blake3:{releaseNotes.blake3.slice(0, 10)}</span>
+                </div>
+                <pre className="p-2.5 rounded-md bg-slate-950 text-slate-200 font-mono text-[11px] max-h-40 overflow-y-auto whitespace-pre-wrap break-words">
+                  {releaseNotes.markdown}
+                </pre>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(releaseNotes.markdown).catch(() => {});
+                      setChangelogCopied(true);
+                      window.setTimeout(() => setChangelogCopied(false), 1800);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-500"
+                  >
+                    <Copy className="w-3 h-3" />
+                    {changelogCopied ? 'Скопировано!' : 'Копировать Markdown'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const blob = new Blob([releaseNotes.markdown], { type: 'text/markdown;charset=utf-8' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `RELEASE_NOTES_${releaseNotes.version}.md`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded bg-emerald-600 hover:bg-emerald-700 text-white"
+                  >
+                    <Download className="w-3 h-3" />
+                    Скачать RELEASE_NOTES.md
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5">

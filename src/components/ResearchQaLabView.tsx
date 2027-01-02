@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BookOpen, Bug, ClipboardList, FileCode2, Globe, Search, ShieldCheck, Sparkles, Workflow, Zap } from 'lucide-react';
+import { Activity, BookOpen, Bug, Check, ClipboardList, Copy, Cpu, FileCode2, Globe, Play, RotateCcw, Search, ShieldCheck, Sparkles, Workflow, Zap } from 'lucide-react';
 import { apiGet, apiPost, type OmniAppState } from '../api/client';
 import { ExplainDisclosure } from './ExplainDisclosure';
 import { OpenResearchPanel } from './OpenResearchPanel';
@@ -130,6 +130,126 @@ export const ResearchQaLabView: React.FC<Props> = ({
   >([]);
   const [qaBusy, setQaBusy] = useState(false);
   const [savedDossiersCount, setSavedDossiersCount] = useState(0);
+
+  // Synthetic Test Generator state (real AST extraction via /api/qa/generate-tests)
+  const [synthTarget, setSynthTarget] = useState('src/engine/core_engine.ts');
+  const [synthStrategy, setSynthStrategy] = useState<'fuzz' | 'null_boundary' | 'concurrency'>('fuzz');
+  const [synthLang, setSynthLang] = useState<'ts' | 'rs'>('ts');
+  const [generatedTests, setGeneratedTests] = useState<string | null>(null);
+  const [synthMeta, setSynthMeta] = useState<{
+    suggestedTestPath: string;
+    symbolCount: number;
+    symbolNames: string[];
+    blake3: string;
+    savedPath: string | null;
+  } | null>(null);
+  const [synthErr, setSynthErr] = useState<string | null>(null);
+  const [synthBusy, setSynthBusy] = useState(false);
+  const [copiedSynth, setCopiedSynth] = useState(false);
+
+  // Micro-Benchmark state (real Node process.hrtime.bigint() via /api/qa/benchmark)
+  const [benchPairs, setBenchPairs] = useState<
+    Array<{ id: string; label: string; labelA: string; labelB: string; description: string }>
+  >([
+    {
+      id: 'blake3_vs_sha256',
+      label: 'BLAKE3-like hash vs Node SHA-256',
+      labelA: 'blake3Hex(payload)',
+      labelB: 'crypto.createHash("sha256").update(payload).digest("hex")',
+      description: 'Крипто-хэширование строки 512 байт',
+    },
+  ]);
+  const [benchPairId, setBenchPairId] = useState('blake3_vs_sha256');
+  const [benchIterations, setBenchIterations] = useState(10000);
+  const [benchBusy, setBenchBusy] = useState(false);
+  const [benchErr, setBenchErr] = useState<string | null>(null);
+  const [benchResult, setBenchResult] = useState<{
+    pairId: string;
+    labelA: string;
+    labelB: string;
+    iterations: number;
+    durationMsA: number;
+    durationMsB: number;
+    opsPerSecA: number;
+    opsPerSecB: number;
+    meanNsA: number;
+    meanNsB: number;
+    speedup: number;
+    winner: 'A' | 'B';
+  } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void apiGet<{
+      ok: boolean;
+      pairs: Array<{ id: string; label: string; labelA: string; labelB: string; description: string }>;
+    }>('/api/qa/benchmark-pairs')
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.pairs) && res.pairs.length > 0) {
+          setBenchPairs(res.pairs);
+        }
+      })
+      .catch(() => {
+        // Fallback single default already set
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleGenerateSyntheticTests = async (saveToDisk = false) => {
+    setSynthBusy(true);
+    setSynthErr(null);
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        suggestedTestPath: string;
+        exportedSymbols: Array<{ name: string; kind: string; line: number }>;
+        code: string;
+        blake3: string;
+        savedPath: string | null;
+      }>('/api/qa/generate-tests', {
+        targetPath: synthTarget.trim(),
+        lang: synthLang,
+        strategy: synthStrategy,
+        saveToDisk,
+      });
+      setGeneratedTests(res.code);
+      setSynthMeta({
+        suggestedTestPath: res.suggestedTestPath,
+        symbolCount: res.exportedSymbols.length,
+        symbolNames: res.exportedSymbols.slice(0, 6).map((s) => `${s.kind} ${s.name}`),
+        blake3: res.blake3,
+        savedPath: res.savedPath,
+      });
+      if (saveToDisk && res.savedPath && onOpenFileInIde) {
+        onOpenFileInIde(res.savedPath);
+      }
+    } catch (err) {
+      setSynthErr((err as Error).message);
+    } finally {
+      setSynthBusy(false);
+    }
+  };
+
+  const handleRunMicroBenchmark = async () => {
+    setBenchBusy(true);
+    setBenchErr(null);
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        result: NonNullable<typeof benchResult>;
+      }>('/api/qa/benchmark', {
+        pairId: benchPairId,
+        iterations: benchIterations,
+      });
+      setBenchResult(res.result);
+    } catch (err) {
+      setBenchErr((err as Error).message);
+    } finally {
+      setBenchBusy(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -1298,6 +1418,240 @@ export const ResearchQaLabView: React.FC<Props> = ({
                 </div>
               )}
             </div>
+          </div>
+
+          {/* Additional Tool 1: Synthetic Test Suite Generator */}
+          <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                  <FileCode2 className="w-4 h-4 text-indigo-500" />
+                  Генератор синтетических юнит-тестов (Synthetic Property Fuzzing)
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Автоматический синтез тестов на граничные условия, нулевые указатели, гонки потоков и инварианты
+                </p>
+              </div>
+                <button
+                  type="button"
+                  disabled={synthBusy || !synthTarget.trim()}
+                  onClick={() => void handleGenerateSyntheticTests(false)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium disabled:opacity-40"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  {synthBusy ? 'Генерация…' : 'Сгенерировать тесты'}
+                </button>
+              </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+              <input
+                type="text"
+                aria-label="Путь к исходному файлу для генерации тестов"
+                value={synthTarget}
+                onChange={(e) => setSynthTarget(e.target.value)}
+                placeholder="Путь к файлу (напр. src/engine/core_engine.ts)"
+                className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 font-mono"
+              />
+              <select
+                aria-label="Стратегия генерации тестов"
+                value={synthStrategy}
+                onChange={(e) => setSynthStrategy(e.target.value as typeof synthStrategy)}
+                className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700"
+              >
+                <option value="fuzz">Контракты и инварианты (AST Export)</option>
+                <option value="null_boundary">Границы (Null / Empty / Throw)</option>
+                <option value="concurrency">Асинхронные гонки (Concurrency)</option>
+              </select>
+              <select
+                aria-label="Целевой язык тестов"
+                value={synthLang}
+                onChange={(e) => setSynthLang(e.target.value as typeof synthLang)}
+                className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700"
+              >
+                <option value="ts">TypeScript (node:test + assert/strict)</option>
+                <option value="rs">Rust (#[cfg(test)])</option>
+              </select>
+            </div>
+
+            {synthErr && (
+              <div role="alert" className="px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-600 dark:text-red-400">
+                {synthErr}
+              </div>
+            )}
+
+            {generatedTests && (
+              <div className="space-y-2">
+                {synthMeta && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 text-[11px] font-mono">
+                    <span className="text-slate-600 dark:text-slate-300 truncate">
+                      Символов AST: <strong className="text-indigo-500">{synthMeta.symbolCount}</strong>
+                      {synthMeta.symbolNames.length > 0 ? ` (${synthMeta.symbolNames.join(', ')})` : ''}
+                    </span>
+                    <span className="text-slate-400 shrink-0">
+                      {synthMeta.suggestedTestPath} · blake3:{synthMeta.blake3.slice(0, 10)}
+                    </span>
+                  </div>
+                )}
+                {synthMeta?.savedPath && (
+                  <div className="px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-700 dark:text-emerald-300 font-mono">
+                    Файл сохранён с CAS-бэкапом: {synthMeta.savedPath}
+                  </div>
+                )}
+                <pre className="p-3 rounded-lg bg-slate-950 text-slate-200 font-mono text-xs overflow-x-auto max-h-56">
+                  {generatedTests}
+                </pre>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={synthBusy}
+                    onClick={() => void handleGenerateSyntheticTests(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium disabled:opacity-40"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    Сохранить в IDE
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(generatedTests).catch(() => {});
+                      setCopiedSynth(true);
+                      setTimeout(() => setCopiedSynth(false), 2000);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827] text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-indigo-500"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    {copiedSynth ? 'Скопировано!' : 'Скопировать код'}
+                  </button>
+                  {onOpenFileInIde && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenFileInIde(synthMeta?.savedPath || synthTarget)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827] text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-blue-500"
+                    >
+                      <FileCode2 className="w-3.5 h-3.5" />
+                      {synthMeta?.savedPath ? 'Открыть тест в IDE' : 'Открыть исходник в IDE'}
+                    </button>
+                  )}
+                  {onPlanInOrchestrator && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onPlanInOrchestrator(`Запустить сгенерированные тесты для ${synthMeta?.suggestedTestPath || synthTarget}`)
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827] text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-emerald-500"
+                    >
+                      <Workflow className="w-3.5 h-3.5" />
+                      Синтезировать DAG в Оркестраторе
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Additional Tool 2: Real Node V8 Micro-Benchmark Arena */}
+          <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                  <Activity className="w-4 h-4 text-emerald-500" />
+                  Арена микро-бенчмарков V8 (process.hrtime.bigint)
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Реальный серверный замер с прогревом JIT без eval: ops/sec, нс/операция и фактическое ускорение
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={benchBusy}
+                onClick={() => void handleRunMicroBenchmark()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium disabled:opacity-40"
+              >
+                <Play className="w-3.5 h-3.5" />
+                {benchBusy ? 'Прогон…' : 'Запустить бенчмарк'}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+              <div className="sm:col-span-2">
+                <select
+                  aria-label="Пара алгоритмов для бенчмарка"
+                  value={benchPairId}
+                  onChange={(e) => setBenchPairId(e.target.value)}
+                  className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700"
+                >
+                  {benchPairs.map((pair) => (
+                    <option key={pair.id} value={pair.id}>
+                      {pair.label} — {pair.description}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <select
+                aria-label="Число итераций бенчмарка"
+                value={benchIterations}
+                onChange={(e) => setBenchIterations(Number(e.target.value))}
+                className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 font-mono"
+              >
+                <option value={2000}>2 000 итераций</option>
+                <option value={10000}>10 000 итераций</option>
+                <option value={25000}>25 000 итераций</option>
+              </select>
+            </div>
+
+            {(() => {
+              const activePair = benchPairs.find((p) => p.id === benchPairId) ?? benchPairs[0];
+              if (!activePair) return null;
+              return (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div className="p-2.5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-1">
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">Вариант A</span>
+                    <div className="font-mono text-[11px] text-slate-500 break-all">{activePair.labelA}</div>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-1">
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">Вариант B</span>
+                    <div className="font-mono text-[11px] text-slate-500 break-all">{activePair.labelB}</div>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {benchErr && (
+              <div role="alert" className="px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-600 dark:text-red-400">
+                {benchErr}
+              </div>
+            )}
+
+            {benchResult && (
+              <div className="p-3.5 rounded-lg bg-white dark:bg-[#111827] border border-emerald-500/30 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono">
+                <div>
+                  <span className="text-slate-400 text-[10px] block">Ops/sec (A) · {benchResult.durationMsA} мс</span>
+                  <span className="text-base font-bold text-slate-900 dark:text-slate-100">
+                    {benchResult.opsPerSecA.toLocaleString()}
+                  </span>
+                  <span className="text-[10px] text-slate-400 block">{benchResult.meanNsA} нс/оп</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 text-[10px] block">Ops/sec (B) · {benchResult.durationMsB} мс</span>
+                  <span className="text-base font-bold text-slate-900 dark:text-slate-100">
+                    {benchResult.opsPerSecB.toLocaleString()}
+                  </span>
+                  <span className="text-[10px] text-slate-400 block">{benchResult.meanNsB} нс/оп</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 text-[10px] block">Победитель ({benchResult.iterations.toLocaleString()} оп.)</span>
+                  <span className="text-base font-bold text-emerald-500">
+                    Вариант {benchResult.winner}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 text-[10px] block">Ускорение</span>
+                  <span className="text-base font-bold text-blue-500">
+                    {benchResult.speedup}x
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
         </section>
       )}

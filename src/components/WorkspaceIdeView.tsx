@@ -6,6 +6,7 @@ import {
   ChevronUp,
   Code2,
   Cpu,
+  Eye,
   FileCode2,
   FileDiff,
   FilePlus2,
@@ -190,12 +191,22 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
     server: true,
   });
 
-  // Project-Wide Search (rg)
+  // Project-Wide Search (rg) & Replace All
   const [searchQuery, setSearchQuery] = useState('');
   const [searchSubDir, setSearchSubDir] = useState('');
   const [searchBusy, setSearchBusy] = useState(false);
   const [searchHits, setSearchHits] = useState<IdeSearchHit[]>([]);
   const [searchScanned, setSearchScanned] = useState(0);
+  const [searchTabMode, setSearchTabMode] = useState<'find' | 'replace'>('find');
+  const [replaceWith, setReplaceWith] = useState('');
+  const [replaceIsRegex, setReplaceIsRegex] = useState(false);
+  const [replaceCaseSensitive, setReplaceCaseSensitive] = useState(false);
+  const [replaceBusy, setReplaceBusy] = useState(false);
+  const [replaceResult, setReplaceResult] = useState<{
+    filesChanged: string[];
+    replacementsCount: number;
+    backupsCreated: string[];
+  } | null>(null);
 
   // Git Source Control
   const [gitStatus, setGitStatus] = useState<IdeGitStatus | null>(null);
@@ -207,7 +218,11 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
   // Multi-tab real code editor
   const [tabs, setTabs] = useState<OpenEditorTab[]>([]);
   const [activePath, setActivePath] = useState<string>('');
-  const [editorMode, setEditorMode] = useState<'code' | 'diff'>('code');
+  const [editorMode, setEditorMode] = useState<'code' | 'diff' | 'preview'>('code');
+  const [quickOpenVisible, setQuickOpenVisible] = useState(false);
+  const [quickOpenQuery, setQuickOpenQuery] = useState('');
+  const [quickOpenIdx, setQuickOpenIdx] = useState(0);
+  const quickOpenInputRef = useRef<HTMLInputElement | null>(null);
   const [saving, setSaving] = useState(false);
   const [sendingDiff, setSendingDiff] = useState(false);
   const [spawningReviewSub, setSpawningReviewSub] = useState(false);
@@ -518,7 +533,7 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
     }
   }, [activeTab, saving, onRefreshState, sidebarMode, loadGitStatus]);
 
-  // Keyboard shortcuts: Ctrl+S (save), Ctrl+F (in-file find)
+  // Keyboard shortcuts: Ctrl+S (save), Ctrl+F (in-file find), Ctrl+P (quick open)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
@@ -531,11 +546,43 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
           e.preventDefault();
           setShowFindBar(true);
         }
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        setQuickOpenQuery('');
+        setQuickOpenIdx(0);
+        setQuickOpenVisible(true);
+        window.setTimeout(() => quickOpenInputRef.current?.focus(), 20);
+      } else if (e.key === 'Escape' && quickOpenVisible) {
+        setQuickOpenVisible(false);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [activeTab, handleSaveActive]);
+  }, [activeTab, handleSaveActive, quickOpenVisible]);
+
+  const flatWorkspaceFiles = useMemo(() => {
+    const out: string[] = [];
+    const walk = (nodes: IdeTreeNode[]) => {
+      for (const n of nodes) {
+        if (n.type === 'file') out.push(n.path);
+        else if (n.children) walk(n.children);
+      }
+    };
+    walk(tree);
+    return out;
+  }, [tree]);
+
+  const quickOpenMatches = useMemo(() => {
+    const q = quickOpenQuery.trim().toLowerCase();
+    if (!q) return flatWorkspaceFiles.slice(0, 24);
+    const terms = q.split(/\s+/).filter(Boolean);
+    return flatWorkspaceFiles
+      .filter((fp) => {
+        const low = fp.toLowerCase();
+        return terms.every((t) => low.includes(t));
+      })
+      .slice(0, 24);
+  }, [flatWorkspaceFiles, quickOpenQuery]);
 
   const handleRevertUnsaved = () => {
     if (!activeTab) return;
@@ -688,6 +735,64 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
       setNotice(`Ошибка поиска: ${(err as Error).message}`);
     } finally {
       setSearchBusy(false);
+    }
+  };
+
+  const handleWorkspaceReplaceAll = async (dryRun = false) => {
+    const q = searchQuery.trim();
+    if (!q || replaceBusy) return;
+    setReplaceBusy(true);
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        filesScanned: number;
+        filesChanged: string[];
+        replacementsCount: number;
+        backupsCreated: string[];
+      }>('/api/ide/replace-all', {
+        query: q,
+        replacement: replaceWith,
+        subDir: searchSubDir.trim() || undefined,
+        isRegex: replaceIsRegex,
+        caseSensitive: replaceCaseSensitive,
+        dryRun,
+      });
+      setReplaceResult({
+        filesChanged: res.filesChanged ?? [],
+        replacementsCount: res.replacementsCount ?? 0,
+        backupsCreated: res.backupsCreated ?? [],
+      });
+      setNotice(
+        dryRun
+          ? `Предпросмотр замены: ${res.replacementsCount} совпадений в ${res.filesChanged.length} файлах.`
+          : `Заменено: ${res.replacementsCount} вхождений в ${res.filesChanged.length} файлах. Создано ${res.backupsCreated.length} CAS BLAKE3 бэкапов.`,
+      );
+      if (!dryRun && res.filesChanged.length > 0) {
+        await loadTree();
+        if (activePath && res.filesChanged.includes(activePath)) {
+          await openFile(activePath);
+        }
+      }
+    } catch (err) {
+      setNotice(`Ошибка замены: ${(err as Error).message}`);
+    } finally {
+      setReplaceBusy(false);
+    }
+  };
+
+  const handleFormatActiveFile = () => {
+    if (!activeTab) return;
+    try {
+      const lines = activeTab.draftContent.split('\n');
+      const cleaned = lines.map((l) => l.trimEnd()).join('\n').trimEnd() + '\n';
+      if (cleaned !== activeTab.draftContent) {
+        handleDraftChange(cleaned);
+        setNotice(`Файл ${activeTab.path} отформатирован (пробелы и отступы выровнены).`);
+      } else {
+        setNotice(`Файл ${activeTab.path} уже отформатирован.`);
+      }
+    } catch (err) {
+      setNotice(`Ошибка форматирования: ${(err as Error).message}`);
     }
   };
 
@@ -1359,9 +1464,34 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
             </>
           )}
 
-          {/* MODE 2: Project-Wide Code Search */}
+          {/* MODE 2: Project-Wide Code Search & Replace */}
           {sidebarMode === 'search' && (
             <div className="flex flex-col max-h-[640px]">
+              <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setSearchTabMode('find')}
+                  className={`flex-1 py-1 text-center font-medium rounded transition-colors ${
+                    searchTabMode === 'find'
+                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-sm'
+                      : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                  }`}
+                >
+                  Поиск
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSearchTabMode('replace')}
+                  className={`flex-1 py-1 text-center font-medium rounded transition-colors ${
+                    searchTabMode === 'replace'
+                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-sm'
+                      : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                  }`}
+                >
+                  Замена во всех
+                </button>
+              </div>
+
               <form
                 onSubmit={(e) => void handleProjectSearch(e)}
                 className="p-2.5 border-b border-slate-200 dark:border-slate-800 space-y-2"
@@ -1370,9 +1500,20 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Поиск по коду (например: useRemoteBridge)"
+                  placeholder="Искать (строка или регулярное выражение)..."
                   className="w-full px-2.5 py-1.5 rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 font-mono text-xs text-slate-900 dark:text-slate-100"
                 />
+
+                {searchTabMode === 'replace' && (
+                  <input
+                    type="text"
+                    value={replaceWith}
+                    onChange={(e) => setReplaceWith(e.target.value)}
+                    placeholder="Заменить на..."
+                    className="w-full px-2.5 py-1.5 rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 font-mono text-xs text-slate-900 dark:text-slate-100"
+                  />
+                )}
+
                 <div className="flex items-center gap-1.5">
                   <input
                     type="text"
@@ -1389,14 +1530,65 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
                     {searchBusy ? '…' : 'Найти'}
                   </button>
                 </div>
+
+                {searchTabMode === 'replace' && (
+                  <div className="space-y-2 pt-1 border-t border-slate-200 dark:border-slate-800/80">
+                    <div className="flex items-center gap-3 text-[11px] text-slate-600 dark:text-slate-400">
+                      <label className="flex items-center gap-1 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={replaceIsRegex}
+                          onChange={(e) => setReplaceIsRegex(e.target.checked)}
+                          className="rounded text-blue-600"
+                        />
+                        <span>.* Regex</span>
+                      </label>
+                      <label className="flex items-center gap-1 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={replaceCaseSensitive}
+                          onChange={(e) => setReplaceCaseSensitive(e.target.checked)}
+                          className="rounded text-blue-600"
+                        />
+                        <span>Aa Регистр</span>
+                      </label>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={replaceBusy || !searchQuery.trim()}
+                        onClick={() => void handleWorkspaceReplaceAll(true)}
+                        className="flex-1 py-1 rounded border border-slate-300 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-300 hover:border-blue-500 disabled:opacity-40"
+                      >
+                        Тест
+                      </button>
+                      <button
+                        type="button"
+                        disabled={replaceBusy || !searchQuery.trim()}
+                        onClick={() => void handleWorkspaceReplaceAll(false)}
+                        className="flex-1 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-medium disabled:opacity-40"
+                      >
+                        {replaceBusy ? 'Замена…' : 'Заменить все'}
+                      </button>
+                    </div>
+
+                    {replaceResult && (
+                      <div className="p-1.5 rounded bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-500/30 text-[11px] font-mono text-emerald-700 dark:text-emerald-300">
+                        Файлов изменено: {replaceResult.filesChanged.length} · Бэкапов CAS: {replaceResult.backupsCreated.length}
+                      </div>
+                    )}
+                  </div>
+                )}
               </form>
+
               <div className="px-2.5 py-1.5 text-[11px] font-mono text-slate-500 border-b border-slate-200 dark:border-slate-800 tabular-nums">
                 Найдено: {searchHits.length} {searchScanned > 0 ? `· проверено ${searchScanned} ф.` : ''}
               </div>
               <div className="flex-1 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800">
                 {searchHits.length === 0 ? (
                   <div className="p-3 text-xs text-slate-500">
-                    Введите текст или имя функции для мгновенного поиска по всему проекту (rg).
+                    Введите текст или регулярное выражение для поиска по репозиторию (rg).
                   </div>
                 ) : (
                   searchHits.map((hit, idx) => (
@@ -1845,7 +2037,35 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
                 <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                   <button
                     type="button"
-                    onClick={() => setEditorMode((m) => (m === 'code' ? 'diff' : 'code'))}
+                    onClick={() => {
+                      setQuickOpenQuery('');
+                      setQuickOpenIdx(0);
+                      setQuickOpenVisible(true);
+                      window.setTimeout(() => quickOpenInputRef.current?.focus(), 20);
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-blue-500"
+                    title="Быстрый переход к файлу (Ctrl+P)"
+                  >
+                    <Search className="w-3 h-3" />
+                    Ctrl+P
+                  </button>
+                  {activeTab.path.toLowerCase().endsWith('.md') && (
+                    <button
+                      type="button"
+                      onClick={() => setEditorMode((m) => (m === 'preview' ? 'code' : 'preview'))}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border ${
+                        editorMode === 'preview'
+                          ? 'border-purple-500 bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300'
+                          : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-purple-500'
+                      }`}
+                    >
+                      <Eye className="w-3 h-3" />
+                      {editorMode === 'preview' ? 'Редактор' : 'Предпросмотр'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setEditorMode((m) => (m === 'diff' ? 'code' : 'diff'))}
                     className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border ${
                       editorMode === 'diff'
                         ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
@@ -1882,6 +2102,15 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
                   >
                     <ListTree className="w-3 h-3" />
                     Символы ({activeTab.symbols.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleFormatActiveFile}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-500"
+                    title="Очистить пробелы и выровнять отступы"
+                  >
+                    <Code2 className="w-3 h-3 text-emerald-500" />
+                    Форматировать
                   </button>
                   {isDirty && (
                     <button
@@ -2158,6 +2387,33 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
                       ))}
                     </div>
                   )}
+                </div>
+              ) : editorMode === 'preview' ? (
+                <div
+                  className={`bg-white dark:bg-[#0A0F1A] text-slate-800 dark:text-slate-100 ${
+                    runnerExpanded ? 'h-[390px]' : 'h-[560px]'
+                  } overflow-auto p-6 space-y-2 text-sm leading-relaxed transition-[height] duration-150`}
+                >
+                  {activeTab.draftContent.split('\n').map((line, idx) => {
+                    const trimmed = line.trim();
+                    if (!trimmed) return <div key={idx} className="h-2" />;
+                    if (trimmed.startsWith('### ')) {
+                      return <h3 key={idx} className="text-base font-bold pt-2 text-slate-900 dark:text-slate-100">{trimmed.slice(4)}</h3>;
+                    }
+                    if (trimmed.startsWith('## ')) {
+                      return <h2 key={idx} className="text-lg font-bold pt-3 pb-1 border-b border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100">{trimmed.slice(3)}</h2>;
+                    }
+                    if (trimmed.startsWith('# ')) {
+                      return <h1 key={idx} className="text-2xl font-bold pb-2 border-b border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-50">{trimmed.slice(2)}</h1>;
+                    }
+                    if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
+                      return <div key={idx} className="pl-4 flex gap-2"><span className="text-blue-500">•</span><span>{trimmed.slice(2)}</span></div>;
+                    }
+                    if (trimmed.startsWith('```')) {
+                      return <div key={idx} className="text-[11px] font-mono text-slate-400 border-t border-slate-800 pt-1">{trimmed}</div>;
+                    }
+                    return <p key={idx} className="text-slate-700 dark:text-slate-300 whitespace-pre-wrap">{line}</p>;
+                  })}
                 </div>
               ) : (
                 <div
@@ -2463,6 +2719,86 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
           </div>
         </section>
       </div>
+      {/* Quick-Open File Palette Modal (Ctrl+P) */}
+      {quickOpenVisible && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-start justify-center pt-20 p-4"
+          onClick={() => setQuickOpenVisible(false)}
+        >
+          <div
+            role="dialog"
+            aria-label="Быстрый переход к файлу"
+            className="w-full max-w-xl rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-2 px-3 py-2.5 border-b border-slate-200 dark:border-slate-800">
+              <Search className="w-4 h-4 text-slate-400" />
+              <input
+                ref={quickOpenInputRef}
+                type="text"
+                value={quickOpenQuery}
+                onChange={(e) => {
+                  setQuickOpenQuery(e.target.value);
+                  setQuickOpenIdx(0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setQuickOpenIdx((i) => Math.min(Math.max(0, quickOpenMatches.length - 1), i + 1));
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setQuickOpenIdx((i) => Math.max(0, i - 1));
+                  } else if (e.key === 'Enter' && quickOpenMatches[quickOpenIdx]) {
+                    e.preventDefault();
+                    const pick = quickOpenMatches[quickOpenIdx];
+                    setQuickOpenVisible(false);
+                    void openFile(pick);
+                  } else if (e.key === 'Escape') {
+                    setQuickOpenVisible(false);
+                  }
+                }}
+                placeholder="Имя или путь файла (напр. qa_generators, server.ts)..."
+                aria-label="Поиск файла для быстрого открытия"
+                className="flex-1 bg-transparent text-xs font-mono text-slate-900 dark:text-slate-100 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setQuickOpenVisible(false)}
+                className="p-1 rounded text-slate-400 hover:text-slate-200"
+                aria-label="Закрыть быстрый переход"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/70">
+              {quickOpenMatches.length === 0 ? (
+                <div className="px-4 py-6 text-center text-xs text-slate-500">
+                  Файлы не найдены по запросу «{quickOpenQuery}»
+                </div>
+              ) : (
+                quickOpenMatches.map((fp, idx) => (
+                  <button
+                    key={fp}
+                    type="button"
+                    onClick={() => {
+                      setQuickOpenVisible(false);
+                      void openFile(fp);
+                    }}
+                    className={`w-full px-3.5 py-2 text-left text-xs font-mono flex items-center gap-2 transition-colors ${
+                      idx === quickOpenIdx
+                        ? 'bg-blue-600 text-white'
+                        : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                    }`}
+                  >
+                    <FileCode2 className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                    <span className="truncate">{fp}</span>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

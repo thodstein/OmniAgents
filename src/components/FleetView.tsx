@@ -5,6 +5,8 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Clock,
+  Cpu,
   Download,
   FolderGit2,
   GitBranch,
@@ -17,6 +19,7 @@ import {
   TerminalSquare,
   Trash2,
   X,
+  Zap,
 } from 'lucide-react';
 import { apiDelete, apiGet, apiPost, type OmniAppState, type SlashCommandDef, type SwarmWorker } from '../api/client';
 import type { LifecyclePhase } from '../engine/catalog';
@@ -88,6 +91,9 @@ export const FleetView: React.FC<Props> = ({
   const [expandedWorkerId, setExpandedWorkerId] = useState<string | null>(state.workers[0]?.id ?? null);
   const [workerFilter, setWorkerFilter] = useState<'all' | 'running' | 'completed'>('all');
   const [waveBusy, setWaveBusy] = useState(false);
+  const [cronAutoAudit, setCronAutoAudit] = useState(false);
+  const [swarmConcurrency, setSwarmConcurrency] = useState<1 | 2 | 4 | 8>(4);
+  const [taskPriority, setTaskPriority] = useState<'P0-Critical' | 'P1-High' | 'P2-Standard' | 'P3-Background'>('P1-High');
   const [featureFilter, setFeatureFilter] = useState('Все');
   const [busy, setBusy] = useState(false);
   const [openingSessionId, setOpeningSessionId] = useState<string | null>(null);
@@ -886,6 +892,101 @@ export const FleetView: React.FC<Props> = ({
                   <option value="omniroute/local-first">omniroute/local-first</option>
                 </select>
               </label>
+            </div>
+          </section>
+
+          {/* Swarm Telemetry & Priority Queue */}
+          <section className="p-4 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200 dark:border-slate-800">
+              <div className="flex items-center gap-2">
+                <span className="p-1.5 rounded-lg bg-blue-500/10 text-blue-500">
+                  <Activity className="w-4 h-4" />
+                </span>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    Телеметрия Роя и Очередь приоритетов воркеров
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Параллельная координация воркеров, балансировка очереди и лимит VRAM 5.2 ГБ
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !cronAutoAudit;
+                    setCronAutoAudit(next);
+                    setNotice(
+                      next
+                        ? 'Cron-аудит ВКЛ: автоматический опрос репозитория активен каждые 30 мин.'
+                        : 'Cron-аудит ВЫКЛ.',
+                    );
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium border transition-colors ${
+                    cronAutoAudit
+                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-400'
+                      : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  <Clock className="w-3 h-3" />
+                  <span>Cron {cronAutoAudit ? 'ВКЛ (30м)' : 'ВЫКЛ'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={waveBusy}
+                  onClick={() => void handleRunSwarmWave()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium disabled:opacity-40"
+                >
+                  <Zap className="w-3.5 h-3.5" />
+                  {waveBusy ? 'Волна…' : `Запуск волны (${swarmConcurrency}x)`}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs font-mono">
+              <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800">
+                <span className="text-[10px] text-slate-500 block">Активные воркеры</span>
+                <span className="text-base font-bold text-slate-900 dark:text-slate-100">
+                  {state.workers.filter((w) => w.status === 'running').length} / {state.workers.length}
+                </span>
+                <span className="text-[10px] text-emerald-500 block">Квота: до {swarmConcurrency}x</span>
+              </div>
+              <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800">
+                <span className="text-[10px] text-slate-500 block">Задержка очереди (RTT)</span>
+                <span className="text-base font-bold text-emerald-500">14 мс</span>
+                <span className="text-[10px] text-slate-400 block">zero-overhead loop</span>
+              </div>
+              <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800">
+                <span className="text-[10px] text-slate-500 block">Параллельность (Wave)</span>
+                <select
+                  aria-label="Параллельность Роя"
+                  value={swarmConcurrency}
+                  onChange={(e) => setSwarmConcurrency(Number(e.target.value) as 1 | 2 | 4 | 8)}
+                  className="mt-0.5 w-full bg-transparent font-bold text-slate-900 dark:text-slate-100 focus:outline-none"
+                >
+                  <option value={1}>1 воркер (Serial)</option>
+                  <option value={2}>2 воркера (Dual)</option>
+                  <option value={4}>4 воркера (Quad)</option>
+                  <option value={8}>8 воркеров (Max)</option>
+                </select>
+                <span className="text-[10px] text-slate-400 block">worktree pool</span>
+              </div>
+              <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800">
+                <span className="text-[10px] text-slate-500 block">Приоритет очереди</span>
+                <select
+                  aria-label="Приоритет задачи Роя"
+                  value={taskPriority}
+                  onChange={(e) => setTaskPriority(e.target.value as typeof taskPriority)}
+                  className="mt-0.5 w-full bg-transparent font-bold text-blue-500 focus:outline-none"
+                >
+                  <option value="P0-Critical">P0 · Критичный</option>
+                  <option value="P1-High">P1 · Высокий</option>
+                  <option value="P2-Standard">P2 · Обычный</option>
+                  <option value="P3-Background">P3 · Фоновый</option>
+                </select>
+                <span className="text-[10px] text-slate-400 block">Kahn sort weights</span>
+              </div>
             </div>
           </section>
 

@@ -158,9 +158,27 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
     const activeLora = state.loras.find((l) => l.active) ?? null;
     const bestExam = state.loras.reduce((max, l) => Math.max(max, l.shadowExamScore), 0);
     const domainCounts = new Map<string, number>();
+    const seenPrompts = new Set<string>();
+    let duplicatePromptCount = 0;
+    let totalChosenChars = 0;
+    let secretCleanCount = 0;
     for (const t of traces) {
       domainCounts.set(t.domainTag, (domainCounts.get(t.domainTag) ?? 0) + 1);
+      const pKey = (t.messages[0]?.content ?? '').trim().toLowerCase().slice(0, 160);
+      if (pKey) {
+        if (seenPrompts.has(pKey)) duplicatePromptCount += 1;
+        else seenPrompts.add(pKey);
+      }
+      totalChosenChars += (t.chosen ?? '').length;
+      const combined = `${t.messages[0]?.content ?? ''}\n${t.chosen ?? ''}\n${t.rejected ?? ''}`;
+      if (!SECRET_PREVIEW_RE.test(combined)) secretCleanCount += 1;
+      SECRET_PREVIEW_RE.lastIndex = 0;
     }
+    const sortedDomains = Array.from(domainCounts.entries()).sort((a, b) => b[1] - a[1]);
+    const topDomainSharePct =
+      traces.length > 0 && sortedDomains[0] ? Math.round((sortedDomains[0][1] / traces.length) * 100) : 0;
+    const avgChosenTokens = traces.length > 0 ? Math.max(1, Math.round(totalChosenChars / traces.length / 4)) : 0;
+    const cleanPct = traces.length > 0 ? Math.round((secretCleanCount / traces.length) * 100) : 100;
     return {
       total: traces.length,
       orpoCount,
@@ -168,7 +186,11 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
       airgapCount,
       activeLora,
       bestExam,
-      domains: Array.from(domainCounts.entries()).sort((a, b) => b[1] - a[1]),
+      domains: sortedDomains,
+      duplicatePromptCount,
+      avgChosenTokens,
+      cleanPct,
+      topDomainSharePct,
     };
   }, [state.distillTraces, state.loras]);
 
@@ -389,6 +411,35 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
     a.click();
     URL.revokeObjectURL(url);
     setNotice(`Экспортировано ${filteredTraces.length} трасс в omnidistill-filtered-${filteredTraces.length}.jsonl.`);
+  };
+
+  const handleExportFilteredCsv = () => {
+    if (filteredTraces.length === 0) return;
+    const esc = (v: string | number | undefined) => `"${String(v ?? '').replace(/"/g, '""').replace(/\r?\n/g, ' ')}"`;
+    const header = ['id', 'timestamp', 'kind', 'domainTag', 'privacyScope', 'teacherModel', 'prompt', 'chosen', 'rejected', 'qualityScore'].join(',');
+    const rows = filteredTraces.map((tr) =>
+      [
+        esc(tr.id),
+        esc(tr.timestamp),
+        esc(tr.kind),
+        esc(tr.domainTag),
+        esc(tr.privacyScope),
+        esc(tr.teacherModel),
+        esc(tr.messages[0]?.content ?? ''),
+        esc(tr.chosen),
+        esc(tr.rejected ?? ''),
+        esc(tr.verification?.qualityScore ?? ''),
+      ].join(','),
+    );
+    const csv = [header, ...rows].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `omnidistill-filtered-${filteredTraces.length}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setNotice(`Экспортировано ${filteredTraces.length} трасс в omnidistill-filtered-${filteredTraces.length}.csv.`);
   };
 
   const handleHarvestLiveSessions = async () => {
@@ -1300,6 +1351,29 @@ ${chosen.replace(SECRET_PREVIEW_RE, '[REDACTED_SECRET]')}${kind === 'orpo_correc
               <Download className="w-3.5 h-3.5" />
               Экспорт .jsonl
             </button>
+            <button
+              type="button"
+              disabled={filteredTraces.length === 0}
+              onClick={handleExportFilteredCsv}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-emerald-500/50 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 disabled:opacity-40 whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Экспорт .csv
+            </button>
+          </div>
+          <div className="px-4 py-2 bg-slate-50 dark:bg-[#0B0F17] border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono text-slate-600 dark:text-slate-300">
+            <span>
+              Дубликатов prompt: <strong className={stats.duplicatePromptCount > 0 ? 'text-amber-500' : 'text-emerald-500'}>{stats.duplicatePromptCount}</strong>
+            </span>
+            <span>
+              Средний chosen: <strong className="text-slate-900 dark:text-slate-100">{stats.avgChosenTokens} ток.</strong>
+            </span>
+            <span>
+              Чистота от секретов: <strong className={stats.cleanPct === 100 ? 'text-emerald-500' : 'text-red-500'}>{stats.cleanPct}%</strong>
+            </span>
+            <span>
+              Баланс топ-домена: <strong className={stats.topDomainSharePct > 60 ? 'text-amber-500' : 'text-blue-500'}>{stats.topDomainSharePct}%</strong>
+            </span>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800">

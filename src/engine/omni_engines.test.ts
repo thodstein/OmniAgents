@@ -4030,4 +4030,443 @@ test('Engine 57: OmniDoctor Diagnostics, Safe Auto-Repair, and Full System Backu
   }
 });
 
+test('Engine 58: IDE replaceWorkspaceText dry-run, regex, case-sensitive replace & CAS BLAKE3 backup/restore', async () => {
+  const ide = await import('./ide_workbench');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-replace-test-'));
+  try {
+    const srcDir = path.join(tmpDir, 'src');
+    fs.mkdirSync(srcDir, { recursive: true });
+    const fileA = path.join(srcDir, 'a.ts');
+    const fileB = path.join(srcDir, 'b.ts');
+    fs.writeFileSync(fileA, 'export const fooBar = 1;\nexport const FOOBAR = 2;\n', 'utf8');
+    fs.writeFileSync(fileB, 'import { fooBar } from "./a";\nexport const x = fooBar;\n', 'utf8');
+
+    // 1. Dry-run leaves files untouched
+    const dry = ide.replaceWorkspaceText(tmpDir, 'fooBar', 'bazQux', {
+      subDir: 'src',
+      caseSensitive: true,
+      dryRun: true,
+    });
+    assert.equal(dry.dryRun, true);
+    assert.equal(dry.filesChanged.length, 2);
+    assert.equal(dry.replacementsCount, 3);
+    assert.equal(dry.backupsCreated.length, 0);
+    assert.ok(fs.readFileSync(fileA, 'utf8').includes('fooBar'));
+
+    // 2. Real case-sensitive replace creates CAS backups and preserves FOOBAR
+    const real = ide.replaceWorkspaceText(tmpDir, 'fooBar', 'bazQux', {
+      subDir: 'src',
+      caseSensitive: true,
+      dryRun: false,
+    });
+    assert.equal(real.dryRun, false);
+    assert.equal(real.filesChanged.length, 2);
+    assert.equal(real.replacementsCount, 3);
+    assert.equal(real.backupsCreated.length, 2);
+    const updatedA = fs.readFileSync(fileA, 'utf8');
+    assert.ok(updatedA.includes('export const bazQux = 1;'));
+    assert.ok(updatedA.includes('export const FOOBAR = 2;'));
+    assert.ok(fs.readFileSync(fileB, 'utf8').includes('bazQux'));
+
+    // 3. Regex replace test
+    const rx = ide.replaceWorkspaceText(tmpDir, 'export const (bazQux)', 'export const renamed_$1', {
+      subDir: 'src',
+      isRegex: true,
+      caseSensitive: true,
+    });
+    assert.equal(rx.replacementsCount, 1);
+    assert.ok(fs.readFileSync(fileA, 'utf8').includes('export const renamed_bazQux = 1;'));
+
+    // 4. Restore from CAS backup returns original content
+    const restoreRes = ide.restoreIdeBackup(tmpDir, real.backupsCreated[0]);
+    assert.ok(restoreRes.path.endsWith('.ts'));
+    assert.ok(
+      fs.readFileSync(fileA, 'utf8').includes('fooBar') || fs.readFileSync(fileB, 'utf8').includes('fooBar'),
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Test 59: Real QA test generator (TS/Rust AST symbols), V8 hrtime micro-benchmarks & Jaccard consensus synthesis', async () => {
+  const qa = await import('./qa_generators');
+
+  // 1. TS test generation across strategies extracts real exported symbols
+  const tsSource = `
+export function computeHash(input: string): string { return input; }
+export function validateToken(tok: string): boolean { return tok.length > 0; }
+const internalHelper = () => 42;
+`;
+  const tsFuzz = qa.generateRealUnitTestsFromSource('src/engine/sample.ts', tsSource, 'ts', 'fuzz');
+  assert.equal(tsFuzz.suggestedTestPath, 'src/engine/sample.generated.test.ts');
+  assert.ok(tsFuzz.exportedSymbols.some((s) => s.name === 'computeHash'));
+  assert.ok(tsFuzz.exportedSymbols.some((s) => s.name === 'validateToken'));
+  assert.ok(!tsFuzz.exportedSymbols.some((s) => s.name === 'internalHelper'));
+  assert.ok(tsFuzz.code.includes("import * as mod from './sample';"));
+  assert.ok(tsFuzz.code.includes('computeHash'));
+  assert.equal(tsFuzz.blake3.length, 64);
+
+  const tsConc = qa.generateRealUnitTestsFromSource('src/engine/sample.ts', tsSource, 'ts', 'concurrency');
+  assert.ok(tsConc.code.includes('Promise.all'));
+
+  // 2. Rust test generation
+  const rsSource = `
+pub fn verify_digest(buf: &[u8]) -> bool { !buf.is_empty() }
+`;
+  const rsBoundary = qa.generateRealUnitTestsFromSource('crates/demo/src/lib.rs', rsSource, 'rs', 'null_boundary');
+  assert.equal(rsBoundary.lang, 'rs');
+  assert.ok(rsBoundary.suggestedTestPath.endsWith('lib_generated_test.rs'));
+  assert.ok(rsBoundary.code.includes('#[cfg(test)]'));
+  assert.ok(rsBoundary.code.includes('verify_digest'));
+
+  // 3. Real V8 hrtime micro-benchmark across pairs
+  assert.equal(qa.BENCHMARK_PAIRS.length, 5);
+  const benchHash = qa.runRealAlgorithmBenchmark('blake3_vs_sha256', 1000);
+  assert.equal(benchHash.iterations, 1000);
+  assert.ok(benchHash.opsPerSecA > 0 && benchHash.opsPerSecB > 0);
+  assert.ok(benchHash.meanNsA > 0 && benchHash.meanNsB > 0);
+  assert.ok(benchHash.speedup >= 1);
+  assert.ok(benchHash.winner === 'A' || benchHash.winner === 'B');
+
+  const benchLookup = qa.runRealAlgorithmBenchmark('map_vs_object_lookup', 1000);
+  assert.equal(benchLookup.pairId, 'map_vs_object_lookup');
+  assert.ok(benchLookup.opsPerSecA > 0 && benchLookup.opsPerSecB > 0);
+
+  // 4. Jaccard consensus comparison
+  const consensus = qa.computeConsensusComparison({
+    prompt: 'Check blake3 integrity and bounds',
+    coderA: 'claude_code',
+    coderB: 'antigravity',
+    proposalA: 'if (input.length === 0) throw new Error("empty"); return blake3Hex(input);',
+    proposalB: 'const clean = input.trim(); if (!clean) return ""; return blake3Hex(clean);',
+    matchedFiles: ['src/engine/core_engine.ts'],
+    mode: 'workspace_static_analysis',
+  });
+  assert.ok(consensus.agreementScore >= 35 && consensus.agreementScore <= 99);
+  assert.ok(consensus.sharedKeywords.includes('blake3hex'));
+  assert.equal(consensus.blake3.length, 64);
+  assert.ok(consensus.synthesizedPatch.includes('claude_code + antigravity'));
+  assert.deepEqual(consensus.matchedFiles, ['src/engine/core_engine.ts']);
+});
+
+test('Test 60: Release changelog generator (git log grouping + BLAKE3) & strict Orchestrator DAG JSON import validation', async () => {
+  const rc = await import('./release_changelog');
+
+  const rawLog = [
+    'abc1234|2027-01-02|Alice|feat(ide): add Ctrl+P quick-open palette',
+    'def5678|2027-01-02|Bob|fix(qa): pass typescript language tag to AST extractor',
+    '9998887|2027-01-01|Alice|test: add Test 59 for qa_generators',
+    '1112223|2027-01-01|Charlie|docs: update changelog guide',
+  ].join('\n');
+
+  const commits = rc.parseGitLogLines(rawLog);
+  assert.equal(commits.length, 4);
+  assert.equal(commits[0].category, 'feat');
+  assert.equal(commits[0].scope, 'ide');
+  assert.equal(commits[1].category, 'fix');
+  assert.equal(commits[2].category, 'test');
+  assert.equal(commits[3].category, 'docs');
+
+  const notes = rc.buildReleaseNotesMarkdown({
+    version: 'v8.2.0',
+    branch: 'main',
+    dirtyFilesCount: 2,
+    commits,
+  });
+  assert.equal(notes.totalCommits, 4);
+  assert.equal(notes.groups.feat.length, 1);
+  assert.equal(notes.groups.fix.length, 1);
+  assert.equal(notes.blake3.length, 64);
+  assert.ok(notes.markdown.includes('# OmniAgents OS v8.2.0'));
+  assert.ok(notes.markdown.includes('**ide**: add Ctrl+P quick-open palette'));
+
+  // Valid OrchestrationDAG JSON
+  const validDag = rc.validateImportedDagJson(
+    JSON.stringify({
+      dagId: 'dag-test-1',
+      userPrompt: 'Run security check',
+      nodes: [{ id: 'n1', tool: { id: 'omni-dcg', name: 'DCG Guard' } }],
+    }),
+  );
+  assert.equal(validDag.ok, true);
+  if (validDag.ok) {
+    assert.equal(validDag.nodeCount, 1);
+    assert.equal(validDag.title, 'Run security check');
+  }
+
+  // Invalid payloads rejected clearly
+  assert.equal(rc.validateImportedDagJson('{not json').ok, false);
+  assert.equal(rc.validateImportedDagJson('{"nodes": []}').ok, false);
+  assert.equal(rc.validateImportedDagJson('{"nodes": [{"id": "n1"}]}').ok, false);
+});
+
+test('Test 61: Agent Power Suite (templates, cross-session search, analytics, response comparator, guardrails, TODO extractor)', async () => {
+  const apf = await import('./agent_power_features');
+
+  // 1. Template variables extraction & rendering
+  const vars = apf.extractTemplateVariables('Check {{file}} for {{issue}} and {{file}} again');
+  assert.deepEqual(vars, ['file', 'issue']);
+  const rendered = apf.renderTemplateWithVars('Audit {{file}} ({{issue}} / {{missing}})', {
+    file: 'server.ts',
+    issue: 'traversal',
+  });
+  assert.equal(rendered, 'Audit server.ts (traversal / {{missing}})');
+
+  const sampleSessions: Parameters<typeof apf.computeAgentAnalytics>[0] = [
+    {
+      id: 's1',
+      title: 'Security Audit',
+      coder: 'claude_code',
+      archived: false,
+      pinned: true,
+      contextTokensUsed: 5000,
+      attachedFiles: ['src/a.ts', 'src/shared.ts'],
+      pinnedSkills: ['security'],
+      pinnedMcps: ['fs'],
+      messages: [
+        { id: 'm1', role: 'user', content: 'Audit traversal bug in api' },
+        { id: 'm2', role: 'agent', content: 'Line one shared\nFix path validation\nCheck blake3 hash' },
+      ],
+      todos: [
+        { id: 't1', title: 'Add traversal test', status: 'done' },
+        { id: 't2', title: 'Run lint', status: 'pending' },
+      ],
+      diffProposals: [
+        { id: 'd1', title: 'Patch path check', filePath: 'src/a.ts', status: 'applied' },
+        { id: 'd2', title: 'Old patch', filePath: 'src/b.ts', status: 'rejected' },
+        { id: 'd3', title: 'New pending patch', filePath: 'src/c.ts', status: 'pending' },
+      ],
+    },
+    {
+      id: 's2',
+      title: 'Archived Cleanup',
+      coder: 'antigravity',
+      archived: true,
+      pinned: false,
+      attachedFiles: ['src/shared.ts'],
+      pinnedSkills: ['security', 'qa'],
+      pinnedMcps: [],
+      messages: [
+        { id: 'm3', role: 'user', content: 'Clean up traversal helper' },
+        { id: 'm4', role: 'agent', content: 'Line one shared\nCheck blake3 hash\nAdded unit test' },
+      ],
+      todos: [{ id: 't3', title: 'Verify build', status: 'completed' }],
+      diffProposals: [],
+    },
+  ];
+
+  // 2. Cross-session search (role + archived filters + todo/diff hits)
+  const hitsAll = apf.searchAcrossAgentSessions(sampleSessions, 'traversal', {
+    role: 'all',
+    includeArchived: true,
+  });
+  assert.equal(hitsAll.length, 3); // m1, t1, m3
+  assert.ok(hitsAll.some((h) => h.kind === 'todo' && h.itemId === 't1'));
+  const hitsNoArch = apf.searchAcrossAgentSessions(sampleSessions, 'traversal', {
+    role: 'user',
+    includeArchived: false,
+  });
+  assert.equal(hitsNoArch.length, 1);
+  assert.equal(hitsNoArch[0].itemId, 'm1');
+  const diffHits = apf.searchAcrossAgentSessions(sampleSessions, 'src/c.ts');
+  assert.equal(diffHits.length, 1);
+  assert.equal(diffHits[0].kind, 'diff');
+
+  // 3. Analytics aggregation
+  const analytics = apf.computeAgentAnalytics(sampleSessions);
+  assert.equal(analytics.totalSessions, 2);
+  assert.equal(analytics.activeSessions, 1);
+  assert.equal(analytics.archivedSessions, 1);
+  assert.equal(analytics.pinnedSessions, 1);
+  assert.equal(analytics.totalMessages, 4);
+  assert.equal(analytics.diffAcceptRatePct, 50); // 1 applied / (1 applied + 1 rejected)
+  assert.equal(analytics.todoCompletionPct, 67); // 2 done / 3 total
+  assert.equal(analytics.byCoder.length, 2);
+  assert.equal(analytics.topSkills[0].id, 'security');
+  assert.equal(analytics.topSkills[0].count, 2);
+
+  // 4. Side-by-side response comparator
+  const cmp = apf.compareSessionResponses(sampleSessions[0], sampleSessions[1]);
+  assert.ok(cmp.jaccardSimilarityPct > 20 && cmp.jaccardSimilarityPct < 100);
+  assert.equal(cmp.commonLinesCount, 2);
+  assert.equal(cmp.onlyInALinesCount, 1);
+  assert.equal(cmp.onlyInBLinesCount, 1);
+  assert.deepEqual(cmp.sharedFiles, ['src/shared.ts']);
+  assert.equal(cmp.blake3.length, 64);
+
+  // 5. Session guardrails evaluation (ok / warn / triggered)
+  const okEval = apf.evaluateSessionGuardrails(sampleSessions[0], {
+    maxMessages: 20,
+    maxContextTokens: 20_000,
+    maxPendingDiffs: 5,
+    warnThresholdPct: 75,
+  });
+  assert.equal(okEval.overall, 'ok');
+  const warnEval = apf.evaluateSessionGuardrails(sampleSessions[0], {
+    maxMessages: 20,
+    maxContextTokens: 6000,
+    maxPendingDiffs: 5,
+    warnThresholdPct: 75,
+  });
+  assert.equal(warnEval.overall, 'warn');
+  const trigEval = apf.evaluateSessionGuardrails(sampleSessions[0], {
+    maxMessages: 20,
+    maxContextTokens: 20_000,
+    maxPendingDiffs: 1,
+    warnThresholdPct: 75,
+  });
+  assert.equal(trigEval.overall, 'triggered');
+
+  // 6. Action item extraction (checkbox, TODO, numbered, dedup)
+  const extracted = apf.extractActionItemsFromText([
+    '## План работ',
+    '- [ ] Добавить валидацию входного JSON',
+    'TODO: Проверить права доступа к файлу',
+    '1. Запустить регрессионный тест suite',
+    '- [ ] Добавить валидацию входного JSON',
+    'Обычное пояснительное предложение без действия.',
+  ].join('\n'));
+  assert.deepEqual(extracted, [
+    'Добавить валидацию входного JSON',
+    'Проверить права доступа к файлу',
+    'Запустить регрессионный тест suite',
+  ]);
+});
+
+test('Test 62: Frankenstein GitHub Prompt Importer (fabric/prompts.chat), Swarm Mode topologies & QA Verification Swarm (promptfoo)', async () => {
+  const fsMod = await import('./frankenstein_swarm');
+
+  // 1. Strict SSRF URL allowlist
+  assert.equal(
+    fsMod.isAllowedGitHubRawUrl('https://raw.githubusercontent.com/danielmiessler/fabric/main/data/patterns/review_code/system.md').ok,
+    true,
+  );
+  assert.equal(fsMod.isAllowedGitHubRawUrl('http://raw.githubusercontent.com/a/b/c/d.md').ok, false);
+  assert.equal(fsMod.isAllowedGitHubRawUrl('https://127.0.0.1/secret').ok, false);
+  assert.equal(fsMod.isAllowedGitHubRawUrl('https://raw.githubusercontent.com/a/b/../c/d.md').ok, false);
+
+  // 2. Secret redaction & variable normalization
+  const redacted = fsMod.redactPromptSecrets('Use key sk-1234567890abcdefghijklmnop safely');
+  assert.ok(redacted.includes('[REDACTED_API_KEY]'));
+  assert.equal(
+    fsMod.normalizePromptVariables('Interview for ${Position Name:Senior Dev} at ${Company}'),
+    'Interview for {{Position_Name}} at {{Company}}',
+  );
+
+  // 3. RFC-4180 CSV parser & prompts.chat importer
+  const csv = [
+    'act,prompt,for_devs,type,contributor',
+    '"Linux Terminal","Act as a Linux terminal, run ${Command:ls} safely",TRUE,TEXT,f',
+    '"Poet","Write a poem about clouds and rain in the evening",FALSE,TEXT,x',
+    '"Security Auditor","Audit code for ""SQL injection"" and OWASP risks in ${File:app.ts}",TRUE,TEXT,sec',
+  ].join('\n');
+  const parsedTpls = fsMod.parsePromptsChatCsvToTemplates(csv, { onlyDevs: true, limit: 10 });
+  assert.equal(parsedTpls.length, 2);
+  assert.ok(parsedTpls[0].variables.includes('Command'));
+  assert.equal(parsedTpls[1].category, 'security');
+  assert.ok(parsedTpls[1].body.includes('"SQL injection"'));
+
+  // 4. Fabric Markdown pattern parser
+  const fabricTpl = fsMod.parseFabricPatternMarkdown({
+    markdown: '# Code Review\nAnalyze bugs, edge cases, and security issues thoroughly.',
+    sourceUrl: 'https://raw.githubusercontent.com/danielmiessler/fabric/main/data/patterns/review_code/system.md',
+  });
+  assert.equal(fabricTpl.sourceRepo, 'danielmiessler/fabric');
+  assert.ok(fabricTpl.variables.includes('input'));
+  assert.equal(fabricTpl.category, 'review');
+
+  // 5. Swarm Mode execution across topologies
+  const run = fsMod.executeSwarmTopology({
+    runId: 'swm-test-1',
+    topology: 'parallel_hive',
+    objective: 'Check SSRF guard and template cache',
+    agents: [
+      { sessionId: 's1', coder: 'claude_code', title: 'Audit' },
+      { sessionId: 's2', coder: 'antigravity', title: 'Architect' },
+    ],
+    evidence: {
+      matchedFiles: ['src/engine/frankenstein_swarm.ts', 'server/remoteBridgeServer.ts'],
+      sampleSnippets: [{ file: 'src/engine/frankenstein_swarm.ts', excerpt: 'export function isAllowedGitHubRawUrl' }],
+      totalFilesScanned: 42,
+    },
+    maxHandoffs: 5,
+  });
+  assert.equal(run.steps.length, 5);
+  assert.equal(run.handoffCount, 4);
+  assert.ok(run.consensusScore >= 70 && run.consensusScore <= 99);
+  assert.equal(run.blake3.length, 64);
+  assert.equal(run.sharedContext.verdict, 'approved');
+
+  // 6. QA Verification Swarm (security scanner + promptfoo YAML + consensus verdict)
+  const findings = fsMod.scanSourceForSecurityFindings([
+    { rel: 'src/demo/bad.ts', content: 'const x = eval("1+1");\n// eval("comment ignored")' },
+    { rel: 'src/demo/bad.test.ts', content: 'eval("test ignored")' },
+  ]);
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].severity, 'high');
+
+  const qaReport = fsMod.buildSwarmQaReport({
+    runId: 'sqa-test-1',
+    targetBaseUrl: 'http://127.0.0.1:3000',
+    endpointProbes: [
+      { name: 'Status', path: '/api/remote/status', status: 200, ok: true, latencyMs: 12, assertSummary: 'OK' },
+      { name: 'Analytics', path: '/api/agents/analytics', status: 200, ok: true, latencyMs: 18, assertSummary: 'OK' },
+    ],
+    securityFindings: [],
+    filesScanned: 20,
+  });
+  assert.equal(qaReport.overallVerdict, 'PASS');
+  assert.equal(qaReport.scorePct, 100);
+  assert.equal(qaReport.agentVotes.length, 3);
+  assert.ok(qaReport.promptfooYaml.includes('providers:'));
+  assert.ok(qaReport.promptfooYaml.includes('/api/remote/status'));
+  assert.equal(qaReport.blake3.length, 64);
+
+  // 7. 4th Compiler Agent vote (tsc --noEmit FAIL -> overall FAIL)
+  const qaFailTsc = fsMod.buildSwarmQaReport({
+    runId: 'sqa-test-2',
+    targetBaseUrl: 'http://127.0.0.1:3000',
+    endpointProbes: [{ name: 'Status', path: '/api/remote/status', status: 200, ok: true, latencyMs: 5, assertSummary: 'OK' }],
+    securityFindings: [],
+    typecheck: { ran: true, ok: false, exitCode: 2, durationMs: 900, errorCount: 1, excerpt: 'error TS2304' },
+    filesScanned: 20,
+  });
+  assert.equal(qaFailTsc.overallVerdict, 'FAIL');
+  assert.equal(qaFailTsc.agentVotes.length, 4);
+  assert.equal(qaFailTsc.scorePct, 80);
+
+  // 8. Template JSON pack import & secret redaction
+  const packRes = fsMod.parseImportedTemplatePack(
+    JSON.stringify({
+      templates: [{ title: 'Imported Review', body: 'Check {{file}} without sk-1234567890abcdefghijklmnop', category: 'review', pinned: true }],
+    }),
+  );
+  assert.equal(packRes.ok, true);
+  if (packRes.ok) {
+    assert.equal(packRes.templates.length, 1);
+    assert.equal(packRes.templates[0].pinned, true);
+    assert.ok(packRes.templates[0].body.includes('[REDACTED_API_KEY]'));
+  }
+  assert.equal(fsMod.parseImportedTemplatePack('{bad json').ok, false);
+
+  // 9. Swarm, Search & Bookmarks Markdown exports
+  const swarmMd = fsMod.buildSwarmRunMarkdown(run);
+  assert.ok(swarmMd.includes('# Swarm Run swm-test-1'));
+  assert.ok(swarmMd.includes('Handoff →'));
+
+  const apf = await import('./agent_power_features');
+  assert.ok(
+    apf.buildBookmarksMarkdown([
+      {
+        id: 'b1', sessionId: 's1', sessionTitle: 'Demo', messageId: 'm1', role: 'agent', coder: 'antigravity',
+        snippet: 'Key insight', note: 'Keep this', tag: 'decision', createdAt: new Date().toISOString(),
+      },
+    ]).includes('> Заметка: Keep this'),
+  );
+  assert.ok(
+    apf.buildSearchHitsMarkdown('blake3', [
+      { sessionId: 's1', sessionTitle: 'Demo', coder: 'antigravity', archived: false, kind: 'message', itemId: 'm1', role: 'agent', snippet: 'blake3 ok' },
+    ]).includes('Результаты поиска: «blake3»'),
+  );
+});
 

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Camera,
   CheckCircle2,
+  Download,
   GitBranch,
   Home,
   Laptop,
@@ -15,6 +16,7 @@ import {
   ShieldCheck,
   Smartphone,
   Square,
+  Terminal,
   Trash2,
 } from 'lucide-react';
 import { apiDelete, apiGet, apiPost } from '../api/client';
@@ -58,6 +60,64 @@ export const EmulatorsHubView: React.FC<{ onRefreshAppState?: () => Promise<void
   const [analyzing, setAnalyzing] = useState(false);
   const [analysis, setAnalysis] = useState<GitHubAnalysisReport | null>(null);
   const [embedBusy, setEmbedBusy] = useState(false);
+
+  // Live System Logs & Logcat state
+  const [hwTier, setHwTier] = useState<'compact' | 'standard' | 'workstation'>('standard');
+  const [logFilter, setLogFilter] = useState<'all' | 'error' | 'warn' | 'info'>('all');
+  const [logSearch, setLogSearch] = useState('');
+  const [systemLogs, setSystemLogs] = useState<Array<{ level: 'info' | 'warn' | 'error'; tag: string; msg: string; time: string }>>([
+    { level: 'info', tag: 'Hypervisor', msg: 'Guest VM sandbox ready with DCG guard active', time: '12:00:01' },
+    { level: 'info', tag: 'Init', msg: 'Core runtime initialized (TinyDroid/Darling bridge)', time: '12:00:02' },
+    { level: 'warn', tag: 'Memory', msg: 'Heap pressure within 128 MB soft-boundary', time: '12:00:04' },
+    { level: 'info', tag: 'Bridge', msg: 'Virtual display compositor connected at 60 FPS', time: '12:00:05' },
+  ]);
+
+  const handleExportLogs = () => {
+    const lines = systemLogs.map((l) => `[${l.time}] [${l.level.toUpperCase()}] [${l.tag}] ${l.msg}`).join('\n');
+    const blob = new Blob([lines || '# empty log\n'], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `emulator-${selectedOs}-logs.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setStatusNotice(`Логи экспортированы: emulator-${selectedOs}-logs.txt`);
+  };
+
+  const handleExportScreenPng = () => {
+    if (!profile || !runtime) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = 640;
+    canvas.height = 400;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.fillStyle = '#090D16';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.strokeStyle = '#1E293B';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(18, 18, 604, 364);
+    ctx.fillStyle = '#38BDF8';
+    ctx.font = 'bold 20px monospace';
+    ctx.fillText(`OmniAgents Emulator · ${profile.codename}`, 36, 56);
+    ctx.fillStyle = '#94A3B8';
+    ctx.font = '13px monospace';
+    ctx.fillText(`OS: ${selectedOs.toUpperCase()}  |  Arch: ${profile.arch}  |  Status: ${runtime.status.toUpperCase()}`, 36, 84);
+    ctx.fillText(`Tier: ${hwTier.toUpperCase()}  |  Snapshots: ${runtime.snapshotCount}  |  Time: ${new Date().toISOString()}`, 36, 108);
+    ctx.fillStyle = '#10B981';
+    ctx.font = 'bold 14px monospace';
+    ctx.fillText('Last log lines:', 36, 152);
+    ctx.fillStyle = '#CBD5E1';
+    ctx.font = '12px monospace';
+    systemLogs.slice(0, 8).forEach((l, i) => {
+      ctx.fillText(`[${l.time}] ${l.tag}: ${l.msg}`.slice(0, 74), 36, 180 + i * 22);
+    });
+    const url = canvas.toDataURL('image/png');
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `emulator-${selectedOs}-frame.png`;
+    a.click();
+    setStatusNotice(`Скриншот экрана сохранён: emulator-${selectedOs}-frame.png`);
+  };
 
   const loadState = async () => {
     try {
@@ -111,8 +171,25 @@ export const EmulatorsHubView: React.FC<{ onRefreshAppState?: () => Promise<void
           : prev,
       );
       setStatusNotice(res.runtime.lastAction);
+      const nowStr = new Date().toLocaleTimeString('ru-RU', { hour12: false });
+      const nextLevel: 'info' | 'warn' | 'error' = res.blocked ? 'error' : action === 'stop' ? 'warn' : 'info';
+      setSystemLogs((prev) => [
+        {
+          level: nextLevel,
+          tag: selectedOs.toUpperCase(),
+          msg: res.blocked ? `DCG BLOCK: ${res.reason || res.runtime.lastAction}` : `${action}: ${res.runtime.lastAction}`,
+          time: nowStr,
+        },
+        ...prev,
+      ].slice(0, 60));
     } catch (err) {
-      setErrorMsg((err as Error).message);
+      const msg = (err as Error).message;
+      setErrorMsg(msg);
+      const nowStr = new Date().toLocaleTimeString('ru-RU', { hour12: false });
+      setSystemLogs((prev) => [
+        { level: 'error' as const, tag: selectedOs.toUpperCase(), msg: `${action} failed: ${msg}`, time: nowStr },
+        ...prev,
+      ].slice(0, 60));
     } finally {
       setActionBusy(false);
     }
@@ -384,6 +461,38 @@ export const EmulatorsHubView: React.FC<{ onRefreshAppState?: () => Promise<void
                 <Camera className="w-3.5 h-3.5" />
                 Снимок ({runtime.snapshotCount})
               </button>
+              <button
+                type="button"
+                onClick={handleExportScreenPng}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-emerald-500/40 text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10"
+              >
+                <Download className="w-3.5 h-3.5" />
+                PNG
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span className="text-slate-500 font-semibold uppercase tracking-wider">Аппаратный профиль</span>
+            <div className="inline-flex items-center gap-1 rounded-md bg-slate-100 dark:bg-[#0B0F17] p-0.5 border border-slate-200 dark:border-slate-800">
+              {([
+                { id: 'compact', label: 'Compact (0.7×)' },
+                { id: 'standard', label: 'Standard (1×)' },
+                { id: 'workstation', label: 'Workstation (2×)' },
+              ] as const).map((tier) => (
+                <button
+                  key={tier.id}
+                  type="button"
+                  onClick={() => setHwTier(tier.id)}
+                  className={`px-2 py-0.5 rounded font-mono transition-colors ${
+                    hwTier === tier.id
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {tier.label}
+                </button>
+              ))}
             </div>
           </div>
 
@@ -391,7 +500,7 @@ export const EmulatorsHubView: React.FC<{ onRefreshAppState?: () => Promise<void
             <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800">
               <div className="text-[10px] text-slate-500">Потребление ОЗУ</div>
               <div className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                {profile.footprintRamMb} МБ
+                {Math.round(profile.footprintRamMb * (hwTier === 'compact' ? 0.7 : hwTier === 'workstation' ? 2 : 1))} МБ
               </div>
             </div>
             <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800">
@@ -457,6 +566,86 @@ export const EmulatorsHubView: React.FC<{ onRefreshAppState?: () => Promise<void
                 Выполнить
               </button>
             </form>
+          </div>
+
+          {/* Live Logcat / Kernel dmesg Stream */}
+          <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                <Terminal className="w-3.5 h-3.5 text-blue-500" />
+                Логи ядра и Logcat ({profile.codename})
+              </span>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={logSearch}
+                  onChange={(e) => setLogSearch(e.target.value)}
+                  placeholder="Фильтр..."
+                  aria-label="Фильтр логов эмулятора"
+                  className="w-24 px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-[10px] font-mono text-slate-800 dark:text-slate-200 focus:outline-none focus:border-blue-500"
+                />
+                {(['all', 'info', 'warn', 'error'] as const).map((lvl) => (
+                  <button
+                    key={lvl}
+                    type="button"
+                    onClick={() => setLogFilter(lvl)}
+                    className={`px-2 py-0.5 rounded text-[10px] font-mono uppercase transition-colors ${
+                      logFilter === lvl
+                        ? 'bg-blue-600 text-white'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-200'
+                    }`}
+                  >
+                    {lvl}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={handleExportLogs}
+                  className="inline-flex items-center gap-0.5 text-[10px] text-emerald-500 hover:text-emerald-400 font-mono ml-1"
+                >
+                  <Download className="w-3 h-3" />
+                  TXT
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSystemLogs([])}
+                  className="text-[10px] text-slate-400 hover:text-slate-200 font-mono ml-1"
+                >
+                  Очистить
+                </button>
+              </div>
+            </div>
+
+            <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 font-mono text-[11px] max-h-36 overflow-y-auto space-y-1">
+              {systemLogs.length === 0 ? (
+                <div className="text-slate-600">Логи пусты. Запустите команду эмулятора.</div>
+              ) : (
+                systemLogs
+                  .filter(
+                    (l) =>
+                      (logFilter === 'all' || l.level === logFilter) &&
+                      (!logSearch.trim() ||
+                        `${l.tag} ${l.msg}`.toLowerCase().includes(logSearch.trim().toLowerCase())),
+                  )
+                  .map((l, i) => (
+                    <div key={i} className="flex items-start gap-2">
+                      <span className="text-slate-600 text-[10px]">{l.time}</span>
+                      <span
+                        className={`text-[10px] font-bold px-1 rounded ${
+                          l.level === 'error'
+                            ? 'bg-red-950 text-red-400'
+                            : l.level === 'warn'
+                              ? 'bg-amber-950 text-amber-400'
+                              : 'bg-blue-950 text-blue-400'
+                        }`}
+                      >
+                        [{l.tag}]
+                      </span>
+                      <span className="text-slate-300 break-words">{l.msg}</span>
+                    </div>
+                  ))
+              )}
+            </div>
           </div>
         </div>
       </div>

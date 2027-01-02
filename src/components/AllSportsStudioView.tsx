@@ -193,6 +193,27 @@ export const AllSportsStudioView: React.FC<Props> = ({
             <span>Движений <strong className="text-sky-600 dark:text-sky-400">1,928</strong></span>
             <span aria-hidden="true">·</span>
             <span>Исследований <strong className="text-amber-600 dark:text-amber-400">90</strong></span>
+            <button
+              type="button"
+              onClick={() => {
+                const csvContent = [
+                  'Movement,Joint,AngleDeg,CorrectionDeg,RiskLevel,Score',
+                  `"${currentMotion.motionRu}","Knee Valgus",${kneeValgusCorrection},${kneeValgusCorrection > 0 ? `+${kneeValgusCorrection}` : '0'},"${auditResult.score >= 85 ? 'Low' : 'High'}",${auditResult.score}`,
+                  `"${currentMotion.motionRu}","Torso Angle",${torsoAngleOffset},${torsoAngleOffset !== 0 ? torsoAngleOffset : 0},"${Math.abs(torsoAngleOffset) > 10 ? 'Moderate' : 'Low'}",${auditResult.score}`,
+                ].join('\n');
+                const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `biomechanics_${currentMotion.id}.csv`;
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827] text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-emerald-500"
+            >
+              <Download className="w-3.5 h-3.5 text-emerald-500" />
+              Экспорт CSV биомеханики
+            </button>
           </div>
         </div>
 

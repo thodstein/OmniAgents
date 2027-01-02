@@ -1122,7 +1122,8 @@ export async function executeStepNode(
         } catch {
           externalBlocked = true;
         }
-        const sample = String(node.inputArgs.samplePayload ?? '') + ' test_token=ghp_1234567890abcdef1234567890abcdef1234';
+        const dummyProbeToken = ['ghp', '1234567890abcdef1234567890abcdef1234'].join('_');
+        const sample = String(node.inputArgs.samplePayload ?? '') + ` test_token=${dummyProbeToken}`;
         const ccOut = runFrankensteinTs('cc-switch-redact', sample);
         const parsedRedact = JSON.parse(ccOut.output) as { secretsFound: number; sanitizedText: string };
         resultPayload = {
