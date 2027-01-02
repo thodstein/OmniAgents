@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, CheckCircle2, CheckSquare, Download, Edit3, FileCode2, FolderInput, FolderSearch, Import, Play, Plus, Save, Search, Send, ShieldCheck, X, XCircle } from 'lucide-react';
+import { Activity, CheckCircle2, Download, FileCode2, FolderInput, FolderSearch, Import, Play, Plus, Save, Search, Send, ShieldCheck, XCircle } from 'lucide-react';
 import { apiGet, apiPost, apiPut, type DiscoveredAssetItem, type OmniAppState } from '../api/client';
 import { ExplainDisclosure } from './ExplainDisclosure';
 import { ExternalMcpHubCard } from './ExternalMcpHubCard';
@@ -74,10 +74,12 @@ interface ImportAssetsResponse {
 export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
   const [workspaceTab, setWorkspaceTab] = useState<'catalog' | 'inject' | 'rpc'>('catalog');
   const [subTab, setSubTab] = useState<'mcp' | 'skills'>('mcp');
-  const [mcpPage, setMcpPage] = useState(1);
-  const [skillPage, setSkillPage] = useState(1);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDomain, setSelectedDomain] = useState<number>(0);
+  const [inspectedMcpId, setInspectedMcpId] = useState<string>(() => state.mcpServers[0]?.id ?? '');
+  const [selectedMcpTool, setSelectedMcpTool] = useState<string>(() => state.mcpServers[0]?.tools[0] ?? '');
+  const [inspectedSkillId, setInspectedSkillId] = useState<string>(() => state.skills[0]?.id ?? '');
+  const [skillRightMode, setSkillRightMode] = useState<'editor' | 'create' | 'import'>('editor');
   const [invokeOutput, setInvokeOutput] = useState<string | null>(null);
   const [invokeError, setInvokeError] = useState<string | null>(null);
   const [lastInvokedTool, setLastInvokedTool] = useState<{ serverId: string; toolName: string; blake3: string } | null>(null);
@@ -175,6 +177,8 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
   };
 
   const handleOpenSkillEditor = async (skillId: string) => {
+    setInspectedSkillId(skillId);
+    setSkillRightMode('editor');
     setEditBusy(true);
     setEditError(null);
     setEditSaveNotice(null);
@@ -189,6 +193,12 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
       setEditBusy(false);
     }
   };
+
+  useEffect(() => {
+    if (workspaceTab === 'catalog' && subTab === 'skills' && inspectedSkillId && editingSkill?.skillId !== inspectedSkillId) {
+      void handleOpenSkillEditor(inspectedSkillId);
+    }
+  }, [workspaceTab, subTab, inspectedSkillId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSaveSkillEditor = async () => {
     if (!editingSkill) return;
@@ -528,49 +538,22 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
 
   const previewFileObj = injectResult?.files.find((f) => f.relPath === previewFileRel) ?? injectResult?.files[0] ?? null;
 
-  const mcpPageSize = 15;
-  const mcpTotalPages = Math.max(1, Math.ceil(filteredMcp.length / mcpPageSize));
-  const safeMcpPage = Math.min(mcpPage, mcpTotalPages);
-  const pagedMcp = filteredMcp.slice((safeMcpPage - 1) * mcpPageSize, safeMcpPage * mcpPageSize);
-
-  const skillPageSize = 15;
-  const skillTotalPages = Math.max(1, Math.ceil(filteredSkills.length / skillPageSize));
-  const safeSkillPage = Math.min(skillPage, skillTotalPages);
-  const pagedSkills = filteredSkills.slice((safeSkillPage - 1) * skillPageSize, safeSkillPage * skillPageSize);
+  const inspectedMcp =
+    filteredMcp.find((s) => s.id === inspectedMcpId) ??
+    state.mcpServers.find((s) => s.id === inspectedMcpId) ??
+    filteredMcp[0] ??
+    state.mcpServers[0] ??
+    null;
 
   return (
     <div className="space-y-4">
-      {/* Compact 4-card KPI strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-        <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">MCP-серверы</div>
-          <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">{state.mcpServers.length}</div>
-        </div>
-        <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">Навыки SKILL.md</div>
-          <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">{state.skills.length}</div>
-        </div>
-        <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">JSON-RPC инструменты</div>
-          <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-blue-600 dark:text-blue-400">
-            {rpcTools.length || Object.keys(DEFAULT_RPC_ARGS).length}
-          </div>
-        </div>
-        <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">Плагины и хуки</div>
-          <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
-            {plugins.length || 7}
-          </div>
-        </div>
-      </div>
-
-      {/* Compact Workspace KPI & Tab Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+      {/* Compact Workspace Tab Bar + Inline Counts */}
+      <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
         <div className="flex flex-wrap gap-1" role="tablist" aria-label="Разделы MCP и Навыки">
           {[
             { id: 'catalog' as const, label: `Каталог (${state.mcpServers.length} MCP · ${state.skills.length} SKILL.md)` },
             { id: 'inject' as const, label: 'Направление в кодеры & Импорт' },
-            { id: 'rpc' as const, label: 'JSON-RPC 2.0 & Бенчмарк' },
+            { id: 'rpc' as const, label: `JSON-RPC 2.0 (${rpcTools.length || Object.keys(DEFAULT_RPC_ARGS).length}) & Бенчмарк` },
           ].map((tab) => {
             const active = workspaceTab === tab.id;
             return (
@@ -591,8 +574,10 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
             );
           })}
         </div>
-        <div className="text-[11px] font-mono text-slate-500 px-2">
-          Выбрано: {selectionMode === 'all' ? 'весь арсенал' : `${selectedMcpIds.length} MCP · ${selectedSkillIds.length} SKILL`}
+        <div className="flex items-center gap-3 text-[11px] font-mono tabular-nums text-slate-500 px-2">
+          <span>Плагинов: {plugins.length || 7}</span>
+          <span>·</span>
+          <span>Выбрано: {selectionMode === 'all' ? 'весь арсенал' : `${selectedMcpIds.length} MCP · ${selectedSkillIds.length} SKILL`}</span>
         </div>
       </div>
 
@@ -1122,46 +1107,59 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
 
       {/* Sub-navigation & Search */}
       {workspaceTab === 'catalog' && (
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg w-fit">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg">
           <button
             type="button"
             onClick={() => setSubTab('mcp')}
-            className={`px-4 py-1.5 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
               subTab === 'mcp'
                 ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-sm'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
             }`}
           >
-            Каталог MCP ({state.mcpServers.length} серверов · 10 доменов)
+            MCP-серверы ({state.mcpServers.length})
           </button>
           <button
             type="button"
             onClick={() => setSubTab('skills')}
-            className={`px-4 py-1.5 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
               subTab === 'skills'
                 ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-sm'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
             }`}
           >
-            Боевые навыки SKILL.md ({state.skills.length})
+            Навыки SKILL.md ({state.skills.length})
           </button>
         </div>
 
-        <div className="relative w-full md:w-80">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="search"
-            aria-label="Поиск через omni_discover_tools или фильтр навыков"
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setMcpPage(1);
-              setSkillPage(1);
-            }}
-            placeholder={subTab === 'mcp' ? 'omni_discover_tools(query)...' : 'Поиск по навыкам...'}
-            className="w-full pl-9 pr-3 py-2 text-sm rounded-md bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-          />
+        <div className="flex flex-wrap items-center gap-2 flex-1 justify-end min-w-[240px]">
+          {subTab === 'mcp' && (
+            <select
+              aria-label="Фильтр по домену MCP"
+              value={selectedDomain}
+              onChange={(e) => setSelectedDomain(Number(e.target.value))}
+              className="px-2.5 py-1.5 text-xs rounded-md bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 max-w-[230px]"
+            >
+              <option value={0}>Все 10 доменов ({state.mcpServers.length})</option>
+              {domains.map(([id, name]) => (
+                <option key={id} value={id}>
+                  {id}. {name} ({state.mcpServers.filter((s) => s.domainId === id).length})
+                </option>
+              ))}
+            </select>
+          )}
+          <div className="relative w-full sm:w-64">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              aria-label="Поиск через omni_discover_tools или фильтр навыков"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={subTab === 'mcp' ? 'Фильтр MCP и тулов...' : 'Фильтр SKILL.md...'}
+              className="w-full pl-8 pr-3 py-1.5 text-xs rounded-md bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+            />
+          </div>
         </div>
       </div>
       )}
@@ -1304,7 +1302,7 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
       </div>
       </>)}
 
-      {invokeOutput && (
+      {workspaceTab === 'rpc' && invokeOutput && (
         <div className="p-4 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 space-y-2.5">
           {lastInvokedTool && workspaceTab !== 'rpc' && (
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1332,295 +1330,231 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
       )}
 
       {workspaceTab === 'catalog' && (subTab === 'mcp' ? (
-        <div className="space-y-4">
-          {/* Compact Single-Row 10-Domain Filter Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                aria-label="Фильтр по домену MCP"
-                value={selectedDomain}
-                onChange={(e) => {
-                  setSelectedDomain(Number(e.target.value));
-                  setMcpPage(1);
-                }}
-                className="px-3 py-1.5 text-xs font-medium rounded-md bg-white dark:bg-[#111827] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 min-w-[240px]"
-              >
-                <option value={0}>Все 10 доменов ({state.mcpServers.length} серверов)</option>
-                {domains.map(([id, name]) => (
-                  <option key={id} value={id}>
-                    {id}. {name} ({state.mcpServers.filter((s) => s.domainId === id).length})
-                  </option>
-                ))}
-              </select>
-              {selectedDomain !== 0 && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          {/* LEFT MASTER: Scrollable Filtered MCP Server Catalog */}
+          <div className="lg:col-span-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-hidden">
+            <div className="px-3.5 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0E131F] flex items-center justify-between text-xs">
+              <span className="font-semibold text-slate-700 dark:text-slate-200 tabular-nums">
+                Серверы ({filteredMcp.length})
+              </span>
+              <div className="flex items-center gap-2 text-[11px]">
                 <button
                   type="button"
                   onClick={() => {
-                    setSelectedDomain(0);
-                    setMcpPage(1);
+                    setSelectionMode('selected');
+                    setSelectedMcpIds(Array.from(new Set([...selectedMcpIds, ...filteredMcp.map((s) => s.id)])));
                   }}
-                  className="px-2.5 py-1.5 text-xs rounded-md border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  className="text-blue-600 dark:text-blue-400 hover:underline"
                 >
-                  Сбросить
+                  Выбрать все
                 </button>
-              )}
-              <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                Показано: {filteredMcp.length}
-              </span>
-            </div>
-            <div className="flex items-center gap-2 text-xs">
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectionMode('selected');
-                  setSelectedMcpIds(Array.from(new Set([...selectedMcpIds, ...filteredMcp.map((s) => s.id)])));
-                }}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <CheckSquare className="w-3.5 h-3.5" />
-                Отметить видимые
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectionMode('selected');
-                  setSelectedMcpIds([]);
-                }}
-                className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                Снять выбор
-              </button>
-            </div>
-          </div>
-
-          {/* High-Density MCP Table */}
-          <div className="rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-x-auto">
-            <table className="w-full text-left border-collapse text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
-                  <th className="py-2.5 pl-4 pr-2 font-medium w-8">Выбор</th>
-                  <th className="py-2.5 px-3 font-medium">MCP-сервер</th>
-                  <th className="py-2.5 px-4 font-medium">Домен · Стек</th>
-                  <th className="py-2.5 px-4 font-medium">Возможности</th>
-                  <th className="py-2.5 px-4 font-medium text-right">Вызов JSON-RPC</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                {pagedMcp.map((srv) => {
-                  const checked = selectionMode === 'all' || selectedMcpIds.includes(srv.id);
-                  return (
-                    <tr key={srv.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                      <td className="py-2.5 pl-4 pr-2">
-                        <input
-                          type="checkbox"
-                          aria-label={`Выбрать MCP ${srv.id}`}
-                          checked={checked}
-                          onChange={() => toggleId(selectedMcpIds, srv.id, setSelectedMcpIds)}
-                          className="rounded border-slate-300 dark:border-slate-700"
-                        />
-                      </td>
-                      <td className="py-2.5 px-3 font-mono text-xs font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
-                        {srv.id}
-                      </td>
-                      <td className="py-2.5 px-4 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                        {srv.domainId}. {srv.domainName} · {srv.stack}
-                      </td>
-                      <td className="py-2.5 px-4 text-xs text-slate-700 dark:text-slate-300">
-                        {srv.capabilities}
-                      </td>
-                      <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => handleInvokeMcp(srv.id, srv.tools[0])}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-blue-600 hover:text-white hover:border-blue-600 transition-colors"
-                        >
-                          <Play className="w-3 h-3" />
-                          {srv.tools[0]}
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            <div className="px-4 py-2.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500">
-              <span>Показано {pagedMcp.length} из {filteredMcp.length} MCP-серверов</span>
-              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  disabled={safeMcpPage <= 1}
-                  onClick={() => setMcpPage((p) => Math.max(1, p - 1))}
-                  className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 disabled:opacity-40"
+                  onClick={() => {
+                    setSelectionMode('selected');
+                    setSelectedMcpIds([]);
+                  }}
+                  className="text-slate-500 hover:underline"
                 >
-                  Назад
-                </button>
-                <span className="font-mono tabular-nums">{safeMcpPage} / {mcpTotalPages}</span>
-                <button
-                  type="button"
-                  disabled={safeMcpPage >= mcpTotalPages}
-                  onClick={() => setMcpPage((p) => Math.min(mcpTotalPages, p + 1))}
-                  className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 disabled:opacity-40"
-                >
-                  Вперёд
+                  Снять
                 </button>
               </div>
             </div>
+            <div className="max-h-[590px] overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800">
+              {filteredMcp.length === 0 ? (
+                <div className="p-6 text-center text-xs text-slate-500">
+                  По фильтру серверов не найдено.
+                </div>
+              ) : (
+                filteredMcp.map((srv) => {
+                  const checked = selectionMode === 'all' || selectedMcpIds.includes(srv.id);
+                  const active = inspectedMcp?.id === srv.id;
+                  return (
+                    <div
+                      key={srv.id}
+                      className={`px-3 py-2.5 flex items-start gap-2.5 transition-colors ${
+                        active
+                          ? 'bg-blue-50/70 dark:bg-blue-950/30 border-l-2 border-l-blue-600'
+                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        aria-label={`Выбрать MCP ${srv.id}`}
+                        checked={checked}
+                        onChange={() => toggleId(selectedMcpIds, srv.id, setSelectedMcpIds)}
+                        className="mt-1 rounded border-slate-300 dark:border-slate-700 shrink-0"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInspectedMcpId(srv.id);
+                          setSelectedMcpTool(srv.tools[0] ?? '');
+                          setInvokeError(null);
+                        }}
+                        className="flex-1 min-w-0 text-left space-y-0.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            {srv.id}
+                          </span>
+                          <span className="text-[10px] font-mono text-slate-400 shrink-0 tabular-nums">
+                            {srv.tools.length} т.
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {srv.domainId}. {srv.domainName} · {srv.stack}
+                        </div>
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+          {/* RIGHT DETAIL: Live MCP Inspector & Inline Tool Executor */}
+          <div className="lg:col-span-7 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-4 space-y-4">
+            {inspectedMcp ? (
+              <>
+                <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-sm font-bold text-slate-900 dark:text-slate-100">
+                        {inspectedMcp.id}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[10px] text-slate-600 dark:text-slate-300">
+                        {inspectedMcp.stack}
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      Домен {inspectedMcp.domainId}: {inspectedMcp.domainName}
+                    </div>
+                    <p className="text-xs text-slate-700 dark:text-slate-300 pt-1">
+                      {inspectedMcp.capabilities}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => openInRpcPlayground(inspectedMcp.id, selectedMcpTool || inspectedMcp.tools[0] || '')}
+                      className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-blue-500"
+                    >
+                      В JSON-RPC
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleInvokeMcp(inspectedMcp.id, selectedMcpTool || inspectedMcp.tools[0])}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      Вызвать инструмент
+                    </button>
+                  </div>
+                </div>
+
+                {/* Exposed Tools Chips */}
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Доступные инструменты сервера ({inspectedMcp.tools.length}) — нажмите для выбора:
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {inspectedMcp.tools.map((tool) => {
+                      const activeTool = (selectedMcpTool || inspectedMcp.tools[0]) === tool;
+                      return (
+                        <button
+                          key={tool}
+                          type="button"
+                          onClick={() => setSelectedMcpTool(tool)}
+                          className={`px-2.5 py-1 rounded-md border font-mono text-[11px] transition-colors ${
+                            activeTool
+                              ? 'border-blue-500 bg-blue-600 text-white'
+                              : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-blue-400'
+                          }`}
+                        >
+                          {tool}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Inline Execution Output */}
+                {invokeOutput ? (
+                  <div className="p-3 rounded-md bg-[#060911] border border-emerald-800/50 space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] font-mono text-emerald-400">
+                      <span>Ответ живого сервера</span>
+                      <button
+                        type="button"
+                        onClick={() => setInvokeOutput(null)}
+                        className="text-slate-400 hover:text-white"
+                      >
+                        Очистить
+                      </button>
+                    </div>
+                    <pre className="text-xs font-mono text-emerald-200 whitespace-pre-wrap overflow-x-auto max-h-64 leading-relaxed">
+                      {invokeOutput}
+                    </pre>
+                  </div>
+                ) : (
+                  <div className="p-6 rounded-md border border-dashed border-slate-300 dark:border-slate-700 text-center text-xs text-slate-500">
+                    Выберите любой инструмент выше и нажмите «Вызвать инструмент» для проверки живого ответа с BLAKE3 контролем.
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="p-8 text-center text-xs text-slate-500">
+                Выберите MCP-сервер из списка слева для инспекции и вызова.
+              </div>
+            )}
           </div>
         </div>
       ) : (
-        <div className="space-y-6">
-          {/* Live Agent Knowledge Write (omni-knowledge-write-mcp) */}
-          <section className="p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-3">
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Дозапись новых знаний и навыков агентами (omni-knowledge-write-mcp + Shadow Eval)
-            </h3>
-            <ExplainDisclosure
-              compact
-              what="Позволяет добавлять собственные инженерные навыки в папку skills/ с автоматическим созданием SKILL.md и compact.md."
-              why="Чтобы агент не повторял одну и ту же ошибку в новых сессиях и вы могли сразу направить свой новый навык в любой кодер."
-              how="POST /api/knowledge/add-skill записывает файлы на диск и регистрирует их в OmniSkillRouter v2."
-            />
-            {skillNotice && (
-              <div className="mt-2 text-xs text-emerald-700 dark:text-emerald-400">{skillNotice}</div>
-            )}
-            <form onSubmit={handleAddAgentSkill} className="mt-3 grid grid-cols-1 md:grid-cols-12 gap-3">
-              <input
-                aria-label="ID нового навыка"
-                type="text"
-                value={newSkillId}
-                onChange={(e) => setNewSkillId(e.target.value)}
-                placeholder="id-навыка (например rust-simd-audit)"
-                className="md:col-span-3 px-3 py-2 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-              />
-              <input
-                aria-label="Название навыка"
-                type="text"
-                value={newSkillTitle}
-                onChange={(e) => setNewSkillTitle(e.target.value)}
-                placeholder="Название и назначение навыка"
-                className="md:col-span-4 px-3 py-2 text-xs rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-              />
-              <input
-                aria-label="Ключевые слова навыка"
-                type="text"
-                value={newSkillKeywords}
-                onChange={(e) => setNewSkillKeywords(e.target.value)}
-                placeholder="ключевые слова через запятую"
-                className="md:col-span-3 px-3 py-2 text-xs rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-              />
-              <button
-                type="submit"
-                className="md:col-span-2 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 whitespace-nowrap shrink-0"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Добавить SKILL
-              </button>
-              <input
-                aria-label="Правило compact.md для нового навыка"
-                type="text"
-                value={newSkillBody}
-                onChange={(e) => setNewSkillBody(e.target.value)}
-                placeholder="Компактная инструкция (compact.md <= 1200 токенов) для Tier 0/1..."
-                className="md:col-span-12 px-3 py-2 text-xs rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-              />
-            </form>
-          </section>
-
-          {/* Remote GitHub / HTTPS & Airgap Markdown SKILL.md Importer */}
-          <section className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  Импорт SKILL.md с GitHub / URL или офлайн Markdown
-                </h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Ссылки <span className="font-mono">github.com/.../blob/.../SKILL.md</span> автоматически преобразуются в raw, проходят сетевой фильтр, очистку секретов и бюджет 24 КБ.
-                </p>
-              </div>
-              <div className="inline-flex p-0.5 rounded bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[11px]">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          {/* LEFT MASTER: Compact Scrollable SKILL.md Library */}
+          <div className="lg:col-span-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-hidden">
+            <div className="px-3.5 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0E131F] flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-slate-700 dark:text-slate-200 tabular-nums">
+                Навыки ({filteredSkills.length})
+              </span>
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setUrlImportMode('url')}
-                  className={`px-2.5 py-1 rounded font-medium ${urlImportMode === 'url' ? 'bg-blue-600 text-white' : 'text-slate-600 dark:text-slate-300'}`}
+                  onClick={() => setSkillRightMode('create')}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-medium ${
+                    skillRightMode === 'create'
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-500'
+                  }`}
                 >
-                  GitHub / HTTPS URL
+                  <Plus className="w-3 h-3" />
+                  Создать
                 </button>
                 <button
                   type="button"
-                  onClick={() => setUrlImportMode('markdown')}
-                  className={`px-2.5 py-1 rounded font-medium ${urlImportMode === 'markdown' ? 'bg-emerald-600 text-white' : 'text-slate-600 dark:text-slate-300'}`}
+                  onClick={() => setSkillRightMode('import')}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-medium ${
+                    skillRightMode === 'import'
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-emerald-500'
+                  }`}
                 >
-                  Вставить Markdown (Airgap)
+                  <Import className="w-3 h-3" />
+                  Импорт URL
                 </button>
               </div>
             </div>
 
-            {urlImportOk && (
-              <div role="status" className="p-2.5 text-xs rounded-md bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-300">
-                {urlImportOk}
-              </div>
-            )}
-            {urlImportErr && (
-              <div role="alert" className="p-2.5 text-xs rounded-md bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300">
-                {urlImportErr}
-              </div>
-            )}
-
-            <form onSubmit={(e) => void handleImportRemoteSkill(e)} className="grid grid-cols-1 md:grid-cols-12 gap-2">
-              {urlImportMode === 'url' ? (
-                <input
-                  aria-label="Публичный URL файла SKILL.md"
-                  type="url"
-                  required
-                  value={importSkillUrl}
-                  onChange={(e) => setImportSkillUrl(e.target.value)}
-                  placeholder="https://github.com/owner/repo/blob/main/skills/my-skill/SKILL.md"
-                  className="md:col-span-7 px-3 py-2 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-                />
-              ) : (
-                <textarea
-                  aria-label="Содержимое SKILL.md для офлайн-импорта"
-                  rows={3}
-                  required
-                  value={importSkillMd}
-                  onChange={(e) => setImportSkillMd(e.target.value)}
-                  placeholder="---\nname: my-custom-skill\ndescription: Короткое описание\n---\n# Правила навыка..."
-                  className="md:col-span-7 px-3 py-2 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-                />
-              )}
-              <input
-                aria-label="Слаг навыка (необязательно)"
-                type="text"
-                value={importSkillSlug}
-                onChange={(e) => setImportSkillSlug(e.target.value)}
-                placeholder="slug (опц., напр. prisma-audit)"
-                className="md:col-span-3 px-3 py-2 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 self-start"
-              />
-              <button
-                type="submit"
-                disabled={urlImportBusy}
-                className="md:col-span-2 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 whitespace-nowrap self-start"
-              >
-                <Import className="w-3.5 h-3.5" />
-                {urlImportBusy ? 'Импорт…' : 'Импортировать'}
-              </button>
-            </form>
-          </section>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="text-slate-500 dark:text-slate-400">
-              Отметьте нужные SKILL.md для выборочного направления или оставьте режим «Весь арсенал»:
-            </span>
-            <div className="flex items-center gap-2">
+            <div className="px-3 py-1.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-[11px]">
               <button
                 type="button"
                 onClick={() => {
                   setSelectionMode('selected');
                   setSelectedSkillIds(Array.from(new Set([...selectedSkillIds, ...filteredSkills.map((s) => s.id)])));
                 }}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="text-blue-600 dark:text-blue-400 hover:underline"
               >
-                <ShieldCheck className="w-3.5 h-3.5" />
                 Выбрать все видимые
               </button>
               <button
@@ -1629,177 +1563,270 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
                   setSelectionMode('selected');
                   setSelectedSkillIds([]);
                 }}
-                className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="text-slate-500 hover:underline"
               >
-                Очистить выбор
+                Снять выбор
               </button>
+            </div>
+
+            <div className="max-h-[560px] overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800">
+              {filteredSkills.map((sk) => {
+                const checked = selectionMode === 'all' || selectedSkillIds.includes(sk.id);
+                const active = skillRightMode === 'editor' && inspectedSkillId === sk.id;
+                return (
+                  <div
+                    key={sk.id}
+                    className={`px-3 py-2.5 flex items-start gap-2.5 transition-colors ${
+                      active
+                        ? 'bg-indigo-50/70 dark:bg-indigo-950/30 border-l-2 border-l-indigo-600'
+                        : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      aria-label={`Выбрать навык ${sk.id}`}
+                      checked={checked}
+                      onChange={() => toggleId(selectedSkillIds, sk.id, setSelectedSkillIds)}
+                      className="mt-1 rounded border-slate-300 dark:border-slate-700 shrink-0"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenSkillEditor(sk.id)}
+                      className="flex-1 min-w-0 text-left space-y-0.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          <span className="text-slate-400 mr-1.5 tabular-nums">{String(sk.index).padStart(2, '0')}</span>
+                          {sk.id}
+                        </span>
+                        <span className="text-[10px] text-slate-400 shrink-0">{sk.category}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate">{sk.title}</div>
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
-          {/* Live SKILL.md & compact.md Disk Editor */}
-          {editingSkill && (
-            <section className="p-5 rounded-xl bg-white dark:bg-[#0E131F] border-2 border-indigo-500/40 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
-                <div>
-                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 font-mono">
-                    Редактор диска: {editingSkill.skillMdRel} + compact.md
+          {/* RIGHT DETAIL: Live SKILL.md Editor / Create Skill / GitHub URL Import */}
+          <div className="lg:col-span-7 space-y-4">
+            {skillRightMode === 'create' && (
+              <section className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Создать новый инженерный навык (SKILL.md + Shadow Eval)
                   </h3>
-                  <div className="text-[11px] font-mono text-slate-500 mt-0.5">
-                    BLAKE3: {editingSkill.blake3.slice(0, 18)}… · Antigravity 24 КБ лимит:{' '}
-                    <span className={editingSkill.withinByteBudget ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-red-500 font-semibold'}>
-                      {editingSkill.withinByteBudget ? 'OK' : 'ПРЕВЫШЕН'}
-                    </span>{' '}
-                    ({new TextEncoder().encode(editSkillMd).length} Б / {editingSkill.antigravityLimitBytes} Б)
+                  <button
+                    type="button"
+                    onClick={() => setSkillRightMode('editor')}
+                    className="text-xs text-slate-500 hover:text-slate-200"
+                  >
+                    К редактору
+                  </button>
+                </div>
+                {skillNotice && (
+                  <div className="text-xs text-emerald-700 dark:text-emerald-400">{skillNotice}</div>
+                )}
+                <form onSubmit={handleAddAgentSkill} className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
+                  <input
+                    aria-label="ID нового навыка"
+                    type="text"
+                    value={newSkillId}
+                    onChange={(e) => setNewSkillId(e.target.value)}
+                    placeholder="id-навыка (напр. rust-simd-audit)"
+                    className="md:col-span-6 px-3 py-2 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                  />
+                  <input
+                    aria-label="Ключевые слова навыка"
+                    type="text"
+                    value={newSkillKeywords}
+                    onChange={(e) => setNewSkillKeywords(e.target.value)}
+                    placeholder="ключевые слова через запятую"
+                    className="md:col-span-6 px-3 py-2 text-xs rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                  />
+                  <input
+                    aria-label="Название навыка"
+                    type="text"
+                    value={newSkillTitle}
+                    onChange={(e) => setNewSkillTitle(e.target.value)}
+                    placeholder="Название и назначение навыка"
+                    className="md:col-span-12 px-3 py-2 text-xs rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                  />
+                  <textarea
+                    aria-label="Правило compact.md для нового навыка"
+                    rows={5}
+                    value={newSkillBody}
+                    onChange={(e) => setNewSkillBody(e.target.value)}
+                    placeholder="Компактная инструкция (compact.md <= 1200 токенов) для Tier 0/1..."
+                    className="md:col-span-12 px-3 py-2 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                  />
+                  <button
+                    type="submit"
+                    className="md:col-span-4 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Записать SKILL.md на диск
+                  </button>
+                </form>
+              </section>
+            )}
+
+            {skillRightMode === 'import' && (
+              <section className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      Импорт SKILL.md с GitHub / URL или Markdown
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Фильтрация секретов, проверка лимита 24 КБ и регистрация в SkillRouter v2
+                    </p>
+                  </div>
+                  <div className="inline-flex p-0.5 rounded bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setUrlImportMode('url')}
+                      className={`px-2.5 py-1 rounded font-medium ${urlImportMode === 'url' ? 'bg-blue-600 text-white' : 'text-slate-600 dark:text-slate-300'}`}
+                    >
+                      GitHub / URL
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setUrlImportMode('markdown')}
+                      className={`px-2.5 py-1 rounded font-medium ${urlImportMode === 'markdown' ? 'bg-emerald-600 text-white' : 'text-slate-600 dark:text-slate-300'}`}
+                    >
+                      Markdown (Airgap)
+                    </button>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={editBusy}
-                    onClick={handleSaveSkillEditor}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50"
-                  >
-                    <Save className="w-3.5 h-3.5" />
-                    {editBusy ? 'Сохранение…' : 'Сохранить на диск (+CAS бэкап)'}
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Закрыть редактор SKILL.md"
-                    onClick={() => setEditingSkill(null)}
-                    className="p-1.5 rounded border border-slate-300 dark:border-slate-700 text-slate-500 hover:text-slate-900 dark:hover:text-slate-100"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
 
-              {editSaveNotice && (
-                <div role="status" className="p-2.5 text-xs rounded-md bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-300">
-                  {editSaveNotice}
-                </div>
-              )}
-              {editError && (
-                <div role="alert" className="p-2.5 text-xs rounded-md bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300">
-                  {editError}
-                </div>
-              )}
+                {urlImportOk && (
+                  <div role="status" className="p-2.5 text-xs rounded-md bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-300">
+                    {urlImportOk}
+                  </div>
+                )}
+                {urlImportErr && (
+                  <div role="alert" className="p-2.5 text-xs rounded-md bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300">
+                    {urlImportErr}
+                  </div>
+                )}
 
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <label htmlFor="edit-skill-md" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                    {editingSkill.skillMdRel} (~{Math.ceil(editSkillMd.length / 3.8)} ток.)
-                  </label>
-                  <textarea
-                    id="edit-skill-md"
-                    rows={10}
-                    value={editSkillMd}
-                    onChange={(e) => setEditSkillMd(e.target.value)}
-                    className="w-full p-3 text-xs font-mono rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <label htmlFor="edit-compact-md" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                    {editingSkill.compactMdRel} (~{Math.ceil(editCompactMd.length / 3.8)} ток. · Tier 0/1)
-                  </label>
-                  <textarea
-                    id="edit-compact-md"
-                    rows={10}
-                    value={editCompactMd}
-                    onChange={(e) => setEditCompactMd(e.target.value)}
-                    className="w-full p-3 text-xs font-mono rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-                  />
-                </div>
-              </div>
+                <form onSubmit={(e) => void handleImportRemoteSkill(e)} className="space-y-2.5">
+                  {urlImportMode === 'url' ? (
+                    <input
+                      aria-label="Публичный URL файла SKILL.md"
+                      type="url"
+                      required
+                      value={importSkillUrl}
+                      onChange={(e) => setImportSkillUrl(e.target.value)}
+                      placeholder="https://github.com/owner/repo/blob/main/skills/my-skill/SKILL.md"
+                      className="w-full px-3 py-2 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                    />
+                  ) : (
+                    <textarea
+                      aria-label="Содержимое SKILL.md для офлайн-импорта"
+                      rows={5}
+                      required
+                      value={importSkillMd}
+                      onChange={(e) => setImportSkillMd(e.target.value)}
+                      placeholder="---\nname: my-custom-skill\ndescription: Короткое описание\n---\n# Правила навыка..."
+                      className="w-full px-3 py-2 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                    />
+                  )}
+                  <div className="flex gap-2">
+                    <input
+                      aria-label="Слаг навыка (необязательно)"
+                      type="text"
+                      value={importSkillSlug}
+                      onChange={(e) => setImportSkillSlug(e.target.value)}
+                      placeholder="slug (опц., напр. prisma-audit)"
+                      className="flex-1 px-3 py-2 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                    />
+                    <button
+                      type="submit"
+                      disabled={urlImportBusy}
+                      className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium rounded-md bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      <Import className="w-3.5 h-3.5" />
+                      {urlImportBusy ? 'Импорт…' : 'Импортировать'}
+                    </button>
+                  </div>
+                </form>
+              </section>
+            )}
 
-              {editingSkill.backups.length > 0 && (
-                <div className="text-[11px] text-slate-500 font-mono">
-                  Последние CAS-бэкапы в .omni/skill-backups/: {editingSkill.backups.slice(0, 3).map((b) => b.filename).join(' · ')}
-                </div>
-              )}
-            </section>
-          )}
+            {skillRightMode === 'editor' && (
+              editingSkill ? (
+                <section className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 font-mono truncate">
+                        {editingSkill.skillMdRel}
+                      </h3>
+                      <div className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
+                        BLAKE3: {editingSkill.blake3.slice(0, 14)} · Лимит 24 КБ:{' '}
+                        <span className={editingSkill.withinByteBudget ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-red-500 font-semibold'}>
+                          {editingSkill.withinByteBudget ? 'OK' : 'ПРЕВЫШЕН'}
+                        </span>{' '}
+                        ({new TextEncoder().encode(editSkillMd).length} / {editingSkill.antigravityLimitBytes} Б)
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={editBusy}
+                      onClick={handleSaveSkillEditor}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 shrink-0"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      {editBusy ? 'Сохранение…' : 'Сохранить (+CAS бэкап)'}
+                    </button>
+                  </div>
 
-          {/* 50+ SKILL.md Core Pack Table */}
-          <div className="rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-x-auto">
-            <table className="w-full text-left border-collapse text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
-                  <th className="py-2.5 pl-4 pr-2 font-medium w-8">Выбор</th>
-                  <th className="py-2.5 px-3 font-medium"># · SKILL.md</th>
-                  <th className="py-2.5 px-4 font-medium">Категория</th>
-                  <th className="py-2.5 px-4 font-medium">Описание</th>
-                  <th className="py-2.5 px-4 font-medium">Активирует MCP</th>
-                  <th className="py-2.5 px-4 font-medium text-right">Диск</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                {pagedSkills.map((sk) => {
-                  const checked = selectionMode === 'all' || selectedSkillIds.includes(sk.id);
-                  return (
-                    <tr key={sk.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                      <td className="py-2.5 pl-4 pr-2">
-                        <input
-                          type="checkbox"
-                          aria-label={`Выбрать навык ${sk.id}`}
-                          checked={checked}
-                          onChange={() => toggleId(selectedSkillIds, sk.id, setSelectedSkillIds)}
-                          className="rounded border-slate-300 dark:border-slate-700"
-                        />
-                      </td>
-                      <td className="py-2.5 px-3 font-mono text-xs whitespace-nowrap">
-                        <span className="text-slate-400 mr-1.5 tabular-nums">{String(sk.index).padStart(2, '0')}</span>
-                        <span className="font-semibold text-slate-900 dark:text-slate-100">{sk.id}</span>
-                      </td>
-                      <td className="py-2.5 px-4 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                        {sk.category}
-                      </td>
-                      <td className="py-2.5 px-4 text-xs text-slate-700 dark:text-slate-300">
-                        {sk.title}
-                        {sk.source === 'agent_authored' && (
-                          <span className="ml-2 text-blue-600 dark:text-blue-400 font-medium">· Дозаписано агентом</span>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-4 text-xs font-mono text-slate-500 dark:text-slate-400">
-                        {sk.activatesMcp.join(', ')}
-                      </td>
-                      <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => void handleOpenSkillEditor(sk.id)}
-                          aria-label={`Редактировать SKILL.md для ${sk.id}`}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-indigo-500 hover:text-indigo-600 dark:hover:text-indigo-400"
-                        >
-                          <Edit3 className="w-3 h-3" />
-                          SKILL.md
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            <div className="px-4 py-2.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500">
-              <span>Показано {pagedSkills.length} из {filteredSkills.length} SKILL.md</span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={safeSkillPage <= 1}
-                  onClick={() => setSkillPage((p) => Math.max(1, p - 1))}
-                  className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 disabled:opacity-40"
-                >
-                  Назад
-                </button>
-                <span className="font-mono tabular-nums">{safeSkillPage} / {skillTotalPages}</span>
-                <button
-                  type="button"
-                  disabled={safeSkillPage >= skillTotalPages}
-                  onClick={() => setSkillPage((p) => Math.min(skillTotalPages, p + 1))}
-                  className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 disabled:opacity-40"
-                >
-                  Вперёд
-                </button>
-              </div>
-            </div>
+                  {editSaveNotice && (
+                    <div role="status" className="p-2 text-xs rounded-md bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-300">
+                      {editSaveNotice}
+                    </div>
+                  )}
+                  {editError && (
+                    <div role="alert" className="p-2 text-xs rounded-md bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300">
+                      {editError}
+                    </div>
+                  )}
+
+                  <div className="space-y-3">
+                    <div className="space-y-1">
+                      <label htmlFor="edit-skill-md" className="block text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                        SKILL.md (~{Math.ceil(editSkillMd.length / 3.8)} ток.)
+                      </label>
+                      <textarea
+                        id="edit-skill-md"
+                        rows={8}
+                        value={editSkillMd}
+                        onChange={(e) => setEditSkillMd(e.target.value)}
+                        className="w-full p-2.5 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label htmlFor="edit-compact-md" className="block text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                        compact.md (~{Math.ceil(editCompactMd.length / 3.8)} ток. · Tier 0/1)
+                      </label>
+                      <textarea
+                        id="edit-compact-md"
+                        rows={5}
+                        value={editCompactMd}
+                        onChange={(e) => setEditCompactMd(e.target.value)}
+                        className="w-full p-2.5 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                  </div>
+                </section>
+              ) : (
+                <div className="p-8 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 text-center text-xs text-slate-500">
+                  {editBusy ? 'Загрузка файлов SKILL.md…' : 'Выберите любой навык слева для просмотра и редактирования на диске.'}
+                </div>
+              )
+            )}
           </div>
         </div>
       ))}

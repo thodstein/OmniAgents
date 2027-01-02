@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowDown,
   Blocks,
   CheckCircle2,
+  ChevronDown,
   Copy,
   Download,
   Eye,
@@ -24,7 +24,6 @@ import {
   Zap,
 } from 'lucide-react';
 import { apiDelete, apiGet, apiPost, type OmniAppState } from '../api/client';
-import { ExplainDisclosure } from './ExplainDisclosure';
 import type {
   OrchestrationDAG,
   OrchestrationPhase,
@@ -119,6 +118,7 @@ export const AgentOrchestratorView: React.FC<Props> = ({
   const [auditLoading, setAuditLoading] = useState(false);
   const [dispatchingToAgent, setDispatchingToAgent] = useState(false);
   const [spawningSwarm, setSpawningSwarm] = useState(false);
+  const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -660,191 +660,290 @@ export const AgentOrchestratorView: React.FC<Props> = ({
   };
 
   return (
-    <div className="space-y-6">
-      {/* Header Banner */}
-      <div className="bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="p-1.5 rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
-                <Blocks className="w-5 h-5" />
-              </span>
-              <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
-                Автономный Оркестратор: Порядок выбора навыков, плагинов и инструментов
+    <div className="space-y-4">
+      {/* Compact Header & Controls */}
+      <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="p-1.5 rounded-md bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 shrink-0">
+              <Blocks className="w-4 h-4" />
+            </span>
+            <div className="min-w-0">
+              <h1 className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100">
+                Автономный Оркестратор DAG
               </h1>
+              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                5-фазный синтез графа (Kahn), матрица приоритетов и проверка отказов
+              </p>
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-3xl">
-              Живой синтез 5-фазного графа (Kahn Topological Sort), матрица приоритетов с настраиваемыми весами, журнал отклонённых кандидатов, тестирование отказов (Chaos Fallback) и реальное исполнение без заглушек.
-            </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={handleRunWorkspaceAutoSense}
-              disabled={autoSenseLoading}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/20 transition-colors whitespace-nowrap"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              {autoSenseLoading ? 'Сканирую...' : 'Авто-скан репо'}
-            </button>
-            <button
-              type="button"
-              onClick={handleRunZeroStubAudit}
-              disabled={auditLoading}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/20 transition-colors whitespace-nowrap"
-            >
-              <ShieldCheck className="w-3.5 h-3.5" />
-              {auditLoading ? 'Проверка...' : 'Zero-Stub'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowDirective((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors whitespace-nowrap"
-            >
-              <FileCode2 className="w-3.5 h-3.5" />
-              Директива
-            </button>
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            {/* Policy Profile Switch */}
+            <div className="inline-flex p-0.5 rounded-md bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+              {profiles.map((prof) => {
+                const active = prof.id === policyProfile;
+                return (
+                  <button
+                    key={prof.id}
+                    type="button"
+                    onClick={() => handleSelectProfile(prof.id)}
+                    className={`px-2 py-1 text-[11px] font-medium rounded transition-colors ${
+                      active
+                        ? 'bg-blue-600 text-white'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {prof.name.split(' ')[0]}
+                  </button>
+                );
+              })}
+            </div>
+
             {dag && (
-              <>
-                <button
-                  type="button"
-                  disabled={dispatchingToAgent || spawningSwarm}
-                  onClick={() => void handleDispatchDagToAgentSession()}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50 transition-colors whitespace-nowrap"
-                >
-                  <Play className="w-3.5 h-3.5" />
-                  {dispatchingToAgent ? 'Создание…' : 'В сессию агента'}
-                </button>
-                <button
-                  type="button"
-                  disabled={spawningSwarm || dispatchingToAgent}
-                  onClick={() => void handleDispatchDagAsSubagentSwarm()}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50 transition-colors whitespace-nowrap"
-                >
-                  <Network className="w-3.5 h-3.5" />
-                  {spawningSwarm ? 'Запуск роя…' : 'Рой субагентов'}
-                </button>
-              </>
-            )}
-            {onDispatchToFleet && dag && (
               <button
                 type="button"
-                onClick={() => onDispatchToFleet(dag.userPrompt)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300 hover:bg-blue-500/20 transition-colors whitespace-nowrap"
+                onClick={handleExecuteAll}
+                disabled={executingAll || executingStepIdx !== null}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-40 whitespace-nowrap"
               >
                 <Zap className="w-3.5 h-3.5" />
-                В задачу Роя
+                {executingAll ? 'Выполняю…' : 'Выполнить DAG'}
               </button>
             )}
-            {onOpenDiskInspector && (
+
+            <div className="relative">
               <button
                 type="button"
-                onClick={() => onOpenDiskInspector('.omni/orchestrator')}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+                onClick={() => setToolsMenuOpen((v) => !v)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-500 whitespace-nowrap"
               >
-                <Eye className="w-3.5 h-3.5" />
-                Файлы .omni
+                Действия
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
               </button>
-            )}
+              {toolsMenuOpen && (
+                <div
+                  onMouseLeave={() => setToolsMenuOpen(false)}
+                  className="absolute right-0 mt-1.5 w-60 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-700 shadow-xl py-1 z-30 text-xs"
+                >
+                  {dag && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={dispatchingToAgent || spawningSwarm}
+                        onClick={() => {
+                          setToolsMenuOpen(false);
+                          void handleDispatchDagToAgentSession();
+                        }}
+                        className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 text-emerald-600 dark:text-emerald-400 font-medium disabled:opacity-40"
+                      >
+                        <Play className="w-3.5 h-3.5" />
+                        {dispatchingToAgent ? 'Создание…' : 'Запустить в сессии агента'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={spawningSwarm || dispatchingToAgent}
+                        onClick={() => {
+                          setToolsMenuOpen(false);
+                          void handleDispatchDagAsSubagentSwarm();
+                        }}
+                        className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 text-blue-600 dark:text-blue-400 font-medium disabled:opacity-40"
+                      >
+                        <Network className="w-3.5 h-3.5" />
+                        {spawningSwarm ? 'Запуск роя…' : 'Запустить рой субагентов'}
+                      </button>
+                      {onDispatchToFleet && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setToolsMenuOpen(false);
+                            onDispatchToFleet(dag.userPrompt);
+                          }}
+                          className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
+                        >
+                          <Zap className="w-3.5 h-3.5 text-amber-500" />
+                          Отправить в задачу Роя
+                        </button>
+                      )}
+                      <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    disabled={autoSenseLoading}
+                    onClick={() => {
+                      setToolsMenuOpen(false);
+                      void handleRunWorkspaceAutoSense();
+                    }}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
+                    {autoSenseLoading ? 'Сканирую…' : 'Авто-скан репозитория'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={auditLoading}
+                    onClick={() => {
+                      setToolsMenuOpen(false);
+                      void handleRunZeroStubAudit();
+                    }}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
+                    {auditLoading ? 'Проверка…' : 'Сертификация Zero-Stub'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setToolsMenuOpen(false);
+                      setShowWeightsPanel((v) => !v);
+                    }}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
+                  >
+                    <Sliders className="w-3.5 h-3.5 text-slate-400" />
+                    Настройка весов приоритетов
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setToolsMenuOpen(false);
+                      setShowDirective((v) => !v);
+                    }}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
+                  >
+                    <FileCode2 className="w-3.5 h-3.5 text-slate-400" />
+                    Показать директиву кодера
+                  </button>
+                  {dag && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setToolsMenuOpen(false);
+                          void handlePromoteToDistill();
+                        }}
+                        className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
+                      >
+                        <Save className="w-3.5 h-3.5 text-slate-400" />
+                        Сохранить в OmniDistill
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setToolsMenuOpen(false);
+                          handleExportReport();
+                        }}
+                        className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
+                      >
+                        <Download className="w-3.5 h-3.5 text-slate-400" />
+                        Экспорт отчёта (Markdown)
+                      </button>
+                    </>
+                  )}
+                  {onOpenDiskInspector && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setToolsMenuOpen(false);
+                        onOpenDiskInspector('.omni/orchestrator');
+                      }}
+                      className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
+                    >
+                      <Eye className="w-3.5 h-3.5 text-slate-400" />
+                      Инспектор .omni/orchestrator
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
-        {autoSense && (
-          <div className="mt-4 p-4 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-indigo-500/30 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="font-semibold text-slate-900 dark:text-slate-100">
-                Живой авто-скан репозитория ({autoSense.workspaceName})
-              </div>
-              <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-slate-600 dark:text-slate-300">
-                <span>TS: {autoSense.counts.tsFiles}</span>
-                <span>·</span>
-                <span>Rust: {autoSense.counts.rustFiles}</span>
-                <span>·</span>
-                <span>SKILL.md: {autoSense.counts.skillDirs}</span>
-                <span>·</span>
-                <span>Patches: {autoSense.counts.patchFiles}</span>
-                <span>·</span>
-                <span>.omni: {autoSense.counts.omniArtifacts}</span>
-              </div>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-              {autoSense.suggestedTasks.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => {
-                    setPrompt(t.prompt);
-                    setSelectedCoder(t.coder);
-                    setPolicyProfile(t.profile);
-                    void handleGenerateDAG(t.prompt, t.coder, t.profile, weights);
-                  }}
-                  className="text-left p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E131F] hover:border-indigo-500 transition-colors space-y-1"
-                >
-                  <div className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">{t.title}</div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">{t.reason}</div>
-                </button>
+        {/* Preset + Prompt + Coder + Synthesize Bar */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-end pt-2 border-t border-slate-200 dark:border-slate-800">
+          <div className="lg:col-span-3 space-y-1">
+            <label htmlFor="orchestrator-preset" className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Сценарий ({presets.length})
+            </label>
+            <select
+              id="orchestrator-preset"
+              value={activeRecipeId}
+              onChange={(e) => {
+                const chosen = presets.find((p) => p.id === e.target.value);
+                if (chosen) handleSelectPreset(chosen);
+              }}
+              className="w-full px-2.5 py-1.5 text-xs rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100"
+            >
+              {presets.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.title}
+                </option>
               ))}
-            </div>
+            </select>
           </div>
-        )}
 
-        {notice && (
-          <div role="status" className="mt-3 p-3 text-xs rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-3">
-            <span>{notice}</span>
-            <button type="button" onClick={() => setNotice(null)} className="shrink-0 font-semibold hover:underline">
-              Закрыть
-            </button>
+          <div className="lg:col-span-5 space-y-1">
+            <label htmlFor="orchestrator-prompt" className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Задача для синтеза DAG
+            </label>
+            <input
+              id="orchestrator-prompt"
+              type="text"
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              placeholder="Опишите задачу..."
+              className="w-full px-2.5 py-1.5 text-xs rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100 font-mono"
+            />
           </div>
-        )}
-        {error && (
-          <div role="alert" className="mt-3 p-3 text-xs rounded-lg border border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300 flex items-center justify-between gap-3">
-            <span>{error}</span>
-            <button type="button" onClick={() => setError(null)} className="shrink-0 font-semibold hover:underline">
-              Закрыть
-            </button>
-          </div>
-        )}
-      </div>
 
-      {/* 10 Production Presets + 4 Policy Profiles */}
-      <div className="bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-slate-800 rounded-xl p-4 shadow-sm space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-            10 готовых сценариев оркестрации
-          </span>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {profiles.map((prof) => {
-              const active = prof.id === policyProfile;
-              return (
-                <button
-                  key={prof.id}
-                  type="button"
-                  onClick={() => handleSelectProfile(prof.id)}
-                  className={`px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors ${
-                    active
-                      ? 'bg-blue-600 text-white border-blue-600'
-                      : 'bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-blue-400'
-                  }`}
-                >
-                  {prof.name.split(' ')[0]}
-                </button>
-              );
-            })}
+          <div className="lg:col-span-2 space-y-1">
+            <label htmlFor="orchestrator-errsig" className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Сигнатура ошибки
+            </label>
+            <input
+              id="orchestrator-errsig"
+              type="text"
+              value={errorSignatureInput}
+              onChange={(e) => setErrorSignatureInput(e.target.value)}
+              placeholder="E0597, valgus..."
+              className="w-full px-2.5 py-1.5 text-xs rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100 font-mono"
+            />
+          </div>
+
+          <div className="lg:col-span-2 flex items-end gap-1.5">
+            <select
+              id="orchestrator-coder"
+              aria-label="Целевой кодер"
+              value={selectedCoder}
+              onChange={(e) => {
+                setSelectedCoder(e.target.value);
+                void handleGenerateDAG(prompt, e.target.value, policyProfile, weights);
+              }}
+              className="flex-1 min-w-0 px-2 py-1.5 text-xs rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100"
+            >
+              <option value="claude_code">Claude Code</option>
+              <option value="cursor">Cursor</option>
+              <option value="windsurf">Windsurf</option>
+              <option value="antigravity">Antigravity</option>
+              <option value="codex">Codex CLI</option>
+              <option value="opencode">OpenCode</option>
+              <option value="omnicoder">OmniCoder</option>
+            </select>
             <button
               type="button"
-              onClick={() => setShowWeightsPanel((v) => !v)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              onClick={() => handleGenerateDAG()}
+              disabled={loading}
+              className="px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 hover:bg-blue-700 text-white transition-colors flex items-center gap-1 shrink-0 disabled:opacity-40"
             >
-              <Sliders className="w-3 h-3" />
-              Веса
+              <Sparkles className="w-3.5 h-3.5" />
+              {loading ? '…' : 'Синтез'}
             </button>
           </div>
         </div>
 
         {/* Tunable Priority Weight Sliders */}
         {showWeightsPanel && (
-          <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+          <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
             {(
               [
                 ['semantic', 'Семантика', 0, 1],
@@ -857,7 +956,7 @@ export const AgentOrchestratorView: React.FC<Props> = ({
               <label key={key} className="space-y-1">
                 <div className="flex justify-between font-mono text-[11px]">
                   <span className="text-slate-600 dark:text-slate-300">{label}</span>
-                  <span className="font-semibold text-indigo-600 dark:text-indigo-400">{weights[key].toFixed(2)}</span>
+                  <span className="font-semibold text-indigo-600 dark:text-indigo-400 tabular-nums">{weights[key].toFixed(2)}</span>
                 </div>
                 <input
                   type="range"
@@ -877,211 +976,113 @@ export const AgentOrchestratorView: React.FC<Props> = ({
           </div>
         )}
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
-          {presets.map((p) => {
-            const active = p.id === activeRecipeId;
-            return (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => handleSelectPreset(p)}
-                className={`text-left p-2.5 rounded-lg border text-xs transition-colors ${
-                  active
-                    ? 'border-indigo-500 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 font-medium'
-                    : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/40 text-slate-600 dark:text-slate-400 hover:border-slate-300 dark:hover:border-slate-700'
-                }`}
-              >
-                <div className="font-semibold truncate">{p.title.split(':')[0]}</div>
-                <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">{p.category}</div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Prompt Input & Synthesize Bar */}
-      <div className="bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm space-y-4">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-          <div className="lg:col-span-6 space-y-1">
-            <label htmlFor="orchestrator-prompt" className="text-xs font-medium text-slate-600 dark:text-slate-400">
-              Задача для автономного выбора навыков, плагинов и MCP:
-            </label>
-            <input
-              id="orchestrator-prompt"
-              type="text"
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              placeholder="Опишите задачу (биомеханика 3D, безопасность, AST рефакторинг, STORM поиск...)"
-              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono"
-            />
-          </div>
-
-          <div className="lg:col-span-3 space-y-1">
-            <label htmlFor="orchestrator-errsig" className="text-xs font-medium text-slate-600 dark:text-slate-400">
-              Сигнатура ошибки (опционально):
-            </label>
-            <input
-              id="orchestrator-errsig"
-              type="text"
-              value={errorSignatureInput}
-              onChange={(e) => setErrorSignatureInput(e.target.value)}
-              placeholder="E0597, knee valgus, 429..."
-              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100 font-mono"
-            />
-          </div>
-
-          <div className="lg:col-span-3 flex items-end gap-2">
-            <div className="flex-1 space-y-1">
-              <label htmlFor="orchestrator-coder" className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                Кодер:
-              </label>
-              <select
-                id="orchestrator-coder"
-                value={selectedCoder}
-                onChange={(e) => {
-                  setSelectedCoder(e.target.value);
-                  void handleGenerateDAG(prompt, e.target.value, policyProfile, weights);
-                }}
-                className="w-full px-2.5 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100"
-              >
-                <option value="claude_code">Claude Code</option>
-                <option value="cursor">Cursor</option>
-                <option value="windsurf">Windsurf</option>
-                <option value="antigravity">Antigravity</option>
-                <option value="codex">Codex CLI</option>
-                <option value="opencode">OpenCode</option>
-                <option value="omnicoder">OmniCoder</option>
-              </select>
+        {autoSense && (
+          <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-indigo-500/30 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="font-semibold text-slate-900 dark:text-slate-100">
+                Живой авто-скан репозитория ({autoSense.workspaceName})
+              </div>
+              <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
+                <span>TS: {autoSense.counts.tsFiles}</span>
+                <span>·</span>
+                <span>Rust: {autoSense.counts.rustFiles}</span>
+                <span>·</span>
+                <span>SKILL.md: {autoSense.counts.skillDirs}</span>
+                <span>·</span>
+                <span>Patches: {autoSense.counts.patchFiles}</span>
+                <span>·</span>
+                <span>.omni: {autoSense.counts.omniArtifacts}</span>
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={() => handleGenerateDAG()}
-              disabled={loading}
-              className="px-4 py-2 text-sm font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white transition-colors flex items-center gap-1.5 shrink-0"
-            >
-              <Sparkles className="w-4 h-4" />
-              {loading ? '...' : 'Синтез'}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+              {autoSense.suggestedTasks.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => {
+                    setPrompt(t.prompt);
+                    setSelectedCoder(t.coder);
+                    setPolicyProfile(t.profile);
+                    void handleGenerateDAG(t.prompt, t.coder, t.profile, weights);
+                  }}
+                  className="text-left p-2.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E131F] hover:border-indigo-500 transition-colors space-y-0.5"
+                >
+                  <div className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">{t.title}</div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">{t.reason}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {notice && (
+          <div role="status" className="px-3 py-2 text-xs rounded-md border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-3">
+            <span>{notice}</span>
+            <button type="button" onClick={() => setNotice(null)} className="shrink-0 font-semibold hover:underline">
+              Закрыть
             </button>
           </div>
-        </div>
-
-        {/* Summary Metrics Strip */}
-        {dag && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-3 border-t border-slate-200 dark:border-slate-800 text-xs">
-            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800">
-              <span className="text-slate-400 block text-[11px]">Домен и фаза ЖЦ:</span>
-              <span className="font-semibold text-slate-800 dark:text-slate-200 truncate block mt-0.5">{dag.detectedDomain}</span>
-              <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono">
-                Фаза: {dag.detectedPhase} · Уверенность {dag.confidenceScore}%
-              </span>
-            </div>
-
-            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800">
-              <span className="text-slate-400 block text-[11px]">Топологический граф (Kahn):</span>
-              <span className="font-semibold text-slate-800 dark:text-slate-200 block mt-0.5">
-                {dag.nodes.length} шагов · {dag.routedSkillIds.length} навыков · {dag.activatedMcpIds.length} MCP
-              </span>
-              <span className="text-[10px] text-indigo-600 dark:text-indigo-400 font-mono">
-                {dag.cycleCheckPassed ? 'Циклы не обнаружены (DAG OK)' : 'Обнаружен цикл'}
-              </span>
-            </div>
-
-            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800">
-              <span className="text-slate-400 block text-[11px]">Экономия контекстного окна:</span>
-              <div className="flex items-center justify-between mt-0.5">
-                <span className="font-semibold text-emerald-600 dark:text-emerald-400">−{dag.estimatedTokenSavingsPct}% токенов</span>
-                <span className="text-[10px] text-slate-500 font-mono">{dag.totalEstimatedTokens.toLocaleString()} ток.</span>
-              </div>
-              <div className="w-full bg-slate-200 dark:bg-slate-700 h-1.5 rounded-full mt-1.5 overflow-hidden">
-                <div
-                  className="bg-emerald-500 h-full rounded-full"
-                  style={{ width: `${Math.min(100, dag.estimatedTokenSavingsPct)}%` }}
-                />
-              </div>
-            </div>
-
-            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800">
-              <span className="text-slate-400 block text-[11px]">Контроль целостности (BLAKE3 Merkle):</span>
-              <span className="font-mono text-[11px] font-semibold text-slate-800 dark:text-slate-200 truncate block mt-0.5">
-                {dag.merkleRootBlake3 ? `${dag.merkleRootBlake3.slice(0, 22)}...` : 'Ожидает запуска'}
-              </span>
-              <span className="text-[10px] text-slate-500 font-mono">
-                RTK: {dag.rtkClusteringEnabled ? 'ON' : 'OFF'} · Spill: {dag.spillToFileScheduled ? 'ON' : 'STANDBY'}
-              </span>
-            </div>
-          </div>
         )}
-
-        {/* Interactive Topological Phase Map */}
-        {dag && dag.nodes.length > 0 && (
-          <div className="pt-3 border-t border-slate-200 dark:border-slate-800">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 mb-2">
-              <div className="flex items-center gap-2">
-                <span className="font-semibold uppercase tracking-wider">Карта топологического потока (Фаза 0 → Фаза 4)</span>
-                <span className="font-mono text-slate-400">
-                  {streamingStepId ? `Идёт шаг: ${streamingStepId}` : 'Кликните узел для инспекции'}
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={handleExecuteNextStep}
-                  disabled={executingAll || executingStepIdx !== null}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-emerald-500 disabled:opacity-40"
-                >
-                  <Play className="w-3 h-3 text-emerald-500" />
-                  Следующий шаг
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExecuteAll}
-                  disabled={executingAll || executingStepIdx !== null}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-40"
-                >
-                  <Zap className="w-3 h-3" />
-                  {executingAll ? 'Выполнение…' : 'Выполнить весь DAG'}
-                </button>
-              </div>
-            </div>
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-              {dag.nodes.map((node, idx) => {
-                const isRunningNow = streamingStepId === node.id || executingStepIdx === node.sequence;
-                const active = inspectedNode?.id === node.id;
-                const statusColor = isRunningNow
-                  ? 'border-blue-500 bg-blue-500/15 text-blue-600 dark:text-blue-300 animate-pulse'
-                  : node.state === 'succeeded'
-                    ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                    : node.state === 'fallback_invoked'
-                      ? 'border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                      : node.state === 'failed'
-                        ? 'border-red-500/50 bg-red-500/10 text-red-700 dark:text-red-300'
-                        : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 text-slate-600 dark:text-slate-300';
-                return (
-                  <React.Fragment key={node.id}>
-                    <button
-                      type="button"
-                      onClick={() => setInspectedNodeId(node.id)}
-                      className={`px-2.5 py-1.5 rounded-lg border text-left shrink-0 transition-all ${statusColor} ${
-                        active ? 'ring-2 ring-indigo-500/60' : ''
-                      }`}
-                    >
-                      <div className="font-mono text-[10px] opacity-80">#{node.sequence} · {node.phase.replace('Phase', 'P').split('_')[0]}</div>
-                      <div className="text-[11px] font-semibold truncate max-w-[140px]">{node.tool.id}</div>
-                    </button>
-                    {idx < dag.nodes.length - 1 && (
-                      <span className="text-slate-400 font-mono text-xs shrink-0" aria-hidden="true">→</span>
-                    )}
-                  </React.Fragment>
-                );
-              })}
-            </div>
+        {error && (
+          <div role="alert" className="px-3 py-2 text-xs rounded-md border border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300 flex items-center justify-between gap-3">
+            <span>{error}</span>
+            <button type="button" onClick={() => setError(null)} className="shrink-0 font-semibold hover:underline">
+              Закрыть
+            </button>
           </div>
         )}
       </div>
+
+      {/* Compact 4-Metric Strip */}
+      {dag && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+          <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+            <span className="text-slate-500 dark:text-slate-400 block text-[11px]">Домен и фаза ЖЦ</span>
+            <span className="font-semibold text-slate-900 dark:text-slate-100 truncate block mt-0.5">{dag.detectedDomain}</span>
+            <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-mono tabular-nums">
+              {dag.detectedPhase} · {dag.confidenceScore}%
+            </span>
+          </div>
+
+          <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+            <span className="text-slate-500 dark:text-slate-400 block text-[11px]">Топология графа (Kahn)</span>
+            <span className="font-semibold text-slate-900 dark:text-slate-100 block mt-0.5 tabular-nums">
+              {dag.nodes.length} шагов · {dag.routedSkillIds.length} навыков · {dag.activatedMcpIds.length} MCP
+            </span>
+            <span className="text-[11px] text-indigo-600 dark:text-indigo-400 font-mono">
+              {dag.cycleCheckPassed ? 'Циклов нет (DAG OK)' : 'Обнаружен цикл'}
+            </span>
+          </div>
+
+          <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+            <span className="text-slate-500 dark:text-slate-400 block text-[11px]">Экономия контекста</span>
+            <div className="flex items-center justify-between mt-0.5 tabular-nums">
+              <span className="font-semibold text-emerald-600 dark:text-emerald-400">−{dag.estimatedTokenSavingsPct}% токенов</span>
+              <span className="text-[11px] text-slate-500 font-mono">{dag.totalEstimatedTokens.toLocaleString('ru-RU')} ток.</span>
+            </div>
+            <div className="w-full bg-slate-200 dark:bg-slate-800 h-1 rounded-full mt-1.5 overflow-hidden">
+              <div
+                className="bg-emerald-500 h-full rounded-full"
+                style={{ width: `${Math.min(100, dag.estimatedTokenSavingsPct)}%` }}
+              />
+            </div>
+          </div>
+
+          <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+            <span className="text-slate-500 dark:text-slate-400 block text-[11px]">Контроль BLAKE3 Merkle</span>
+            <span className="font-mono text-[11px] font-semibold text-slate-900 dark:text-slate-100 truncate block mt-0.5">
+              {dag.merkleRootBlake3 ? `${dag.merkleRootBlake3.slice(0, 20)}…` : 'Готов к запуску'}
+            </span>
+            <span className="text-[11px] text-slate-500 font-mono">
+              RTK: {dag.rtkClusteringEnabled ? 'ON' : 'OFF'} · Spill: {dag.spillToFileScheduled ? 'ON' : 'STANDBY'}
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Sub-Navigation: DAG Pipeline / Decision Log / Run History */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => setWorkspaceSubTab('dag')}
@@ -1118,81 +1119,58 @@ export const AgentOrchestratorView: React.FC<Props> = ({
           </button>
         </div>
 
-        {dag && (
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handlePromoteToDistill}
-              className="px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              В OmniDistill
-            </button>
-            <button
-              type="button"
-              onClick={handleExportReport}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              <Download className="w-3.5 h-3.5" />
-              Экспорт MD
-            </button>
-          </div>
+        {streamingStepId && (
+          <span className="text-xs font-mono text-blue-500 animate-pulse">
+            Выполняется шаг: {streamingStepId}
+          </span>
         )}
       </div>
 
-      {/* Sub-Tab 1: DAG Visualizer + Live Step Inspector */}
+      {/* Sub-Tab 1: Master-Detail DAG Pipeline + Live Step Inspector */}
       {workspaceSubTab === 'dag' && dag && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-7 space-y-4">
-            <div className="bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Layers className="w-4 h-4 text-indigo-500" />
-                  <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                    Порядок автоматического вызова (Фаза 0 → Фаза 4)
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          <div className="lg:col-span-5">
+            <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+              <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0E131F] flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Layers className="w-3.5 h-3.5 text-indigo-500" />
+                  <h2 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    Шаги пайплайна (Фаза 0 → 4)
                   </h2>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1">
                   <button
                     type="button"
                     onClick={() => setShowInjectForm((v) => !v)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-500"
                   >
-                    <Plus className="w-3.5 h-3.5" />
-                    Добавить шаг
+                    <Plus className="w-3 h-3" />
+                    Шаг
                   </button>
                   <button
                     type="button"
                     onClick={handleExecuteNextStep}
                     disabled={executingAll || executingStepIdx !== null}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-emerald-500 disabled:opacity-40"
                   >
-                    <Play className="w-3.5 h-3.5 text-emerald-500" />
-                    Шаг
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleExecuteAll}
-                    disabled={executingAll || executingStepIdx !== null}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white"
-                  >
-                    <Zap className="w-3.5 h-3.5" />
-                    {executingAll ? 'Выполнение...' : 'Запустить весь DAG'}
+                    <Play className="w-3 h-3 text-emerald-500" />
+                    След.
                   </button>
                   <button
                     type="button"
                     aria-label="Сбросить состояние DAG"
                     onClick={handleResetDAG}
-                    className="p-1.5 text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+                    className="p-1 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 rounded hover:bg-slate-100 dark:hover:bg-slate-800"
                   >
-                    <RotateCcw className="w-4 h-4" />
+                    <RotateCcw className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
 
               {/* Inline Inject Custom Skill/MCP Form */}
               {showInjectForm && (
-                <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
+                <div className="p-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                   <select
                     value={injectKind}
                     onChange={(e) => {
@@ -1202,8 +1180,8 @@ export const AgentOrchestratorView: React.FC<Props> = ({
                     }}
                     className="px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0B0F17]"
                   >
-                    <option value="skill">Навык SKILL.md (52)</option>
-                    <option value="mcp_tool">MCP Сервер (72)</option>
+                    <option value="skill">Навык SKILL.md ({state.skills.length})</option>
+                    <option value="mcp_tool">MCP Сервер ({state.mcpServers.length})</option>
                   </select>
                   <select
                     value={injectTargetId}
@@ -1242,98 +1220,84 @@ export const AgentOrchestratorView: React.FC<Props> = ({
                 </div>
               )}
 
-              {/* DAG Step Nodes */}
-              <div className="space-y-3">
-                {dag.nodes.map((node, idx) => {
+              {/* Compact Master Step List */}
+              <div className="divide-y divide-slate-200 dark:divide-slate-800 max-h-[600px] overflow-y-auto">
+                {dag.nodes.map((node) => {
                   const isInspected = node.id === inspectedNode?.id;
-                  const isRunning = executingStepIdx === node.sequence;
+                  const isRunning = streamingStepId === node.id || executingStepIdx === node.sequence;
                   const badge = getPhaseBadge(node.phase);
                   const isDisabled = node.enabled === false;
 
                   return (
-                    <div key={node.id}>
-                      <div
-                        className={`p-4 rounded-xl border transition-colors ${
-                          isDisabled ? 'opacity-55' : ''
-                        } ${
-                          isInspected
-                            ? 'border-indigo-500 bg-indigo-50/40 dark:bg-indigo-950/20'
-                            : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/30'
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-3">
-                          <button
-                            type="button"
-                            onClick={() => setInspectedNodeId(node.id)}
-                            className="flex-1 text-left space-y-1 min-w-0"
-                          >
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="w-5 h-5 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-xs font-mono font-bold text-slate-700 dark:text-slate-300">
-                                {node.sequence}
-                              </span>
-                              <span className={`text-[10px] font-semibold px-2 py-0.5 rounded border ${badge.cls}`}>
-                                {badge.label}
-                              </span>
-                              <span className="text-[10px] font-mono text-slate-400">{node.tool.kind}</span>
-                            </div>
-                            <div className="text-sm font-bold text-slate-900 dark:text-slate-100">{node.tool.name}</div>
-                            <div className="text-xs text-slate-500 dark:text-slate-400">{node.tool.summary}</div>
-                          </button>
-
-                          <div className="flex flex-col items-end gap-1.5 shrink-0">
-                            <span
-                              className={`text-xs font-semibold px-2 py-0.5 rounded border ${
-                                isRunning
-                                  ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30'
-                                  : node.state === 'succeeded'
-                                    ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
-                                    : node.state === 'fallback_invoked'
-                                      ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30'
-                                      : node.state === 'failed'
-                                        ? 'bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/30'
-                                        : 'bg-slate-100 dark:bg-slate-800 text-slate-500 border-slate-200 dark:border-slate-700'
-                              }`}
-                            >
-                              {isRunning
-                                ? 'Работает...'
-                                : node.state === 'succeeded'
-                                  ? `Успешно · ${node.durationMs ?? 0} мс`
-                                  : node.state === 'fallback_invoked'
-                                    ? 'Резервный путь'
-                                    : node.state === 'skipped'
-                                      ? 'Пропущен'
-                                      : node.state === 'failed'
-                                        ? 'Ошибка'
-                                        : 'В очереди'}
+                    <div
+                      key={node.id}
+                      className={`px-3.5 py-3 transition-colors ${isDisabled ? 'opacity-50' : ''} ${
+                        isInspected
+                          ? 'bg-blue-50/70 dark:bg-blue-950/30 border-l-2 border-l-blue-600'
+                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setInspectedNodeId(node.id)}
+                          className="flex-1 text-left space-y-1 min-w-0"
+                        >
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-[11px] font-bold text-slate-500 tabular-nums">
+                              #{node.sequence}
                             </span>
-                            <div className="flex items-center gap-2 text-[10px] font-mono text-slate-400">
-                              <span>Вес: {node.tool.priorityScore}/100</span>
-                              <button
-                                type="button"
-                                onClick={() => handleToggleNodeEnabled(node.id)}
-                                className="underline hover:text-slate-700 dark:hover:text-slate-200"
-                              >
-                                {isDisabled ? 'Включить' : 'Пропустить'}
-                              </button>
-                            </div>
+                            <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded border ${badge.cls}`}>
+                              {badge.label}
+                            </span>
+                            <span className="text-[10px] font-mono text-slate-400">{node.tool.kind}</span>
+                          </div>
+                          <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 leading-snug">
+                            {node.tool.name}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2">
+                            {node.tool.summary}
+                          </div>
+                        </button>
+
+                        <div className="flex flex-col items-end gap-1 shrink-0">
+                          <span
+                            className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border tabular-nums ${
+                              isRunning
+                                ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30 animate-pulse'
+                                : node.state === 'succeeded'
+                                  ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
+                                  : node.state === 'fallback_invoked'
+                                    ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30'
+                                    : node.state === 'failed'
+                                      ? 'bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/30'
+                                      : 'bg-slate-100 dark:bg-slate-800 text-slate-500 border-slate-200 dark:border-slate-700'
+                            }`}
+                          >
+                            {isRunning
+                              ? 'Работает…'
+                              : node.state === 'succeeded'
+                                ? `OK · ${node.durationMs ?? 0} мс`
+                                : node.state === 'fallback_invoked'
+                                  ? 'Резерв'
+                                  : node.state === 'skipped'
+                                    ? 'Пропущен'
+                                    : node.state === 'failed'
+                                      ? 'Ошибка'
+                                      : 'Очередь'}
+                          </span>
+                          <div className="flex items-center gap-2 text-[10px] font-mono text-slate-400 tabular-nums">
+                            <span>{node.tool.priorityScore}/100</span>
+                            <button
+                              type="button"
+                              onClick={() => handleToggleNodeEnabled(node.id)}
+                              className="hover:text-slate-700 dark:hover:text-slate-200 underline"
+                            >
+                              {isDisabled ? 'Вкл' : 'Выкл'}
+                            </button>
                           </div>
                         </div>
-
-                        <div className="mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-800/60">
-                          <ExplainDisclosure
-                            title="Обоснование выбора и приоритета"
-                            what={node.tool.summary}
-                            why={node.tool.explanation}
-                            compact
-                          />
-                        </div>
                       </div>
-
-                      {idx < dag.nodes.length - 1 && (
-                        <div className="flex justify-center my-1 text-slate-300 dark:text-slate-700">
-                          <ArrowDown className="w-4 h-4" />
-                        </div>
-                      )}
                     </div>
                   );
                 })}
@@ -1342,14 +1306,15 @@ export const AgentOrchestratorView: React.FC<Props> = ({
           </div>
 
           {/* Right Column: Live Step Inspector, Parameter Editor & Chaos Fallback */}
-          <div className="lg:col-span-5 space-y-4">
+          <div className="lg:col-span-7 space-y-4">
             {inspectedNode && (
-              <div className="bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm space-y-4">
+              <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg p-4 space-y-4">
                 <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
                   <div className="min-w-0">
-                    <span className="text-[10px] font-mono text-slate-400 uppercase">Инспектор шага #{inspectedNode.sequence}</span>
+                    <span className="text-[11px] font-mono text-slate-400">Инспектор шага #{inspectedNode.sequence}</span>
                     <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">{inspectedNode.tool.name}</h3>
                     <span className="text-[11px] font-mono text-slate-500">{inspectedNode.tool.id}</span>
+                    <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">{inspectedNode.tool.explanation}</p>
                   </div>
                   <div className="flex flex-col gap-1.5 shrink-0">
                     <button

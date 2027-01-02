@@ -3,6 +3,7 @@ import {
   Bot,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Code2,
   FileCode2,
   FileDiff,
@@ -36,6 +37,7 @@ import {
   extractIdeSymbols,
   extractTscDiagnosticLinks,
 } from '../utils/ideClientHelpers';
+import { tokenizeCodeLine } from '../utils/syntaxHighlight';
 
 export interface IdeTreeNode {
   name: string;
@@ -232,6 +234,9 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
   const [runnerCmd, setRunnerCmd] = useState('npm run lint');
   const [runnerBusy, setRunnerBusy] = useState(false);
   const [runnerLogs, setRunnerLogs] = useState<RunnerLogItem[]>([]);
+  const [runnerExpanded, setRunnerExpanded] = useState(false);
+  const [agentMenuOpen, setAgentMenuOpen] = useState(false);
+  const [cursorPos, setCursorPos] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
 
   // Git Branches & Worktrees
   const [showBranches, setShowBranches] = useState(false);
@@ -252,6 +257,7 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const gutterRef = useRef<HTMLDivElement | null>(null);
+  const highlightRef = useRef<HTMLDivElement | null>(null);
   const pendingJumpLineRef = useRef<number | null>(null);
 
   const loadTree = useCallback(async () => {
@@ -282,6 +288,7 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
     const safeLine = Math.max(1, Math.floor(lineNo));
     setEditorMode('code');
     setHighlightedLine(safeLine);
+    setCursorPos({ line: safeLine, col: 1 });
     window.requestAnimationFrame(() => {
       const ta = textareaRef.current;
       if (!ta) return;
@@ -297,6 +304,7 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
       const scrollY = Math.max(0, (safeLine - 5) * 24);
       ta.scrollTop = scrollY;
       if (gutterRef.current) gutterRef.current.scrollTop = scrollY;
+      if (highlightRef.current) highlightRef.current.scrollTop = scrollY;
     });
   }, []);
 
@@ -413,8 +421,19 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
     }
     if (editorMode === 'code' && gutterRef.current && textareaRef.current) {
       gutterRef.current.scrollTop = textareaRef.current.scrollTop;
+      if (highlightRef.current) {
+        highlightRef.current.scrollTop = textareaRef.current.scrollTop;
+        highlightRef.current.scrollLeft = textareaRef.current.scrollLeft;
+      }
     }
   }, [activeTab, editorMode, jumpToLine]);
+
+  const updateCursorMetrics = useCallback((ta: HTMLTextAreaElement) => {
+    const pos = ta.selectionStart ?? 0;
+    const before = ta.value.slice(0, pos);
+    const lines = before.split('\n');
+    setCursorPos({ line: lines.length, col: (lines[lines.length - 1]?.length ?? 0) + 1 });
+  }, []);
 
   const isDirty = activeTab ? activeTab.draftContent !== activeTab.savedContent : false;
 
@@ -769,6 +788,7 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
   };
 
   const handleRunTypecheck = async () => {
+    setRunnerExpanded(true);
     setTypecheckBusy(true);
     setTypecheckResult(null);
     try {
@@ -905,6 +925,7 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
   const handleRunCommand = async (overrideCmd?: string) => {
     const cmd = (overrideCmd ?? runnerCmd).trim();
     if (!cmd || runnerBusy) return;
+    setRunnerExpanded(true);
     setRunnerCmd(cmd);
     setRunnerBusy(true);
     try {
@@ -971,7 +992,7 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
               onClick={() =>
                 setExpandedDirs((prev) => ({ ...prev, [node.path]: !prev[node.path] }))
               }
-              style={{ paddingLeft: `${8 + depth * 12}px` }}
+              style={{ paddingLeft: `${8 + depth * 10}px` }}
               className="w-full py-1 pr-2 flex items-center gap-1.5 text-left text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/60"
             >
               {expanded ? (
@@ -995,8 +1016,8 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
       return (
         <div
           key={node.path}
-          style={{ paddingLeft: `${22 + depth * 12}px` }}
-          className={`group pr-1.5 flex items-center justify-between gap-1 text-xs font-mono transition-colors ${
+          style={{ paddingLeft: `${18 + depth * 10}px` }}
+          className={`group pr-1.5 flex items-center justify-between gap-1 text-[11.5px] font-mono transition-colors ${
             isSelected
               ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-medium'
               : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100'
@@ -1004,6 +1025,7 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
         >
           <button
             type="button"
+            title={node.path}
             onClick={() => void openFile(node.path)}
             className="flex-1 min-w-0 py-1 flex items-center gap-1.5 text-left"
           >
@@ -1012,7 +1034,7 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
           </button>
           <div className="flex items-center gap-1 shrink-0">
             {typeof node.bytes === 'number' && (
-              <span className="text-[10px] text-slate-400 tabular-nums">
+              <span className="text-[10px] text-slate-400 tabular-nums opacity-0 group-hover:opacity-100 transition-opacity">
                 {node.bytes >= 1024 ? `${(node.bytes / 1024).toFixed(1)}K` : `${node.bytes}B`}
               </span>
             )}
@@ -1031,67 +1053,104 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
       );
     });
 
-  const lineCount = activeTab ? activeTab.draftContent.split('\n').length : 0;
+  const codeLines = useMemo(
+    () => (activeTab ? activeTab.draftContent.split('\n') : []),
+    [activeTab],
+  );
+  const highlightedLines = useMemo(
+    () =>
+      activeTab
+        ? codeLines.map((line) => tokenizeCodeLine(line, activeTab.path || activeTab.language))
+        : [],
+    [activeTab, codeLines],
+  );
+  const lineCount = codeLines.length;
+  const lastRunnerLog = runnerLogs[0] ?? null;
 
   return (
-    <div className="space-y-4">
-      {/* Top IDE Header */}
-      <section className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="min-w-0 space-y-0.5">
-          <h1 className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100">
+    <div className="space-y-3">
+      {/* Compact Single-Row Top IDE Header */}
+      <section className="px-4 py-2.5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-3 min-w-0">
+          <h1 className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 shrink-0">
             Код и IDE Workbench
           </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Полноценная среда разработки: дерево файлов, поиск по кодовой базе, Git, символы AST, предпросмотр Diff, CAS-бэкапы и Live Runner.
-          </p>
+          <span className="hidden md:inline-block text-xs text-slate-500 dark:text-slate-400 truncate">
+            Редактор кода с подсветкой синтаксиса, поиском rg, Git-клиентом, CAS-бэкапами и Live Runner
+          </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 relative">
           <button
             type="button"
             onClick={() => setCreatingFile((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-500"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-500"
           >
             <FilePlus2 className="w-3.5 h-3.5" />
             Новый файл
           </button>
-          {activeTab && isDirty && (
-            <button
-              type="button"
-              disabled={sendingDiff}
-              onClick={() => void handleProposeDiffToAgent()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-emerald-500/50 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 disabled:opacity-40"
-            >
-              <Send className="w-3.5 h-3.5" />
-              {sendingDiff ? 'Отправляю…' : 'В Diff агента'}
-            </button>
-          )}
+
           {activeTab && (
-            <>
+            <div className="relative">
               <button
                 type="button"
-                disabled={spawningReviewSub}
-                onClick={() => void handleSpawnFileReviewSubagent()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-cyan-500/50 bg-cyan-50 dark:bg-cyan-950/30 text-cyan-700 dark:text-cyan-300 hover:bg-cyan-100 dark:hover:bg-cyan-900/40 disabled:opacity-40"
+                onClick={() => setAgentMenuOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-indigo-500"
               >
-                <ShieldCheck className="w-3.5 h-3.5" />
-                {spawningReviewSub ? 'Запуск…' : 'Субагент-ревью'}
+                <Bot className="w-3.5 h-3.5 text-indigo-500" />
+                Агенту
+                <ChevronDown className="w-3 h-3 text-slate-400" />
               </button>
-              <button
-                type="button"
-                onClick={() => void onSendFileToAgent(activeTab.path)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-indigo-500/50 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50"
-              >
-                <Bot className="w-3.5 h-3.5" />
-                Обсудить с агентом (@файл)
-              </button>
-            </>
+              {agentMenuOpen && (
+                <div
+                  onMouseLeave={() => setAgentMenuOpen(false)}
+                  className="absolute right-0 mt-1.5 w-56 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-700 shadow-xl py-1 z-30 text-xs"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAgentMenuOpen(false);
+                      void onSendFileToAgent(activeTab.path);
+                    }}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
+                  >
+                    <Bot className="w-3.5 h-3.5 text-indigo-500" />
+                    Обсудить с агентом (@файл)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={spawningReviewSub}
+                    onClick={() => {
+                      setAgentMenuOpen(false);
+                      void handleSpawnFileReviewSubagent();
+                    }}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 disabled:opacity-40"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 text-cyan-500" />
+                    {spawningReviewSub ? 'Запуск ревью…' : 'Субагент-ревью файла'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!isDirty || sendingDiff}
+                    onClick={() => {
+                      setAgentMenuOpen(false);
+                      void handleProposeDiffToAgent();
+                    }}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 text-emerald-700 dark:text-emerald-300 disabled:opacity-40"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    {sendingDiff ? 'Отправляю Diff…' : 'Отправить Diff в утверждение'}
+                  </button>
+                </div>
+              )}
+            </div>
           )}
+
           <button
             type="button"
             disabled={!isDirty || saving}
             onClick={() => void handleSaveActive()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-md bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-40"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-40"
           >
             <Save className="w-3.5 h-3.5" />
             {saving ? 'Сохраняю…' : 'Сохранить (Ctrl+S)'}
@@ -1169,10 +1228,10 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
         </form>
       )}
 
-      {/* Main Split IDE Layout: Explorer/Search/Git (3 cols) + Editor & Live Runner (9 cols) */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+      {/* Main Split IDE Layout: Explorer/Search/Git (305px fixed on desktop) + Editor & Collapsible Runner */}
+      <div className="flex flex-col lg:flex-row gap-3 items-stretch">
         {/* LEFT: 3-Mode Sidebar */}
-        <aside className="xl:col-span-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col">
+        <aside className="w-full lg:w-[300px] xl:w-[320px] shrink-0 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col">
           {/* Sidebar Mode Switcher */}
           <div className="grid grid-cols-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0E131F] text-xs font-medium">
             <button
@@ -1237,7 +1296,7 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
                   <RefreshCw className={`w-3.5 h-3.5 ${treeLoading ? 'animate-spin' : ''}`} />
                 </button>
               </div>
-              <div className="max-h-[600px] overflow-y-auto py-1">
+              <div className="max-h-[680px] overflow-y-auto py-1">
                 {filteredTree.length === 0 ? (
                   <div className="p-3 text-xs text-slate-500">
                     {treeLoading ? 'Загрузка дерева файлов…' : 'Файлы не найдены.'}
@@ -1681,8 +1740,8 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
           )}
         </aside>
 
-        {/* RIGHT: Multi-Tab Code Editor + Bottom Live Runner */}
-        <section className="xl:col-span-9 space-y-4">
+        {/* RIGHT: Multi-Tab Code Editor + Collapsible Live Runner */}
+        <section className="flex-1 min-w-0 space-y-3">
           <div className="rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col">
             {/* Row 1: Open Editor Tabs Bar (dedicated horizontal scroll, zero overlap) */}
             <div className="flex items-center gap-1 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0E131F] px-2 pt-1.5 overflow-x-auto">
@@ -2012,7 +2071,11 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
             {/* Editor Surface OR Live Inline Diff Surface */}
             {activeTab ? (
               editorMode === 'diff' ? (
-                <div className="bg-[#0A0F1A] text-slate-100 h-[380px] overflow-auto font-mono text-xs leading-6">
+                <div
+                  className={`bg-[#0A0F1A] text-slate-100 ${
+                    runnerExpanded ? 'h-[390px]' : 'h-[560px]'
+                  } overflow-auto font-mono text-xs leading-6 transition-[height] duration-150`}
+                >
                   {inlineDiff.lines.length === 0 ? (
                     <div className="h-full flex items-center justify-center text-slate-400">
                       Нет несохранённых изменений в {activeTab.path} по сравнению с диском.
@@ -2046,7 +2109,11 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
                   )}
                 </div>
               ) : (
-                <div className="flex bg-[#0A0F1A] text-slate-100 h-[380px] overflow-hidden font-mono text-xs leading-6">
+                <div
+                  className={`flex bg-[#0A0F1A] text-slate-100 ${
+                    runnerExpanded ? 'h-[390px]' : 'h-[560px]'
+                  } overflow-hidden font-mono text-[12.5px] leading-6 transition-[height] duration-150`}
+                >
                   <div
                     ref={gutterRef}
                     aria-hidden="true"
@@ -2054,210 +2121,294 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
                   >
                     {Array.from({ length: lineCount }, (_, idx) => {
                       const ln = idx + 1;
+                      const isActiveLn = cursorPos.line === ln || highlightedLine === ln;
                       return (
                         <div
                           key={idx}
-                          className={highlightedLine === ln ? 'text-blue-400 font-bold' : undefined}
+                          className={isActiveLn ? 'text-blue-400 font-bold' : undefined}
                         >
                           {ln}
                         </div>
                       );
                     })}
                   </div>
-                  <textarea
-                    ref={textareaRef}
-                    aria-label={`Редактор файла ${activeTab.path}`}
-                    spellCheck={false}
-                    value={activeTab.draftContent}
-                    onChange={(e) => handleDraftChange(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Tab') {
-                        e.preventDefault();
-                        const ta = e.currentTarget;
-                        const s = ta.selectionStart;
-                        const end = ta.selectionEnd;
-                        const nextVal =
-                          activeTab.draftContent.slice(0, s) + '  ' + activeTab.draftContent.slice(end);
-                        handleDraftChange(nextVal);
-                        window.requestAnimationFrame(() => {
-                          ta.setSelectionRange(s + 2, s + 2);
-                        });
-                      }
-                    }}
-                    onScroll={(e) => {
-                      if (gutterRef.current) {
-                        gutterRef.current.scrollTop = e.currentTarget.scrollTop;
-                      }
-                    }}
-                    className="flex-1 min-w-0 p-3 bg-transparent text-slate-100 resize-none focus:outline-none overflow-auto whitespace-pre"
-                  />
+                  <div className="relative flex-1 min-w-0 overflow-hidden">
+                    <div
+                      ref={highlightRef}
+                      aria-hidden="true"
+                      className="absolute inset-0 p-3 pointer-events-none overflow-hidden whitespace-pre select-none"
+                    >
+                      {highlightedLines.map((segs, idx) => {
+                        const ln = idx + 1;
+                        const isActiveLn = cursorPos.line === ln || highlightedLine === ln;
+                        return (
+                          <div
+                            key={idx}
+                            className={`min-h-6 ${isActiveLn ? 'bg-slate-800/45 -mx-3 px-3' : ''}`}
+                          >
+                            {segs.map((seg, si) => (
+                              <span key={si} className={seg.cls}>
+                                {seg.text}
+                              </span>
+                            ))}
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <textarea
+                      ref={textareaRef}
+                      aria-label={`Редактор файла ${activeTab.path}`}
+                      spellCheck={false}
+                      value={activeTab.draftContent}
+                      onChange={(e) => {
+                        handleDraftChange(e.target.value);
+                        updateCursorMetrics(e.currentTarget);
+                      }}
+                      onClick={(e) => updateCursorMetrics(e.currentTarget)}
+                      onKeyUp={(e) => updateCursorMetrics(e.currentTarget)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Tab') {
+                          e.preventDefault();
+                          const ta = e.currentTarget;
+                          const s = ta.selectionStart;
+                          const end = ta.selectionEnd;
+                          const nextVal =
+                            activeTab.draftContent.slice(0, s) + '  ' + activeTab.draftContent.slice(end);
+                          handleDraftChange(nextVal);
+                          window.requestAnimationFrame(() => {
+                            ta.setSelectionRange(s + 2, s + 2);
+                            updateCursorMetrics(ta);
+                          });
+                        }
+                      }}
+                      onScroll={(e) => {
+                        const st = e.currentTarget.scrollTop;
+                        const sl = e.currentTarget.scrollLeft;
+                        if (gutterRef.current) gutterRef.current.scrollTop = st;
+                        if (highlightRef.current) {
+                          highlightRef.current.scrollTop = st;
+                          highlightRef.current.scrollLeft = sl;
+                        }
+                      }}
+                      className="relative z-10 w-full h-full p-3 bg-transparent text-transparent caret-blue-400 selection:bg-blue-500/30 resize-none focus:outline-none overflow-auto whitespace-pre"
+                    />
+                  </div>
                 </div>
               )
             ) : (
-              <div className="h-[340px] flex items-center justify-center text-xs text-slate-500">
+              <div className="h-[480px] flex items-center justify-center text-xs text-slate-500">
                 Выберите любой файл из дерева проекта слева для редактирования.
+              </div>
+            )}
+
+            {/* Editor Status Strip */}
+            {activeTab && (
+              <div className="px-3 py-1 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F17] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-500">
+                <div className="flex items-center gap-3">
+                  <span>Ln {cursorPos.line}, Col {cursorPos.col}</span>
+                  <span>{activeTab.language}</span>
+                  <span>UTF-8</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span>{activeTab.bytes.toLocaleString('ru-RU')} Б</span>
+                  {isDirty && <span className="text-amber-500 font-semibold">● Изменён</span>}
+                </div>
               </div>
             )}
           </div>
 
-          {/* Real Live Build, Typecheck & Test Runner Console with Clickable File:Line Jumps */}
+          {/* Collapsible Real Live Build, Typecheck & Test Runner Console */}
           <div className="rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-hidden">
-            <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0E131F] flex flex-wrap items-center justify-between gap-2">
-              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100">
-                <Terminal className="w-3.5 h-3.5 text-emerald-500" />
-                Live Runner (Lint / Тесты / Поиск / Аудит)
+            <div className="px-3.5 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0E131F] flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setRunnerExpanded((v) => !v)}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100 hover:text-blue-600 dark:hover:text-blue-400"
+                >
+                  <Terminal className="w-3.5 h-3.5 text-emerald-500" />
+                  Live Runner
+                  {runnerExpanded ? (
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                  ) : (
+                    <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+                  )}
+                </button>
+                {lastRunnerLog && (
+                  <span
+                    className={`font-mono text-[10px] tabular-nums px-1.5 py-0.5 rounded border ${
+                      lastRunnerLog.ok
+                        ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                        : 'border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400'
+                    }`}
+                  >
+                    {lastRunnerLog.command}: {lastRunnerLog.ok ? 'OK' : `ERR ${lastRunnerLog.exitCode}`} · {lastRunnerLog.durationMs} мс
+                  </span>
+                )}
               </div>
+
               <div className="flex flex-wrap items-center gap-1">
                 <button
                   type="button"
                   disabled={typecheckBusy}
                   onClick={() => void handleRunTypecheck()}
-                  className="px-2 py-1 rounded border border-blue-500/40 bg-blue-500/10 font-mono text-[11px] text-blue-700 dark:text-blue-300 hover:bg-blue-500/20 disabled:opacity-40"
+                  className="px-2 py-0.5 rounded border border-blue-500/40 bg-blue-500/10 font-mono text-[11px] text-blue-700 dark:text-blue-300 hover:bg-blue-500/20 disabled:opacity-40"
                 >
-                  {typecheckBusy ? 'tsc…' : 'Typecheck (tsc)'}
+                  {typecheckBusy ? 'tsc…' : 'tsc'}
                 </button>
-                {PRESET_RUN_COMMANDS.map((p) => (
+                {PRESET_RUN_COMMANDS.slice(0, 4).map((p) => (
                   <button
                     key={p.cmd}
                     type="button"
                     title={p.desc}
                     disabled={runnerBusy}
                     onClick={() => void handleRunCommand(p.cmd)}
-                    className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-[11px] text-slate-700 dark:text-slate-300 hover:border-emerald-500 disabled:opacity-40"
+                    className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-[11px] text-slate-700 dark:text-slate-300 hover:border-emerald-500 disabled:opacity-40"
                   >
                     {p.label}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  onClick={() => setRunnerExpanded((v) => !v)}
+                  className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 text-[11px] text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                >
+                  {runnerExpanded ? 'Свернуть' : 'Терминал'}
+                </button>
               </div>
             </div>
 
-            {typecheckResult && (
-              <div
-                className={`mx-3 mt-2.5 p-2.5 rounded-md border text-xs font-mono space-y-1.5 ${
-                  typecheckResult.ok
-                    ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-200'
-                    : 'bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-900 text-red-800 dark:text-red-200'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold">{typecheckResult.summary}</span>
-                  <button
-                    type="button"
-                    onClick={() => setTypecheckResult(null)}
-                    className="text-[11px] opacity-70 hover:opacity-100"
+            {runnerExpanded && (
+              <>
+                {typecheckResult && (
+                  <div
+                    className={`mx-3 mt-2.5 p-2.5 rounded-md border text-xs font-mono space-y-1.5 ${
+                      typecheckResult.ok
+                        ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-200'
+                        : 'bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-900 text-red-800 dark:text-red-200'
+                    }`}
                   >
-                    Скрыть
-                  </button>
-                </div>
-                {typecheckResult.diagnostics.length > 0 && (
-                  <div className="space-y-1 max-h-28 overflow-y-auto">
-                    {extractTscDiagnosticLinks(typecheckResult.diagnostics).map((dl, idx) => (
-                      <div key={idx} className="flex items-center justify-between gap-2 text-[11px]">
-                        <span className="truncate">{dl.raw}</span>
-                        {dl.file && (
-                          <button
-                            type="button"
-                            onClick={() => void openFile(dl.file!, dl.line)}
-                            className="px-1.5 py-0.5 rounded bg-blue-600 text-white shrink-0 hover:bg-blue-700"
-                          >
-                            ↗ {dl.file}:{dl.line}
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div className="p-3 space-y-2.5">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void handleRunCommand();
-                }}
-                className="flex gap-2"
-              >
-                <input
-                  type="text"
-                  value={runnerCmd}
-                  onChange={(e) => setRunnerCmd(e.target.value)}
-                  placeholder="npm run lint, npm test, rg <запрос>, gitleaks src..."
-                  className="flex-1 min-w-0 px-3 py-1.5 rounded-md bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 font-mono text-xs text-slate-900 dark:text-slate-100"
-                />
-                <button
-                  type="submit"
-                  disabled={runnerBusy || !runnerCmd.trim()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium disabled:opacity-40"
-                >
-                  <Play className="w-3.5 h-3.5" />
-                  {runnerBusy ? 'Выполняю…' : 'Запустить'}
-                </button>
-              </form>
-
-              <div className="p-3 rounded-md bg-[#060911] border border-slate-800 font-mono text-[11px] max-h-56 overflow-y-auto space-y-2.5">
-                {runnerLogs.length === 0 ? (
-                  <div className="text-slate-500">
-                    Нажмите «npm run lint», «npm test» или введите команду выше — вывод реального процесса появится здесь.
-                  </div>
-                ) : (
-                  runnerLogs.map((log) => {
-                    const links = extractDiagnosticLinks(`${log.stdout}\n${log.stderr}`, 8);
-                    return (
-                      <div key={log.id} className="space-y-1.5 pb-2 border-b border-slate-800/80 last:border-0">
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
-                          <span className="text-emerald-400">$ {log.command}</span>
-                          <div className="flex items-center gap-2">
-                            <span className={log.ok ? 'text-emerald-400 tabular-nums' : 'text-red-400 tabular-nums'}>
-                              {log.ok ? 'OK' : `FAIL (${log.exitCode})`} · {log.durationMs} мс · {log.ts}
-                            </span>
-                            {!log.ok && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold">{typecheckResult.summary}</span>
+                      <button
+                        type="button"
+                        onClick={() => setTypecheckResult(null)}
+                        className="text-[11px] opacity-70 hover:opacity-100"
+                      >
+                        Скрыть
+                      </button>
+                    </div>
+                    {typecheckResult.diagnostics.length > 0 && (
+                      <div className="space-y-1 max-h-28 overflow-y-auto">
+                        {extractTscDiagnosticLinks(typecheckResult.diagnostics).map((dl, idx) => (
+                          <div key={idx} className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="truncate">{dl.raw}</span>
+                            {dl.file && (
                               <button
                                 type="button"
-                                onClick={() => {
-                                  const targetFile = links[0]?.file || activeTab?.path || 'package.json';
-                                  const snippet = `Исправь ошибку команды \`${log.command}\` (exit ${log.exitCode}):\n${(log.stderr || log.stdout).slice(0, 600)}`;
-                                  void navigator.clipboard?.writeText(snippet).catch(() => {});
-                                  setNotice(`Файл ${targetFile} и контекст ошибки переданы агенту.`);
-                                  void onSendFileToAgent(targetFile);
-                                }}
-                                className="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white font-sans font-medium text-[10px]"
+                                onClick={() => void openFile(dl.file!, dl.line)}
+                                className="px-1.5 py-0.5 rounded bg-blue-600 text-white shrink-0 hover:bg-blue-700"
                               >
-                                Агенту на фикс
+                                ↗ {dl.file}:{dl.line}
                               </button>
                             )}
                           </div>
-                        </div>
-                        {links.length > 0 && (
-                          <div className="flex flex-wrap gap-1">
-                            {links.map((lk) => (
-                              <button
-                                key={lk.label}
-                                type="button"
-                                onClick={() => void openFile(lk.file, lk.line)}
-                                className="px-1.5 py-0.5 rounded bg-blue-950/70 border border-blue-800/80 text-blue-300 hover:bg-blue-900 text-[10px]"
-                              >
-                                ↗ {lk.label}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                        {log.stdout && (
-                          <pre className="whitespace-pre-wrap break-words text-slate-200 leading-relaxed">
-                            {log.stdout}
-                          </pre>
-                        )}
-                        {log.stderr && (
-                          <pre className="whitespace-pre-wrap break-words text-amber-300 leading-relaxed">
-                            {log.stderr}
-                          </pre>
-                        )}
+                        ))}
                       </div>
-                    );
-                  })
+                    )}
+                  </div>
                 )}
-              </div>
-            </div>
+
+                <div className="p-3 space-y-2.5">
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void handleRunCommand();
+                    }}
+                    className="flex gap-2"
+                  >
+                    <input
+                      type="text"
+                      value={runnerCmd}
+                      onChange={(e) => setRunnerCmd(e.target.value)}
+                      placeholder="npm run lint, npm test, rg <запрос>, gitleaks src..."
+                      className="flex-1 min-w-0 px-3 py-1.5 rounded-md bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 font-mono text-xs text-slate-900 dark:text-slate-100"
+                    />
+                    <button
+                      type="submit"
+                      disabled={runnerBusy || !runnerCmd.trim()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium disabled:opacity-40"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      {runnerBusy ? 'Выполняю…' : 'Запустить'}
+                    </button>
+                  </form>
+
+                  <div className="p-3 rounded-md bg-[#060911] border border-slate-800 font-mono text-[11px] max-h-52 overflow-y-auto space-y-2.5">
+                    {runnerLogs.length === 0 ? (
+                      <div className="text-slate-500">
+                        Нажмите «npm run lint», «npm test» или введите команду выше — вывод реального процесса появится здесь.
+                      </div>
+                    ) : (
+                      runnerLogs.map((log) => {
+                        const links = extractDiagnosticLinks(`${log.stdout}\n${log.stderr}`, 8);
+                        return (
+                          <div key={log.id} className="space-y-1.5 pb-2 border-b border-slate-800/80 last:border-0">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                              <span className="text-emerald-400">$ {log.command}</span>
+                              <div className="flex items-center gap-2">
+                                <span className={log.ok ? 'text-emerald-400 tabular-nums' : 'text-red-400 tabular-nums'}>
+                                  {log.ok ? 'OK' : `FAIL (${log.exitCode})`} · {log.durationMs} мс · {log.ts}
+                                </span>
+                                {!log.ok && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const targetFile = links[0]?.file || activeTab?.path || 'package.json';
+                                      const snippet = `Исправь ошибку команды \`${log.command}\` (exit ${log.exitCode}):\n${(log.stderr || log.stdout).slice(0, 600)}`;
+                                      void navigator.clipboard?.writeText(snippet).catch(() => {});
+                                      setNotice(`Файл ${targetFile} и контекст ошибки переданы агенту.`);
+                                      void onSendFileToAgent(targetFile);
+                                    }}
+                                    className="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white font-sans font-medium text-[10px]"
+                                  >
+                                    Агенту на фикс
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            {links.length > 0 && (
+                              <div className="flex flex-wrap gap-1">
+                                {links.map((lk) => (
+                                  <button
+                                    key={lk.label}
+                                    type="button"
+                                    onClick={() => void openFile(lk.file, lk.line)}
+                                    className="px-1.5 py-0.5 rounded bg-blue-950/70 border border-blue-800/80 text-blue-300 hover:bg-blue-900 text-[10px]"
+                                  >
+                                    ↗ {lk.label}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                            {log.stdout && (
+                              <pre className="whitespace-pre-wrap break-words text-slate-200 leading-relaxed">
+                                {log.stdout}
+                              </pre>
+                            )}
+                            {log.stderr && (
+                              <pre className="whitespace-pre-wrap break-words text-amber-300 leading-relaxed">
+                                {log.stderr}
+                              </pre>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         </section>
       </div>

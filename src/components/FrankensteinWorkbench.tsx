@@ -292,7 +292,7 @@ export const FrankensteinWorkbench: React.FC = () => {
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
           <div className="lg:col-span-5 space-y-2">
-            <div className="text-[11px] font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            <div className="text-xs font-medium text-slate-600 dark:text-slate-300">
               Выберите движок или пайплайн ({ENGINE_PRESETS.length})
             </div>
             <div className="max-h-72 overflow-y-auto pr-1 space-y-1">

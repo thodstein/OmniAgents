@@ -219,6 +219,7 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
   // Inline session rename & Multi-agent broadcast
   const [renamingSession, setRenamingSession] = useState(false);
   const [renameDraft, setRenameDraft] = useState('');
+  const [moreActionsOpen, setMoreActionsOpen] = useState(false);
   const [broadcastOpen, setBroadcastOpen] = useState(false);
   const [connectPanelOpen, setConnectPanelOpen] = useState(false);
   const [broadcastTargets, setBroadcastTargets] = useState<string[]>([]);
@@ -1880,7 +1881,7 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
               </form>
             )}
 
-            {/* Live Session Search + Subagents Filter + Archive Switch */}
+            {/* Live Session Search + Coder Filter + Subagents & Archive Switches */}
             <div className="flex items-center gap-1.5">
               <div className="relative flex-1 min-w-0">
                 <Search className="w-3 h-3 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1893,22 +1894,39 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                   className="w-full pl-6 pr-2 py-1 text-[11px] rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-blue-500"
                 />
               </div>
+              <select
+                aria-label="Фильтр по кодеру"
+                value={coderFilter}
+                onChange={(e) => setCoderFilter(e.target.value as RemoteCoderKind | 'all')}
+                className="px-2 py-1 text-[11px] rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 shrink-0"
+              >
+                <option value="all">Все кодеры</option>
+                <option value="antigravity">Antigravity</option>
+                <option value="opencode">OpenCode</option>
+                <option value="claude_code">Claude Code</option>
+                <option value="cursor">Cursor</option>
+                <option value="codex">Codex CLI</option>
+                <option value="omnicoder">OmniCoder</option>
+              </select>
+            </div>
+
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => setShowSubagents((v) => !v)}
                 title="Показать или скрыть фоновые субагент-сессии"
-                className={`px-2 py-1 text-[11px] font-medium rounded border whitespace-nowrap shrink-0 transition-colors ${
+                className={`flex-1 py-1 px-2 text-[11px] font-medium rounded border whitespace-nowrap transition-colors ${
                   showSubagents
                     ? 'border-cyan-500 bg-cyan-50 dark:bg-cyan-950/40 text-cyan-700 dark:text-cyan-300'
                     : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:border-slate-400'
                 }`}
               >
-                Суб ({sessionGroup.subagentCount})
+                Субагенты ({sessionGroup.subagentCount})
               </button>
               <button
                 type="button"
                 onClick={() => setShowArchivedSessions((v) => !v)}
-                className={`px-2 py-1 text-[11px] font-medium rounded border whitespace-nowrap shrink-0 transition-colors ${
+                className={`flex-1 py-1 px-2 text-[11px] font-medium rounded border whitespace-nowrap transition-colors ${
                   showArchivedSessions
                     ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'
                     : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:border-slate-400'
@@ -1933,35 +1951,6 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                 </button>
               </div>
             )}
-
-            <div className="flex flex-wrap gap-1">
-              {(['all', 'antigravity', 'opencode', 'claude_code', 'cursor', 'codex', 'omnicoder'] as const).map((f) => (
-                <button
-                  key={f}
-                  type="button"
-                  onClick={() => setCoderFilter(f)}
-                  className={`px-2 py-1 text-[11px] font-medium rounded transition-colors ${
-                    coderFilter === f
-                      ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
-                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  {f === 'all'
-                    ? 'Все'
-                    : f === 'claude_code'
-                      ? 'Claude'
-                      : f === 'antigravity'
-                        ? 'Antigravity'
-                        : f === 'opencode'
-                          ? 'OpenCode'
-                          : f === 'cursor'
-                            ? 'Cursor'
-                            : f === 'codex'
-                              ? 'Codex'
-                              : 'OmniCoder'}
-                </button>
-              ))}
-            </div>
           </div>
 
           <div className="divide-y divide-slate-200 dark:divide-slate-800 max-h-[500px] overflow-y-auto">
@@ -2099,12 +2088,11 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
           </div>
         </aside>
 
-        {/* CENTER COLUMN (5 cols): Detailed Agent Execution Stream, Mode Controls, @Files & Composer */}
-        <section className="xl:col-span-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 flex flex-col min-h-[720px] max-h-[880px] overflow-hidden">
+        {/* CENTER COLUMN (5 cols): Cursor-Grade Clean Workspace */}
+        <section className="xl:col-span-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 flex flex-col h-[780px] overflow-hidden">
           {activeSession && (
-            <div className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0E131F]">
-              {/* Control Row 0: Session Title (Inline Rename) + Live Session Telemetry */}
-              <div className="px-3.5 py-2 border-b border-slate-200/70 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
+            <div className="relative border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0E131F]">
+              <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
                 {renamingSession ? (
                   <form onSubmit={(e) => void handleSaveRename(e)} className="flex items-center gap-1.5 flex-1 min-w-0">
                     <input
@@ -2135,15 +2123,10 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                     </button>
                   </form>
                 ) : (
-                  <div className="flex items-center gap-1.5 min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0 flex-1">
                     <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                       {activeSession.title}
                     </span>
-                    {activeSession.forkedFromSessionId && (
-                      <span className="text-[10px] font-mono text-indigo-600 dark:text-indigo-400 shrink-0">
-                        · ветка
-                      </span>
-                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -2156,287 +2139,166 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                     >
                       <Pencil className="w-3 h-3" />
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setConnectPanelOpen(true)}
+                      title="Настройки подключения бэкенда"
+                      className="px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 font-mono text-[10px] text-slate-600 dark:text-slate-300 hover:border-blue-500 shrink-0"
+                    >
+                      {activeSession.daemonDeviceId
+                        ? 'daemon'
+                        : activeSession.providerId === 'prov-omniroute' || activeSession.model.startsWith('omniroute/')
+                          ? 'omniroute'
+                          : activeSession.lastBackendUsed?.split(':')[0] || 'auto'}
+                    </button>
+                    {activeSession.worktreeBranch && (
+                      <button
+                        type="button"
+                        onClick={() => setInspectorTab('mesh')}
+                        className="px-1.5 py-0.5 rounded border border-emerald-500/40 font-mono text-[10px] text-emerald-600 dark:text-emerald-400 shrink-0"
+                      >
+                        wt:{activeSession.worktreeBranch}
+                      </button>
+                    )}
                   </div>
                 )}
 
-                <div className="flex items-center gap-2 text-[10px] font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setConnectPanelOpen(true)}
-                    title="Открыть настройки подключения к кодеру и выбора бэкенда"
-                    className={`px-1.5 py-0.5 rounded border transition-colors ${
-                      activeSession.daemonDeviceId
-                        ? 'border-emerald-500/50 text-emerald-600 dark:text-emerald-400'
-                        : activeSession.providerId || activeSession.executionBackend === 'custom_provider'
-                          ? 'border-indigo-500/50 text-indigo-600 dark:text-indigo-400'
-                          : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-blue-500'
-                    }`}
-                  >
-                    {activeSession.daemonDeviceId
-                      ? 'daemon'
-                      : activeSession.providerId === 'prov-omniroute' || activeSession.model.startsWith('omniroute/')
-                        ? 'omniroute'
-                        : activeSession.executionBackend === 'custom_provider'
-                          ? 'api-provider'
-                          : activeSession.executionBackend === 'gemini_api'
-                            ? 'gemini-api'
-                            : activeSession.executionBackend === 'local_pipeline'
-                              ? 'local'
-                              : activeSession.lastBackendUsed?.split(':')[0] || 'auto'}
-                  </button>
-                  {activeSession.worktreeBranch && (
-                    <button
-                      type="button"
-                      onClick={() => setInspectorTab('mesh')}
-                      title={`Изолированный Git Worktree: ${activeSession.worktreeSlug}`}
-                      className="px-1.5 py-0.5 rounded border border-emerald-500/40 text-emerald-600 dark:text-emerald-400 hover:border-emerald-500"
-                    >
-                      wt:{activeSession.worktreeBranch}
-                    </button>
-                  )}
-                  {(activeSession.spendCapUsd ?? 0) > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setInspectorTab('mesh')}
-                      title="Лимит расхода сессии (Spend Cap)"
-                      className={`px-1.5 py-0.5 rounded border ${
-                        (activeSession.metrics?.estimatedCostUsd ?? 0) >= (activeSession.spendCapUsd ?? 0)
-                          ? 'border-amber-500 text-amber-600 dark:text-amber-400'
-                          : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                      }`}
-                    >
-                      ${(activeSession.metrics?.estimatedCostUsd ?? 0).toFixed(2)}/${(activeSession.spendCapUsd ?? 0).toFixed(2)}
-                    </button>
-                  )}
-                  <span>{activeSession.metrics?.totalToolCalls ?? 0} вызовов</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{activeSession.metrics?.avgLatencyMs ?? 0} мс</span>
-                  <span aria-hidden="true">·</span>
-                  <span>экон. {formatTokens(activeSession.metrics?.tokensSavedEst ?? 0)}</span>
-                </div>
-              </div>
-
-              {/* Control Row 1: Mode Segmented Switch + Coder + Model */}
-              <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
-                <div
-                  role="group"
-                  aria-label="Режим работы агента"
-                  className="inline-flex p-0.5 rounded-md bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
-                >
-                  {EXECUTION_MODES.map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      title={m.hint}
-                      onClick={() => void handleModeChange(m.id)}
-                      className={`px-2.5 py-1 text-[11px] font-semibold rounded transition-colors whitespace-nowrap ${
-                        activeSession.executionMode === m.id
-                          ? m.id === 'plan'
-                            ? 'bg-indigo-600 text-white'
-                            : m.id === 'auto'
-                              ? 'bg-amber-600 text-white'
-                              : m.id === 'ask'
-                                ? 'bg-slate-700 text-white'
-                                : 'bg-blue-600 text-white'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                      }`}
-                    >
-                      {m.label}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <select
-                    aria-label="Выбрать кодер для сессии"
-                    value={activeSession.coder}
-                    onChange={(e) => void handleCoderChange(e.target.value as RemoteCoderKind)}
-                    className="px-2 py-1 text-[11px] font-medium rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-                  >
-                    {CODERS.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.label}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    aria-label="Выбрать модель для сессии"
-                    value={activeSession.model}
-                    onChange={(e) => void handleModelChange(e.target.value)}
-                    className="px-2 py-1 text-[11px] font-mono rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 max-w-[168px]"
-                  >
-                    {availableModelOptions.map((m) => (
-                      <option key={m.value} value={m.value}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {/* Control Row 2: Effort + Permission Policy + Context Meter + Actions */}
-              <div className="px-3 py-1.5 border-t border-slate-200/70 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
-                <div className="flex flex-wrap items-center gap-1">
-                  <select
-                    aria-label="Усилие рассуждений"
-                    value={activeSession.reasoningEffort}
-                    onChange={(e) => void handleEffortChange(e.target.value as ReasoningEffort)}
-                    className="px-1.5 py-0.5 text-[11px] rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200"
-                  >
-                    {EFFORT_OPTIONS.map((o) => (
-                      <option key={o.id} value={o.id}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    aria-label="Политика разрешений"
-                    value={activeSession.permissionPolicy}
-                    onChange={(e) => void handlePolicyChange(e.target.value as PermissionPolicy)}
-                    className="px-1.5 py-0.5 text-[11px] rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200"
-                  >
-                    {POLICY_OPTIONS.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.label}
-                      </option>
-                    ))}
-                  </select>
-                  <div className="flex items-center gap-1 shrink-0 whitespace-nowrap font-mono tabular-nums text-[10px] text-slate-500 dark:text-slate-400 pl-1">
-                    <span>{contextPct}%</span>
-                    <div className="w-10 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                      <div
-                        className={`h-full transition-all ${
-                          contextPct > 75 ? 'bg-amber-500' : 'bg-blue-600 dark:bg-blue-500'
-                        }`}
+                <div className="flex items-center gap-2 shrink-0 text-[10px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                  <span title="Использование контекстного окна" className="inline-flex items-center gap-1">
+                    <span>ctx {contextPct}%</span>
+                    <span className="w-8 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden inline-block">
+                      <span
+                        className={`block h-full ${contextPct > 75 ? 'bg-amber-500' : 'bg-blue-600'}`}
                         style={{ width: `${Math.max(4, contextPct)}%` }}
                       />
+                    </span>
+                  </span>
+                  {activeAccount && (
+                    <span className="hidden sm:inline" title={activeAccount.label}>
+                      5ч:{activeAccount.quota5hPct}%
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setMoreActionsOpen((v) => !v)}
+                    aria-expanded={moreActionsOpen}
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-sans font-medium transition-colors ${
+                      moreActionsOpen
+                        ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-500'
+                    }`}
+                  >
+                    <span>Действия</span>
+                    <ChevronDown className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+
+              {moreActionsOpen && (
+                <div className="px-3.5 py-2.5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B0F17] space-y-2.5 text-[11px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <label className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400">
+                        <span>Мышление:</span>
+                        <select
+                          aria-label="Усилие рассуждений"
+                          value={activeSession.reasoningEffort}
+                          onChange={(e) => void handleEffortChange(e.target.value as ReasoningEffort)}
+                          className="px-1.5 py-0.5 rounded bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200"
+                        >
+                          {EFFORT_OPTIONS.map((o) => (
+                            <option key={o.id} value={o.id}>{o.label}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400">
+                        <span>Права:</span>
+                        <select
+                          aria-label="Политика разрешений"
+                          value={activeSession.permissionPolicy}
+                          onChange={(e) => void handlePolicyChange(e.target.value as PermissionPolicy)}
+                          className="px-1.5 py-0.5 rounded bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200"
+                        >
+                          {POLICY_OPTIONS.map((p) => (
+                            <option key={p.id} value={p.id}>{p.label}</option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                    <div className="font-mono text-[10px] text-slate-500">
+                      {activeSession.metrics?.totalToolCalls ?? 0} вызов. · {activeSession.metrics?.avgLatencyMs ?? 0} мс · экон. {formatTokens(activeSession.metrics?.tokensSavedEst ?? 0)}
                     </div>
                   </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={undoRedoBusy || !(activeSession.undoStack && activeSession.undoStack.length > 0)}
+                      onClick={() => void handleUndoTurn()}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 hover:border-blue-500 disabled:opacity-40"
+                    >
+                      <Undo2 className="w-3 h-3" /> Undo
+                    </button>
+                    <button
+                      type="button"
+                      disabled={undoRedoBusy || !(activeSession.redoStack && activeSession.redoStack.length > 0)}
+                      onClick={() => void handleRedoTurn()}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 hover:border-blue-500 disabled:opacity-40"
+                    >
+                      <Redo2 className="w-3 h-3" /> Redo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleCompactContext()}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 hover:border-blue-500"
+                    >
+                      <Minimize2 className="w-3 h-3" /> Сжать (/compact)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleForkSession()}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 hover:border-indigo-500"
+                    >
+                      <GitFork className="w-3 h-3" /> Fork
+                    </button>
+                    <button
+                      type="button"
+                      disabled={distillHarvesting}
+                      onClick={() => void handleHarvestToDistill()}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 hover:border-emerald-500 disabled:opacity-50"
+                    >
+                      <Sparkles className="w-3 h-3 text-emerald-500" /> {distillHarvesting ? '…' : 'В Distill'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleCreateCheckpoint()}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 hover:border-blue-500"
+                    >
+                      <BookmarkPlus className="w-3 h-3" /> Чекпоинт
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleExportTranscript}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 hover:border-blue-500"
+                    >
+                      <Download className="w-3 h-3" /> .md
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleExportSessionJson()}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 hover:border-emerald-500 font-mono"
+                    >
+                      JSON
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleClearHistory()}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-red-600 dark:text-red-400 hover:border-red-500"
+                    >
+                      <Eraser className="w-3 h-3" /> Очистить
+                    </button>
+                  </div>
                 </div>
-
-                {/* Compact Quick Actions */}
-                <div className="flex flex-wrap items-center gap-1">
-                  <button
-                    type="button"
-                    disabled={undoRedoBusy || !(activeSession.undoStack && activeSession.undoStack.length > 0)}
-                    onClick={() => void handleUndoTurn()}
-                    title="Отменить последний ход диалога (/undo)"
-                    aria-label="Отменить ход"
-                    className="p-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-500 disabled:opacity-40"
-                  >
-                    <Undo2 className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={undoRedoBusy || !(activeSession.redoStack && activeSession.redoStack.length > 0)}
-                    onClick={() => void handleRedoTurn()}
-                    title="Повторить отменённый ход (/redo)"
-                    aria-label="Повторить ход"
-                    className="p-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-500 disabled:opacity-40"
-                  >
-                    <Redo2 className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleCompactContext()}
-                    title="Сжать историю контекста (/compact)"
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-500 whitespace-nowrap"
-                  >
-                    <Minimize2 className="w-3 h-3" />
-                    Сжать
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleForkSession()}
-                    title="Ветвить сессию в независимую копию (Fork)"
-                    className="p-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-indigo-500"
-                    aria-label="Ветвить сессию"
-                  >
-                    <GitFork className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={distillHarvesting}
-                    onClick={() => void handleHarvestToDistill()}
-                    title="Сохранить ответ текущей сессии как золотую трассу в OmniDistill"
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-emerald-500 disabled:opacity-50 whitespace-nowrap"
-                  >
-                    <Sparkles className="w-3 h-3 text-emerald-500" />
-                    {distillHarvesting ? '…' : 'Distill'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleCreateCheckpoint()}
-                    title="Сохранить чекпоинт состояния"
-                    className="p-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-blue-500"
-                  >
-                    <BookmarkPlus className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleClearHistory()}
-                    title="Очистить историю"
-                    className="p-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-blue-500"
-                  >
-                    <Eraser className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleExportTranscript}
-                    title="Экспорт протокола (.md)"
-                    className="p-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-blue-500"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleExportSessionJson()}
-                    title="Экспорт переносного снимка сессии (.json с очисткой секретов)"
-                    className="px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10px] font-mono text-slate-600 dark:text-slate-300 hover:border-emerald-500 whitespace-nowrap"
-                  >
-                    JSON
-                  </button>
-                </div>
-              </div>
-
-              {/* Control Row 3: Antigravity Quota Runway + Auto-Accept Switch */}
-              <div className="px-3.5 py-1.5 border-t border-slate-200/70 dark:border-slate-800/80 flex items-center justify-between gap-2 text-[11px]">
-                <div className="flex items-center gap-2 min-w-0 font-mono tabular-nums text-[10px] text-slate-600 dark:text-slate-400">
-                  {activeAccount ? (
-                    <>
-                      <span className="truncate">{activeAccount.label}</span>
-                      <span aria-hidden="true" className="shrink-0">·</span>
-                      <span className="whitespace-nowrap shrink-0">Квота 5ч: {activeAccount.quota5hPct}%</span>
-                      <div className="w-14 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden shrink-0">
-                        <div
-                          className={`h-full transition-all ${
-                            activeAccount.quota5hPct > 85
-                              ? 'bg-red-500'
-                              : activeAccount.quota5hPct > 65
-                                ? 'bg-amber-500'
-                                : 'bg-emerald-500'
-                          }`}
-                          style={{ width: `${Math.min(100, Math.max(4, activeAccount.quota5hPct))}%` }}
-                        />
-                      </div>
-                    </>
-                  ) : (
-                    <span className="truncate">Локальный режим · без лимита 5ч</span>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => void handleToggleAutoAccept()}
-                  className={`shrink-0 px-2 py-0.5 rounded border text-[10px] font-mono font-medium transition-colors whitespace-nowrap ${
-                    activeSession.autoAccept
-                      ? 'border-emerald-500 bg-emerald-600 text-white'
-                      : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-emerald-500'
-                  }`}
-                >
-                  Auto-Accept: {activeSession.autoAccept ? 'ВКЛ' : 'ВЫКЛ'}
-                </button>
-              </div>
+              )}
             </div>
           )}
 
@@ -2865,43 +2727,8 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
             </div>
           )}
 
-          {/* Quick Slash Deck + Saved Macros */}
-          <div className="shrink-0 px-3.5 py-2 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0E131F] flex items-center gap-1.5 overflow-x-auto">
-            {quickCommands.map((qc) => (
-              <button
-                key={qc.label}
-                type="button"
-                onClick={() => void handleSend(qc.cmd)}
-                className="shrink-0 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-[11px] text-slate-700 dark:text-slate-300 hover:border-blue-500 transition-colors"
-              >
-                {qc.label}
-              </button>
-            ))}
-            {bridge.savedMacros.map((mac) => (
-              <button
-                key={mac.id}
-                type="button"
-                title={mac.prompt}
-                onClick={() => void handleSend(mac.command)}
-                className="shrink-0 px-2 py-1 rounded border border-indigo-200 dark:border-indigo-800/80 bg-indigo-50/60 dark:bg-indigo-950/40 font-mono text-[11px] text-indigo-700 dark:text-indigo-300 hover:border-indigo-500 transition-colors"
-              >
-                {mac.command}
-              </button>
-            ))}
-          </div>
-
-          <div className="relative shrink-0">
-            {/* OpenCode !shell Direct Bash Mode Banner */}
-            {promptInput.trimStart().startsWith('!') && (
-              <div className="px-3.5 py-1.5 border-t border-emerald-500/40 bg-emerald-50/80 dark:bg-emerald-950/40 flex items-center justify-between gap-2 text-[11px] font-mono text-emerald-800 dark:text-emerald-200">
-                <span className="inline-flex items-center gap-1.5 truncate">
-                  <Terminal className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  !shell режим · прямой запуск в DCG-песочнице + проверка матрицы разрешений
-                </span>
-                <span className="shrink-0 text-[10px] opacity-75">Enter → exec</span>
-              </div>
-            )}
-
+          {/* Cursor-Grade Integrated Composer Card */}
+          <div className="relative shrink-0 p-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0E131F]">
             {/* Slash Command Autocomplete Popup */}
             {slashSuggestions.length > 0 && (
               <div
@@ -2930,94 +2757,205 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
               </div>
             )}
 
-            {/* Main Composer */}
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 void handleSend();
               }}
-              className="p-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex items-center gap-2"
+              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-within:border-blue-500 transition-colors overflow-hidden"
             >
-              <input
-                ref={promptInputRef}
-                type="text"
+              {promptInput.trimStart().startsWith('!') && (
+                <div className="px-3 py-1 border-b border-emerald-500/30 bg-emerald-50/70 dark:bg-emerald-950/40 flex items-center justify-between gap-2 text-[11px] font-mono text-emerald-700 dark:text-emerald-300">
+                  <span className="inline-flex items-center gap-1.5 truncate">
+                    <Terminal className="w-3 h-3 shrink-0" />
+                    !shell режим · запуск в DCG-песочнице
+                  </span>
+                  <span className="text-[10px] opacity-75">Enter → выполнить</span>
+                </div>
+              )}
+
+              <textarea
+                ref={promptInputRef as unknown as React.RefObject<HTMLTextAreaElement>}
+                rows={2}
                 value={promptInput}
                 onChange={(e) => {
                   setSlashDismissed(false);
                   setPromptInput(e.target.value);
                 }}
                 onKeyDown={(e) => {
-                  if (slashSuggestions.length === 0) return;
-                  if (e.key === 'ArrowDown') {
+                  if (slashSuggestions.length > 0) {
+                    if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      setSlashFocusIdx((i) => (i + 1) % slashSuggestions.length);
+                      return;
+                    }
+                    if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      setSlashFocusIdx((i) => (i - 1 + slashSuggestions.length) % slashSuggestions.length);
+                      return;
+                    }
+                    if (e.key === 'Tab') {
+                      e.preventDefault();
+                      const chosen = slashSuggestions[slashFocusIdx] ?? slashSuggestions[0];
+                      if (chosen) applySlashTemplate(chosen);
+                      return;
+                    }
+                    if (e.key === 'Escape') {
+                      setSlashDismissed(true);
+                      return;
+                    }
+                  }
+                  if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
-                    setSlashFocusIdx((i) => (i + 1) % slashSuggestions.length);
-                  } else if (e.key === 'ArrowUp') {
-                    e.preventDefault();
-                    setSlashFocusIdx((i) => (i - 1 + slashSuggestions.length) % slashSuggestions.length);
-                  } else if (e.key === 'Tab') {
-                    e.preventDefault();
-                    const chosen = slashSuggestions[slashFocusIdx] ?? slashSuggestions[0];
-                    if (chosen) applySlashTemplate(chosen);
-                  } else if (e.key === 'Escape') {
-                    setSlashDismissed(true);
+                    if (promptInput.trim()) void handleSend();
                   }
                 }}
                 placeholder={
                   activeSession?.executionMode === 'plan'
-                    ? 'Опишите цель — агент построит пошаговый план без правок на диске...'
+                    ? 'Опишите цель — агент построит план без изменения файлов…'
                     : activeSession?.executionMode === 'ask'
-                      ? 'Задайте вопрос по кодовой базе и прикреплённым @файлам...'
-                      : 'Задача агенту, /git, /typecheck, /test, /diff <файл>, /rg или !команда...'
+                      ? 'Задайте вопрос по кодовой базе и прикреплённым @файлам…'
+                      : 'Поставьте задачу агенту, введите / для команд или ! для запуска в shell…'
                 }
-                className="flex-1 min-w-0 px-3 py-2 rounded-md bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-blue-500"
+                className="w-full px-3 pt-2.5 pb-1.5 bg-transparent text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none resize-none"
               />
-              {onPlanInOrchestrator && promptInput.trim() && (
-                <button
-                  type="button"
-                  title="Открыть задачу в Авто-Оркестраторе (DAG)"
-                  onClick={() => onPlanInOrchestrator(promptInput.trim())}
-                  className="shrink-0 px-2.5 py-2 rounded-md border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-blue-500 inline-flex items-center gap-1"
-                >
-                  <Workflow className="w-3.5 h-3.5" />
-                  DAG
-                </button>
-              )}
-              {(sending || activeSession?.status === 'running') && (
-                <button
-                  type="button"
-                  onClick={() => void handleStopRun()}
-                  className="shrink-0 inline-flex items-center gap-1 px-2.5 py-2 rounded-md bg-red-600 hover:bg-red-700 text-white text-xs font-medium whitespace-nowrap"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  Стоп
-                </button>
-              )}
-              <button
-                type="submit"
-                disabled={!promptInput.trim()}
-                className={`shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md text-xs font-medium transition-colors disabled:opacity-40 whitespace-nowrap ${accentBtn}`}
-              >
-                <Send className="w-3.5 h-3.5" />
-                {sending ? 'В очередь' : 'Отправить'}
-              </button>
+
+              {/* Unified Bottom Composer Control Strip */}
+              <div className="px-2.5 py-2 border-t border-slate-100 dark:border-slate-800/80 space-y-1.5">
+                {activeSession && (
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <div
+                      role="group"
+                      aria-label="Режим работы агента"
+                      className="inline-flex p-0.5 rounded bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
+                    >
+                      {EXECUTION_MODES.map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          title={m.hint}
+                          onClick={() => void handleModeChange(m.id)}
+                          className={`px-2 py-0.5 text-[10px] font-semibold rounded transition-colors ${
+                            activeSession.executionMode === m.id
+                              ? m.id === 'plan'
+                                ? 'bg-indigo-600 text-white'
+                                : m.id === 'auto'
+                                  ? 'bg-amber-600 text-white'
+                                  : m.id === 'ask'
+                                    ? 'bg-slate-700 text-white'
+                                    : 'bg-blue-600 text-white'
+                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <select
+                        aria-label="Выбрать кодер для сессии"
+                        value={activeSession.coder}
+                        onChange={(e) => void handleCoderChange(e.target.value as RemoteCoderKind)}
+                        className="px-1.5 py-1 text-[10px] font-medium rounded bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200"
+                      >
+                        {CODERS.map((c) => (
+                          <option key={c.id} value={c.id}>{c.label}</option>
+                        ))}
+                      </select>
+                      <select
+                        aria-label="Выбрать модель для сессии"
+                        value={activeSession.model}
+                        onChange={(e) => void handleModelChange(e.target.value)}
+                        className="px-1.5 py-1 text-[10px] font-mono rounded bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 max-w-[165px]"
+                      >
+                        {availableModelOptions.map((m) => (
+                          <option key={m.value} value={m.value}>{m.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    {activeSession && (
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleAutoAccept()}
+                        title="Автоматическое одобрение безопасных шагов"
+                        className={`px-2 py-1 rounded border text-[10px] font-mono transition-colors ${
+                          activeSession.autoAccept
+                            ? 'border-emerald-500 bg-emerald-600 text-white'
+                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:border-emerald-500'
+                        }`}
+                      >
+                        Auto-Accept: {activeSession.autoAccept ? 'ВКЛ' : 'ВЫКЛ'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSlashDismissed(false);
+                        setPromptInput((prev) => (prev.startsWith('/') ? '' : '/'));
+                        promptInputRef.current?.focus();
+                      }}
+                      title="Команды и макросы (/)"
+                      className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-[11px] font-mono text-slate-600 dark:text-slate-300 hover:border-blue-500"
+                    >
+                      / команды
+                    </button>
+                    {onPlanInOrchestrator && promptInput.trim() && (
+                      <button
+                        type="button"
+                        title="Открыть задачу в Авто-Оркестраторе (DAG)"
+                        onClick={() => onPlanInOrchestrator(promptInput.trim())}
+                        className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-[11px] text-slate-700 dark:text-slate-200 hover:border-blue-500 inline-flex items-center gap-1"
+                      >
+                        <Workflow className="w-3 h-3" />
+                        DAG
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    {(sending || activeSession?.status === 'running') && (
+                      <button
+                        type="button"
+                        onClick={() => void handleStopRun()}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-[11px] font-medium"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        Стоп
+                      </button>
+                    )}
+                    <button
+                      type="submit"
+                      disabled={!promptInput.trim()}
+                      className={`inline-flex items-center gap-1 px-3 py-1 rounded text-[11px] font-medium transition-colors disabled:opacity-40 whitespace-nowrap ${accentBtn}`}
+                    >
+                      <Send className="w-3 h-3" />
+                      {sending ? 'В очередь' : 'Отправить'}
+                    </button>
+                  </div>
+                </div>
+              </div>
             </form>
           </div>
         </section>
 
-        {/* RIGHT COLUMN (4 cols): 6-Tab Detailed Agent Inspector */}
-        <aside className="xl:col-span-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col">
-          {/* 7 Inspector Tabs — zero horizontal clipping at desktop */}
+        {/* RIGHT COLUMN (4 cols): Streamlined 4-Group Agent Inspector */}
+        <aside className="xl:col-span-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col h-[780px]">
           <div
             role="tablist"
             aria-label="Инспектор активного агента"
-            className="flex flex-wrap border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0E131F] text-[11px] font-medium"
+            className="grid grid-cols-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0E131F] text-xs font-medium shrink-0"
           >
             <button
               type="button"
               role="tab"
               aria-selected={inspectorTab === 'plan'}
               onClick={() => setInspectorTab('plan')}
-              className={`flex-1 py-2 px-1.5 text-center transition-colors border-b-2 whitespace-nowrap ${
+              className={`py-2.5 px-2 text-center transition-colors border-b-2 whitespace-nowrap ${
                 inspectorTab === 'plan'
                   ? 'border-blue-600 text-blue-600 dark:text-blue-400'
                   : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-200'
@@ -3028,82 +2966,108 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
             <button
               type="button"
               role="tab"
-              aria-selected={inspectorTab === 'diff'}
-              onClick={() => setInspectorTab('diff')}
-              className={`flex-1 py-2 px-1.5 text-center transition-colors border-b-2 whitespace-nowrap ${
-                inspectorTab === 'diff'
+              aria-selected={inspectorTab === 'diff' || inspectorTab === 'hitl'}
+              onClick={() => setInspectorTab(pendingApprovals.length > 0 && pendingDiffsCount === 0 ? 'hitl' : 'diff')}
+              className={`py-2.5 px-2 text-center transition-colors border-b-2 whitespace-nowrap ${
+                inspectorTab === 'diff' || inspectorTab === 'hitl'
                   ? 'border-amber-600 text-amber-600 dark:text-amber-400'
                   : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
-              Diff ({pendingDiffsCount})
+              Правки ({pendingDiffsCount + pendingApprovals.length})
             </button>
             <button
               type="button"
               role="tab"
-              aria-selected={inspectorTab === 'skills'}
+              aria-selected={inspectorTab === 'skills' || inspectorTab === 'subagents' || inspectorTab === 'mesh'}
               onClick={() => setInspectorTab('skills')}
-              className={`flex-1 py-2 px-1.5 text-center transition-colors border-b-2 whitespace-nowrap ${
-                inspectorTab === 'skills'
+              className={`py-2.5 px-2 text-center transition-colors border-b-2 whitespace-nowrap ${
+                inspectorTab === 'skills' || inspectorTab === 'subagents' || inspectorTab === 'mesh'
                   ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
                   : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
-              Навыки
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={inspectorTab === 'subagents'}
-              onClick={() => setInspectorTab('subagents')}
-              className={`flex-1 py-2 px-1.5 text-center transition-colors border-b-2 whitespace-nowrap ${
-                inspectorTab === 'subagents'
-                  ? 'border-emerald-600 text-emerald-600 dark:text-emerald-400'
-                  : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              Права / Суб.
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={inspectorTab === 'mesh'}
-              onClick={() => setInspectorTab('mesh')}
-              className={`flex-1 py-2 px-1.5 text-center transition-colors border-b-2 whitespace-nowrap ${
-                inspectorTab === 'mesh'
-                  ? 'border-cyan-600 text-cyan-600 dark:text-cyan-400'
-                  : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              Мост
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={inspectorTab === 'hitl'}
-              onClick={() => setInspectorTab('hitl')}
-              className={`flex-1 py-2 px-1.5 text-center transition-colors border-b-2 whitespace-nowrap ${
-                inspectorTab === 'hitl'
-                  ? 'border-blue-600 text-blue-600 dark:text-blue-400'
-                  : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              HITL ({pendingApprovals.length})
+              Среда
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={inspectorTab === 'pty'}
               onClick={() => setInspectorTab('pty')}
-              className={`flex-1 py-2 px-1.5 text-center transition-colors border-b-2 whitespace-nowrap ${
+              className={`py-2.5 px-2 text-center transition-colors border-b-2 whitespace-nowrap ${
                 inspectorTab === 'pty'
                   ? 'border-emerald-600 text-emerald-600 dark:text-emerald-400'
                   : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
-              PTY
+              Терминал
             </button>
           </div>
+
+          {(inspectorTab === 'diff' || inspectorTab === 'hitl') && (
+            <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-[#0B0F17] flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setInspectorTab('diff')}
+                className={`flex-1 py-1 px-2 rounded text-[11px] font-medium transition-colors ${
+                  inspectorTab === 'diff'
+                    ? 'bg-amber-600 text-white'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800'
+                }`}
+              >
+                Diff-патчи ({pendingDiffsCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setInspectorTab('hitl')}
+                className={`flex-1 py-1 px-2 rounded text-[11px] font-medium transition-colors ${
+                  inspectorTab === 'hitl'
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800'
+                }`}
+              >
+                HITL и Профиль ({pendingApprovals.length})
+              </button>
+            </div>
+          )}
+
+          {(inspectorTab === 'skills' || inspectorTab === 'subagents' || inspectorTab === 'mesh') && (
+            <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-[#0B0F17] flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => setInspectorTab('skills')}
+                className={`flex-1 py-1 px-2 rounded text-[11px] font-medium transition-colors ${
+                  inspectorTab === 'skills'
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800'
+                }`}
+              >
+                Навыки
+              </button>
+              <button
+                type="button"
+                onClick={() => setInspectorTab('subagents')}
+                className={`flex-1 py-1 px-2 rounded text-[11px] font-medium transition-colors ${
+                  inspectorTab === 'subagents'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800'
+                }`}
+              >
+                Права / Суб.
+              </button>
+              <button
+                type="button"
+                onClick={() => setInspectorTab('mesh')}
+                className={`flex-1 py-1 px-2 rounded text-[11px] font-medium transition-colors ${
+                  inspectorTab === 'mesh'
+                    ? 'bg-cyan-600 text-white'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800'
+                }`}
+              >
+                Worktree / Мост
+              </button>
+            </div>
+          )}
 
           <div className="p-4 space-y-4 max-h-[820px] overflow-y-auto">
             {/* TAB 1: LIVE PLAN / CHECKLIST (TODOS) */}

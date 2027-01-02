@@ -10,37 +10,30 @@ interface Props {
 }
 
 export const ExplainDisclosure: React.FC<Props> = ({
-  title = 'Что это и зачем?',
+  title = 'Справка по модулю',
   what,
   why,
   how,
-  compact = false,
 }) => {
   return (
-    <details className="group rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#0B0F17]/70 text-xs">
-      <summary
-        className={`cursor-pointer select-none flex items-center justify-between gap-2 font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 list-none ${
-          compact ? 'px-2.5 py-1.5' : 'px-3 py-2'
-        }`}
-      >
-        <span className="inline-flex items-center gap-1.5">
-          <HelpCircle className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-          <span>{title}</span>
-        </span>
-        <ChevronDown className="w-3.5 h-3.5 text-slate-400 transition-transform duration-150 group-open:rotate-180 shrink-0" />
+    <details className="group text-[11px] text-slate-500 dark:text-slate-400">
+      <summary className="cursor-pointer select-none inline-flex items-center gap-1.5 py-0.5 font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 list-none transition-colors">
+        <HelpCircle className="w-3 h-3 text-slate-400 group-open:text-blue-500 shrink-0" />
+        <span>{title}</span>
+        <ChevronDown className="w-3 h-3 text-slate-400 transition-transform duration-150 group-open:rotate-180 shrink-0" />
       </summary>
-      <div className="px-3 pb-2.5 pt-1 border-t border-slate-200/80 dark:border-slate-800/80 space-y-1.5 text-slate-600 dark:text-slate-400 leading-relaxed">
+      <div className="mt-1.5 pl-3 border-l border-slate-200 dark:border-slate-800 space-y-1 text-slate-600 dark:text-slate-400 leading-relaxed">
         <div>
-          <span className="font-semibold text-slate-800 dark:text-slate-200">Что делает: </span>
+          <span className="font-medium text-slate-800 dark:text-slate-200">Механика: </span>
           {what}
         </div>
         <div>
-          <span className="font-semibold text-slate-800 dark:text-slate-200">Зачем нужно: </span>
+          <span className="font-medium text-slate-800 dark:text-slate-200">Назначение: </span>
           {why}
         </div>
         {how && (
           <div>
-            <span className="font-semibold text-slate-800 dark:text-slate-200">Как работает в коде/файлах: </span>
+            <span className="font-medium text-slate-800 dark:text-slate-200">Реализация: </span>
             {how}
           </div>
         )}

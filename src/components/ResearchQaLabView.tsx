@@ -447,46 +447,8 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh, initialRe
 
   return (
     <div className="space-y-4">
-      {/* Compact KPI Header */}
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2.5">
-        <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">PrivacyGate</div>
-          <div className={`mt-1 text-xs font-mono font-semibold truncate ${state.privacyScope === 'AIRGAPPED_LOCAL_ONLY' ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
-            {state.privacyScope === 'AIRGAPPED_LOCAL_ONLY' ? 'AIRGAPPED' : 'CLOUD_ALLOWED'}
-          </div>
-        </div>
-        <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">Профиль поиска</div>
-          <div className="mt-1 text-xs font-mono font-semibold text-slate-900 dark:text-slate-100 truncate">{searchProfile}</div>
-        </div>
-        <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">Найдено (BM25)</div>
-          <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-            {docsRes ? docsRes.hits.length : '...'}
-          </div>
-        </div>
-        <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">Canvas DSSIM</div>
-          <div className={`mt-1 text-lg font-mono font-semibold tabular-nums ${ssimMetrics.dssim <= 0.015 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
-            {ssimMetrics.dssim.toFixed(4)}
-          </div>
-        </div>
-        <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">Утечки gitleaks</div>
-          <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-            {qaRes?.gitleaksAudit ? qaRes.gitleaksAudit.realRiskCount : '...'}
-          </div>
-        </div>
-        <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">Связка AST</div>
-          <div className="mt-1 text-xs font-mono font-semibold text-blue-600 dark:text-blue-400 truncate">
-            {linkedAst ? linkedAst.dossierId : savedDossiersCount > 0 ? `${savedDossiersCount} досье готово` : 'индекс готов'}
-          </div>
-        </div>
-      </div>
-
-      {/* Sub-Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-2 p-1.5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+      {/* Sub-Tabs & Inline Status Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
         <div className="flex flex-wrap gap-1" role="tablist" aria-label="Разделы Поиск, CDP и OmniQA">
           {tabs.map((t) => {
             const Icon = t.icon;
@@ -507,7 +469,7 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh, initialRe
                 <Icon className="w-3.5 h-3.5" />
                 <span>{t.label}</span>
                 {t.badge && (
-                  <span className={`px-1.5 py-0.5 text-[10px] font-mono rounded ${active ? 'bg-white/20 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'}`}>
+                  <span className={`px-1.5 py-0.5 text-[10px] font-mono rounded tabular-nums ${active ? 'bg-white/20 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'}`}>
                     {t.badge}
                   </span>
                 )}
@@ -515,18 +477,26 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh, initialRe
             );
           })}
         </div>
-        <button
-          type="button"
-          disabled={qaBusy}
-          onClick={() => {
-            setActiveTab('omniqa');
-            void handleRunQaLab();
-          }}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60 whitespace-nowrap"
-        >
-          <Bug className="w-3.5 h-3.5" />
-          {qaBusy ? 'Запуск QA…' : 'Прогнать OmniQA'}
-        </button>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="whitespace-nowrap">BM25: {docsRes ? docsRes.hits.length : 0}</span>
+            <span className="whitespace-nowrap">DSSIM: {ssimMetrics.dssim.toFixed(4)}</span>
+            <span className="whitespace-nowrap">Утечек: {qaRes?.gitleaksAudit ? qaRes.gitleaksAudit.realRiskCount : 0}</span>
+            <span className="whitespace-nowrap">{linkedAst ? `AST: ${linkedAst.dossierId}` : `${savedDossiersCount} досье`}</span>
+          </div>
+          <button
+            type="button"
+            disabled={qaBusy}
+            onClick={() => {
+              setActiveTab('omniqa');
+              void handleRunQaLab();
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-sans font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60 whitespace-nowrap"
+          >
+            <Bug className="w-3.5 h-3.5" />
+            {qaBusy ? 'Запуск QA…' : 'Прогнать OmniQA'}
+          </button>
+        </div>
       </div>
 
       {/* TAB 1: OpenResearch & Semantic Memory */}

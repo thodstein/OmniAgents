@@ -756,7 +756,7 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
 
           {/* Release Readiness Matrix & Hygiene Quick Actions */}
           <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
               Сводка готовности релиза и целостности
             </h3>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono tabular-nums">

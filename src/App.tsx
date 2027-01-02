@@ -294,15 +294,29 @@ export default function App() {
           })}
         </nav>
 
-        <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-2 text-xs text-slate-500 dark:text-slate-400">
-          <div className="flex items-center justify-between">
-            <span>Контур 1</span>
-            <span className="font-mono">Pure Rust · FRB v2</span>
+        <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5 text-xs text-slate-500 dark:text-slate-400">
+          <div className="flex items-center justify-between gap-2">
+            <span>Ядро</span>
+            <span className="font-mono text-slate-700 dark:text-slate-300">Rust · FRB v2</span>
           </div>
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span>PrivacyGate</span>
-            <span className="font-mono truncate max-w-[130px]">{state?.privacyScope ?? 'STANDARD'}</span>
+            <span className="font-mono text-slate-700 dark:text-slate-300">
+              {state?.privacyScope === 'AIRGAPPED_LOCAL_ONLY' ? 'Air-Gapped' : 'Cloud + Local'}
+            </span>
           </div>
+          <button
+            type="button"
+            onClick={() => handleOpenDiskInspector('.omni')}
+            aria-label="Открыть инспектор диска и артефактов .omni"
+            className="w-full inline-flex items-center justify-between px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 text-slate-700 dark:text-slate-300 hover:border-blue-500 transition-colors"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <HardDrive className="w-3.5 h-3.5 text-slate-400" />
+              <span>Файлы .omni</span>
+            </span>
+            <span className="font-mono text-[10px] text-slate-400">Диск</span>
+          </button>
         </div>
       </aside>
 
@@ -353,8 +367,8 @@ export default function App() {
 
       {/* Main Content Shell */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top Bar Contract: Breadcrumb on Left, Theme + 1 Primary Action on Right */}
-        <header className="h-16 px-4 lg:px-8 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E131F] flex items-center justify-between gap-4 shrink-0">
+        {/* Top Bar Contract: Breadcrumb on Left, Command Search + Theme + 1 Primary Action on Right */}
+        <header className="h-14 px-4 lg:px-8 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E131F] flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -364,54 +378,38 @@ export default function App() {
             >
               <Menu className="w-4 h-4" />
             </button>
-            <div className="text-sm font-medium text-slate-600 dark:text-slate-400 truncate">
+            <div className="text-sm font-medium text-slate-700 dark:text-slate-300 truncate">
               {activeNav.breadcrumb}
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={() => handleOpenDiskInspector('.omni')}
-              aria-label="Открыть инспектор диска и артефактов .omni"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-blue-500 transition-colors"
-            >
-              <HardDrive className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Диск и .omni</span>
-            </button>
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setPaletteOpen(true)}
               aria-label="Открыть быстрый поиск и команды (Ctrl+K)"
-              className="inline-flex items-center gap-2 px-3 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-blue-500 transition-colors"
+              className="inline-flex items-center gap-2 px-3 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-blue-500 transition-colors whitespace-nowrap shrink-0"
             >
               <Command className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Поиск и DAG</span>
+              <span className="hidden sm:inline">Команды</span>
               <span className="font-mono text-[10px] text-slate-400 hidden md:inline">Ctrl+K</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleOpenMobileClient('antigravity_mobile')}
-              aria-label="Открыть полноэкранный мобильный клиент-Франкенштейн"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-emerald-500/50 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Smartphone className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Мобильный клиент</span>
             </button>
             <button
               type="button"
               aria-label={darkMode ? 'Переключить на светлую тему Daylight Paper' : 'Переключить на тёмную тему Dark Obsidian'}
               onClick={() => setDarkMode((d) => !d)}
-              className="p-2 rounded-md border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="p-2 rounded-md border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
             >
               {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
             <button
               type="button"
-              onClick={() => handleNavigate('releases')}
-              className="px-3 sm:px-4 py-2 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0"
+              onClick={() => handleOpenMobileClient('antigravity_mobile')}
+              aria-label="Открыть полноэкранный мобильный клиент"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0"
             >
-              Релизы и Доноры
+              <Smartphone className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Мобильный пульт</span>
             </button>
           </div>
         </header>
