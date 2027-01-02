@@ -172,33 +172,27 @@ export const AllSportsStudioView: React.FC<Props> = ({
   return (
     <div className="space-y-6">
       {/* Header Banner */}
-      <div className="p-5 rounded-xl bg-gradient-to-r from-slate-900 via-slate-800 to-indigo-950 border border-slate-700/80 text-white shadow-xl space-y-3">
+      <div className="p-4 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-3">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-1">
-            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-[11px] font-mono text-emerald-300">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Франкенштейн #25: Booca AllSports 3D Anatomy & Motion Refinement</span>
-            </div>
-            <h1 className="text-xl font-bold tracking-tight text-white flex items-center gap-2">
-              <Dumbbell className="w-5 h-5 text-indigo-400" />
-              3D Биомеханика 1678 видов спорта и 1928 движений в браузере
+            <h1 className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 flex items-center gap-2">
+              <Dumbbell className="w-5 h-5 text-emerald-500" />
+              3D Биомеханика и кинематика AllSports
             </h1>
-            <p className="text-xs text-slate-300 max-w-2xl leading-relaxed">
-              Интерактивная 3D-модель 25 парных мышечных групп, кинематика суставов, 90 рецензируемых исследований спортивной науки, алгоритмы MuJoCo и автономный ИИ-рефайнер движений с экспортом <span className="font-mono text-emerald-300">edits.json</span>.
+            <p className="text-xs text-slate-600 dark:text-slate-400 max-w-2xl leading-relaxed">
+              Интерактивная 3D-модель 25 парных мышечных групп, кинематика суставов, алгоритмы MuJoCo и автономный рефайнер движений с экспортом <span className="font-mono text-emerald-600 dark:text-emerald-400">edits.json</span>.
             </p>
           </div>
 
-          <div className="flex flex-wrap md:flex-col items-start gap-2 shrink-0">
-            <div className="flex items-center gap-2 text-xs font-mono bg-slate-950/60 px-3 py-1.5 rounded-lg border border-slate-700">
-              <span className="text-slate-400">Дисциплин:</span>
-              <span className="font-bold text-emerald-400">1,678</span>
-              <span className="text-slate-600">|</span>
-              <span className="text-slate-400">Движений:</span>
-              <span className="font-bold text-sky-400">1,928</span>
+          <div className="flex flex-wrap items-center gap-2 shrink-0 text-xs font-mono">
+            <div className="bg-slate-50 dark:bg-[#0B0F17] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300">
+              Дисциплин: <span className="font-bold text-emerald-600 dark:text-emerald-400">1,678</span>
             </div>
-            <div className="flex items-center gap-2 text-xs font-mono bg-slate-950/60 px-3 py-1.5 rounded-lg border border-slate-700">
-              <span className="text-slate-400">Исследований:</span>
-              <span className="font-bold text-amber-400">90 с подтверждением</span>
+            <div className="bg-slate-50 dark:bg-[#0B0F17] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300">
+              Движений: <span className="font-bold text-sky-600 dark:text-sky-400">1,928</span>
+            </div>
+            <div className="bg-slate-50 dark:bg-[#0B0F17] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300">
+              Исследований: <span className="font-bold text-amber-600 dark:text-amber-400">90</span>
             </div>
           </div>
         </div>
@@ -323,7 +317,7 @@ export const AllSportsStudioView: React.FC<Props> = ({
                 </h3>
               </div>
               <div
-                className={`px-3 py-1 rounded-full text-xs font-mono font-bold flex items-center gap-1.5 ${
+                className={`px-3 py-1 rounded-md text-xs font-mono font-bold flex items-center gap-1.5 ${
                   auditResult.score >= 85
                     ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800'
                     : auditResult.score >= 65

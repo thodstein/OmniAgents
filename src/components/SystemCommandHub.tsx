@@ -122,11 +122,15 @@ export const SystemCommandHub: React.FC<SystemCommandHubProps> = ({
         ),
         timed('git', () =>
           apiGet<{
+            available?: boolean;
             branch?: string;
+            clean?: boolean;
+            stagedCount?: number;
+            changedFiles?: unknown[];
+            files?: unknown[];
             staged?: unknown[];
             unstaged?: unknown[];
             untracked?: unknown[];
-            files?: unknown[];
             isGitRepo?: boolean;
           }>('/api/ide/git/status'),
         ),
@@ -156,9 +160,11 @@ export const SystemCommandHub: React.FC<SystemCommandHubProps> = ({
       const sessions = remote.val?.sessions ?? [];
       const gitVal = git.val;
       const gitChanged = gitVal
-        ? Array.isArray(gitVal.files)
-          ? gitVal.files.length
-          : (gitVal.staged?.length ?? 0) + (gitVal.unstaged?.length ?? 0) + (gitVal.untracked?.length ?? 0)
+        ? Array.isArray(gitVal.changedFiles)
+          ? gitVal.changedFiles.length
+          : Array.isArray(gitVal.files)
+            ? gitVal.files.length
+            : (gitVal.staged?.length ?? 0) + (gitVal.unstaged?.length ?? 0) + (gitVal.untracked?.length ?? 0)
         : 0;
       const coderList = coders.val?.configs ?? [];
       const watcherList = watchers.val?.watchers ?? [];
@@ -171,7 +177,7 @@ export const SystemCommandHub: React.FC<SystemCommandHubProps> = ({
         wsClients: remote.val?.liveWsClientsCount ?? 0,
         cliDaemons: remote.val?.hostDaemonsCount ?? 0,
         pairedDevices: remote.val?.devices?.length ?? 0,
-        gitBranch: gitVal?.branch || (gitVal?.isGitRepo === false ? 'no-git' : 'main'),
+        gitBranch: gitVal?.branch || (gitVal?.available === false || gitVal?.isGitRepo === false ? 'no-git' : 'main'),
         gitChanged,
         worktreesCount: wt.val?.worktrees?.length ?? 0,
         codersSynced: coderList.filter((c) => c.alreadyConfigured || c.existsInWorkspace).length,
@@ -248,7 +254,7 @@ export const SystemCommandHub: React.FC<SystemCommandHubProps> = ({
       accent: 'text-blue-400',
       Icon: Terminal,
       latencyKey: 'remote',
-      actionLabel: 'Пинг MCP/Рой',
+      actionLabel: 'Опрос роя',
       onAction: () =>
         void runQuickAction('agents', async () => {
           const [mcp, rem] = await Promise.all([
@@ -265,11 +271,14 @@ export const SystemCommandHub: React.FC<SystemCommandHubProps> = ({
           if (sessionCount > 0) {
             const bcast = await apiPost<{
               ok: boolean;
+              okCount?: number;
+              total?: number;
               sentCount?: number;
               results?: Array<{ coder: string; ok: boolean; durationMs: number }>;
             }>('/api/agents/broadcast', { prompt: '/status' });
-            const okSess = (bcast.results ?? []).filter((r) => r.ok).length;
-            bcastSummary = `рассылка /status: ${okSess}/${bcast.sentCount ?? 0} сессий`;
+            const okSess = bcast.okCount ?? (bcast.results ?? []).filter((r) => r.ok).length;
+            const totalSess = bcast.total ?? bcast.sentCount ?? bcast.results?.length ?? sessionCount;
+            bcastSummary = `рассылка /status: ${okSess}/${totalSess} сессий`;
           }
           return {
             tone: mcp.ok ? 'ok' : 'warn',
@@ -288,16 +297,27 @@ export const SystemCommandHub: React.FC<SystemCommandHubProps> = ({
       accent: 'text-cyan-400',
       Icon: Code2,
       latencyKey: 'git',
-      actionLabel: 'Git check',
+      actionLabel: 'Git статус',
       onAction: () =>
         void runQuickAction('ide', async () => {
-          const g = await apiGet<{ branch?: string; files?: unknown[]; isGitRepo?: boolean }>('/api/ide/git/status');
-          const count = Array.isArray(g.files) ? g.files.length : 0;
+          const g = await apiGet<{
+            available?: boolean;
+            branch?: string;
+            stagedCount?: number;
+            changedFiles?: unknown[];
+            files?: unknown[];
+            isGitRepo?: boolean;
+          }>('/api/ide/git/status');
+          const count = Array.isArray(g.changedFiles)
+            ? g.changedFiles.length
+            : Array.isArray(g.files)
+              ? g.files.length
+              : 0;
           return {
             tone: 'ok',
-            text: g.isGitRepo === false
+            text: g.available === false || g.isGitRepo === false
               ? 'IDE готова: Git не инициализирован в рабочей папке.'
-              : `IDE Git (${g.branch || 'main'}): изменённых файлов — ${count}.`,
+              : `IDE Git (${g.branch || 'main'}): изменённых файлов — ${count}${g.stagedCount ? ` (staged: ${g.stagedCount})` : ''}.`,
           };
         }),
     },
@@ -326,7 +346,7 @@ export const SystemCommandHub: React.FC<SystemCommandHubProps> = ({
       sub: `VRAM ${Math.round((state.vramUsedMb / 5200) * 100)}% · RTK сжатие`,
       accent: 'text-indigo-400',
       Icon: Cpu,
-      actionLabel: 'Тест RTK/Skel',
+      actionLabel: 'AST-сжатие',
       onAction: () =>
         void runQuickAction('coder', async () => {
           const [disc, skel] = await Promise.all([
@@ -335,20 +355,29 @@ export const SystemCommandHub: React.FC<SystemCommandHubProps> = ({
               limit: 6,
             }),
             apiPost<{
+              skeleton?: string;
+              skeletonText?: string;
+              originalChars?: number;
+              skeletonChars?: number;
+              savingsPct?: number;
               savedPct?: number;
               rawTokens?: number;
               skeletonTokens?: number;
-              skeletonText?: string;
+              symbols?: string[];
             }>('/api/economy/skeleton', {
               source:
                 'export async function routeContextEconomy(files: string[], budgetTokens: number): Promise<number> {\n  const kept = files.filter(Boolean);\n  return Math.min(budgetTokens, kept.length * 42);\n}\nexport class OmniTokenGuard {\n  verify(limit: number) { return limit > 0; }\n}',
             }),
           ]);
           const topTools = (disc.tools ?? []).slice(0, 3).map((t) => t.id || t.toolName).filter(Boolean).join(', ');
+          const pct = skel.savingsPct ?? skel.savedPct ?? 0;
+          const rawTok = skel.rawTokens ?? Math.max(1, Math.ceil((skel.originalChars ?? 0) / 4));
+          const skelTok = skel.skeletonTokens ?? Math.max(1, Math.ceil((skel.skeletonChars ?? 0) / 4));
+          const skeletonOut = skel.skeleton ?? skel.skeletonText;
           return {
             tone: 'ok',
-            text: `OmniCoder Context Economy: отобрано ${disc.tools?.length ?? 0} MCP (${topTools || 'ok'}) · AST-скелет сжал контекст на ${skel.savedPct ?? 0}% (${skel.rawTokens ?? 0} → ${skel.skeletonTokens ?? 0} ток.).`,
-            output: skel.skeletonText,
+            text: `OmniCoder Context Economy: отобрано ${disc.tools?.length ?? 0} MCP (${topTools || 'ok'}) · AST-скелет сжал контекст на ${pct}% (${rawTok} → ${skelTok} ток.).`,
+            output: skeletonOut,
             tab: 'coder',
             tabLabel: 'Перейти в OmniCoder',
           };
@@ -362,7 +391,7 @@ export const SystemCommandHub: React.FC<SystemCommandHubProps> = ({
       sub: 'OpenResearch · Context7 · CDP',
       accent: 'text-teal-400',
       Icon: Search,
-      actionLabel: 'Аудит QA',
+      actionLabel: 'Проверка QA',
       onAction: () =>
         void runQuickAction('research_qa', async () => {
           const qa = await apiPost<{
@@ -416,16 +445,16 @@ export const SystemCommandHub: React.FC<SystemCommandHubProps> = ({
       accent: 'text-emerald-400',
       Icon: Zap,
       latencyKey: 'coders',
-      actionLabel: 'Синхр. 6',
+      actionLabel: 'Синхр. кодеров',
       onAction: () =>
         void runQuickAction('sync', async () => {
-          const res = await apiPost<{ syncedCount: number; total: number }>('/api/coders/sync-all', {
+          const res = await apiPost<{ syncedCount: number; totalCoders?: number; total?: number }>('/api/coders/sync-all', {
             useOmniRoute: true,
             omniRouteCombo: state.omniRoute?.config.defaultCombo || 'omniroute/auto',
           });
           return {
             tone: 'ok',
-            text: `Синхронизировано кодеров: ${res.syncedCount}/${res.total || 6}.`,
+            text: `Синхронизировано кодеров: ${res.syncedCount}/${res.totalCoders ?? res.total ?? 6}.`,
           };
         }),
     },
@@ -462,11 +491,27 @@ export const SystemCommandHub: React.FC<SystemCommandHubProps> = ({
       actionLabel: 'OmniGC',
       onAction: () =>
         void runQuickAction('releases', async () => {
-          const res = await apiPost<{ freedMb?: number; summary?: string }>('/api/gc/run', {});
+          const res = await apiPost<{
+            freedMb?: number;
+            summary?: string;
+            nvmeFreeGb?: number;
+            report?: {
+              removedTmpFiles?: number;
+              reclaimedMb?: number;
+              aiSlopFindings?: unknown[];
+              realDiskStats?: { freeGb?: number };
+            };
+          }>('/api/gc/run', {});
           await onRefresh();
+          const freedMb = res.report?.reclaimedMb ?? res.freedMb ?? 0;
+          const tmpRemoved = res.report?.removedTmpFiles ?? 0;
+          const freeGb = res.report?.realDiskStats?.freeGb ?? res.nvmeFreeGb ?? 0;
+          const slopCount = res.report?.aiSlopFindings?.length ?? 0;
           return {
-            tone: 'ok',
-            text: res.summary || `OmniGC завершён (освобождено ${res.freedMb ?? 0} МБ).`,
+            tone: slopCount === 0 ? 'ok' : 'warn',
+            text:
+              res.summary ||
+              `OmniGC завершён: tmp удалено ${tmpRemoved}, освобождено ${freedMb} МБ · NVMe свободно ${freeGb} ГБ · slop=${slopCount}.`,
           };
         }),
     },
@@ -489,11 +534,12 @@ export const SystemCommandHub: React.FC<SystemCommandHubProps> = ({
               riskFlags: unknown[];
               summary: string;
             }>('/api/allsports/audit', { motionId: 'powerlifting_back_squat' }),
-            apiGet<{ slides?: unknown[]; topic?: string; themeColor?: string }>('/api/slides/active'),
+            apiGet<{ deck?: { slides?: unknown[] }; slides?: unknown[] }>('/api/slides/active'),
           ]);
+          const slidesCount = deck.deck?.slides?.length ?? deck.slides?.length ?? 0;
           return {
             tone: audit.isSafe ? 'ok' : 'warn',
-            text: `AllSports 3D (${audit.motionId}): оценка ${audit.score}/100, рисков ${audit.riskFlags?.length ?? 0} · OmniSlides: ${deck.slides?.length ?? 0} слайдов готово.`,
+            text: `AllSports 3D (${audit.motionId}): оценка ${audit.score}/100, рисков ${audit.riskFlags?.length ?? 0} · OmniSlides: ${slidesCount} слайдов готово.`,
             output: audit.summary,
             tab: 'studio',
             tabLabel: 'Открыть Студию 3D',

@@ -106,12 +106,12 @@ export const AllSportsAnatomyViewer: React.FC<Props> = ({
     if (!container) return;
 
     const width = container.clientWidth || 800;
-    const height = container.clientHeight || 520;
+    const height = container.clientHeight || 430;
 
     // 1. Scene, Camera, Renderer
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x0a0f1d);
-    scene.fog = new THREE.FogExp2(0x0a0f1d, 0.08);
+    scene.background = new THREE.Color(0x080d1a);
+    scene.fog = new THREE.FogExp2(0x080d1a, 0.08);
 
     const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 40);
     camera.position.set(0, 1.3, 3.4);
@@ -141,7 +141,7 @@ export const AllSportsAnatomyViewer: React.FC<Props> = ({
     }
 
     // 2. Lighting Rig
-    const hemiLight = new THREE.HemisphereLight(0x7dd3fc, 0x1e293b, 1.2);
+    const hemiLight = new THREE.HemisphereLight(0x7dd3fc, 0x1e293b, 0.78);
     scene.add(hemiLight);
 
     const keyLight = new THREE.DirectionalLight(0xfff7ed, 2.0);
@@ -480,11 +480,11 @@ export const AllSportsAnatomyViewer: React.FC<Props> = ({
 
         if (isSelected) {
           mat.color.setHex(0xffffff);
-          mat.emissive.set(heatColor).multiplyScalar(0.7);
+          mat.emissive.set(heatColor).multiplyScalar(0.55);
           mesh.scale.set(1.2, 1.2, 1.2);
         } else {
           mat.color.copy(heatColor);
-          mat.emissive.copy(heatColor).multiplyScalar(loadVal > 80 ? 0.4 : 0.05);
+          mat.emissive.copy(heatColor).multiplyScalar(loadVal > 82 ? 0.32 : 0.04);
           mesh.scale.set(1, 1, 1);
         }
       });
@@ -538,7 +538,7 @@ export const AllSportsAnatomyViewer: React.FC<Props> = ({
   };
 
   return (
-    <div className="relative w-full h-[520px] rounded-xl overflow-hidden bg-slate-950 border border-slate-800 select-none">
+    <div className="relative w-full h-[430px] rounded-xl overflow-hidden bg-slate-950 border border-slate-800 select-none">
       {/* 3D WebGL Canvas Mounting Container */}
       <div ref={mountRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
 

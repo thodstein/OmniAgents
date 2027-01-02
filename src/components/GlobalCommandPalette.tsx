@@ -89,11 +89,11 @@ export const GlobalCommandPalette: React.FC<Props> = ({
         onExecute: async () => {
           setActionStatus('Синхронизация 6 кодеров…');
           try {
-            const res = await apiPost<{ syncedCount: number; total: number }>('/api/coders/sync-all', {
+            const res = await apiPost<{ syncedCount: number; totalCoders?: number; total?: number }>('/api/coders/sync-all', {
               useOmniRoute: true,
               omniRouteCombo: state?.omniRoute?.config.defaultCombo || 'omniroute/auto',
             });
-            setActionStatus(`Синхронизировано кодеров: ${res.syncedCount}/${res.total || 6}.`);
+            setActionStatus(`Синхронизировано кодеров: ${res.syncedCount}/${res.totalCoders ?? res.total ?? 6}.`);
           } catch (err) {
             setActionStatus(`Ошибка: ${(err as Error).message}`);
           }

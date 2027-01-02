@@ -449,95 +449,12 @@ export async function runIdeCommand(workspaceRoot: string, rawCommand: string): 
   }
 }
 
-export interface IdeSymbolItem {
-  name: string;
-  kind: 'function' | 'class' | 'interface' | 'type' | 'const' | 'struct' | 'method';
-  line: number;
-  exported: boolean;
-}
-
-export function extractIdeSymbols(content: string, language: string): IdeSymbolItem[] {
-  const lines = content.split('\n');
-  const symbols: IdeSymbolItem[] = [];
-  const seen = new Set<string>();
-
-  for (let i = 0; i < lines.length; i++) {
-    const lineNo = i + 1;
-    const raw = lines[i];
-    const trimmed = raw.trim();
-    if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('#')) {
-      continue;
-    }
-
-    if (language === 'typescript' || language === 'javascript') {
-      const fnMatch = trimmed.match(/^(export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)/);
-      if (fnMatch) {
-        const key = `fn:${fnMatch[2]}:${lineNo}`;
-        if (!seen.has(key)) {
-          seen.add(key);
-          symbols.push({ name: fnMatch[2], kind: 'function', line: lineNo, exported: Boolean(fnMatch[1]) });
-        }
-        continue;
-      }
-
-      const clsMatch = trimmed.match(/^(export\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)/);
-      if (clsMatch) {
-        symbols.push({ name: clsMatch[2], kind: 'class', line: lineNo, exported: Boolean(clsMatch[1]) });
-        continue;
-      }
-
-      const ifaceMatch = trimmed.match(/^(export\s+)?interface\s+([A-Za-z_$][A-Za-z0-9_$]*)/);
-      if (ifaceMatch) {
-        symbols.push({ name: ifaceMatch[2], kind: 'interface', line: lineNo, exported: Boolean(ifaceMatch[1]) });
-        continue;
-      }
-
-      const typeMatch = trimmed.match(/^(export\s+)?type\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=/);
-      if (typeMatch) {
-        symbols.push({ name: typeMatch[2], kind: 'type', line: lineNo, exported: Boolean(typeMatch[1]) });
-        continue;
-      }
-
-      const constMatch = trimmed.match(
-        /^(export\s+)?const\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?::[^=]+)?=\s*(?:React\.FC|async\s*\(|\(|function\b|useCallback|useMemo)/,
-      );
-      if (constMatch) {
-        symbols.push({ name: constMatch[2], kind: 'const', line: lineNo, exported: Boolean(constMatch[1]) });
-        continue;
-      }
-
-      const exportConstSimple = trimmed.match(/^export\s+const\s+([A-Za-z_$][A-Za-z0-9_$]*)\b/);
-      if (exportConstSimple) {
-        symbols.push({ name: exportConstSimple[1], kind: 'const', line: lineNo, exported: true });
-        continue;
-      }
-    } else if (language === 'rust') {
-      const rFn = trimmed.match(/^(pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)/);
-      if (rFn) {
-        symbols.push({ name: rFn[2], kind: 'function', line: lineNo, exported: Boolean(rFn[1]) });
-        continue;
-      }
-      const rStruct = trimmed.match(/^(pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait)\s+([A-Za-z_][A-Za-z0-9_]*)/);
-      if (rStruct) {
-        symbols.push({ name: rStruct[2], kind: 'struct', line: lineNo, exported: Boolean(rStruct[1]) });
-        continue;
-      }
-    } else if (language === 'python') {
-      const pyFn = trimmed.match(/^(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)/);
-      if (pyFn) {
-        symbols.push({ name: pyFn[1], kind: 'function', line: lineNo, exported: !pyFn[1].startsWith('_') });
-        continue;
-      }
-      const pyCls = trimmed.match(/^class\s+([A-Za-z_][A-Za-z0-9_]*)/);
-      if (pyCls) {
-        symbols.push({ name: pyCls[1], kind: 'class', line: lineNo, exported: !pyCls[1].startsWith('_') });
-        continue;
-      }
-    }
-  }
-
-  return symbols.slice(0, 120);
-}
+export {
+  extractIdeSymbols,
+  extractTscDiagnosticLinks as extractDiagnosticLinks,
+  type IdeDiagnosticLink,
+  type IdeSymbolItem,
+} from '../utils/ideClientHelpers';
 
 export interface InlineDiffLine {
   type: 'context' | 'add' | 'remove';

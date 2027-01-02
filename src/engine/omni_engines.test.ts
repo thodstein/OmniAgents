@@ -19,13 +19,17 @@ import {
 import {
   buildNativePptxBase64,
   exportPortableOmnidistill,
+  formatTracePreviewForModel,
   generatePresentationFromArticle,
   performAtomicDonorUpdate,
   recompileOmnidistillForModel,
   runOmniGcSweep,
   runShadowExamGate,
+  upsertCitationRecord,
   verifyCitationAndRetractionGate,
 } from './distill_slides_science';
+import { extractDiagnosticLinks, extractIdeSymbols } from './ide_workbench';
+import { filterPrimaryAndSubagentSessions } from './agent_client_helpers';
 import {
   analyze3dAssetMeshopt,
   analyzeClipboardStacktrace,
@@ -3789,6 +3793,91 @@ test('Test 53: Windows Local LLM custom llmFormat routing & loopback-only custom
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test('Test 54: Citation deduplication helper & OmniSlides live-edit export recomputation', async () => {
+  // 1. upsertCitationRecord dedupes case-insensitively and preserves recency + max cap
+  let list = upsertCitationRecord([], { identifier: '10.1038/a', title: 'Old' }, 2);
+  list = upsertCitationRecord(list, { identifier: '10.1038/b', title: 'B' }, 2);
+  list = upsertCitationRecord(list, { identifier: '10.1038/A', title: 'New' }, 2);
+  assert.equal(list.length, 2);
+  assert.equal(list[0].title, 'New');
+  list = upsertCitationRecord(list, { identifier: '10.1038/c', title: 'C' }, 2);
+  assert.equal(list.length, 2);
+  assert.equal(list[0].identifier, '10.1038/c');
+
+  // 2. Editing a deck updates PPTX hash/bytes and multiFormat exports consistently
+  const deck = generatePresentationFromArticle('Первоначальный слайд.', 'verbatim_100', '#1E3A5F');
+  const pptxBefore = await buildNativePptxBase64(deck);
+  deck.slides[0].title = 'Обновлённый заголовок слайда';
+  deck.slides[0].bodyText = 'Обновлённый текст презентации после редактирования.';
+  const pptxAfter = await buildNativePptxBase64(deck);
+  const multi = buildMultiFormatPublication(deck);
+  assert.notEqual(pptxBefore.blake3, pptxAfter.blake3);
+  assert.ok(pptxAfter.bytes > 400);
+  assert.ok(multi.typstSource.includes('Обновлённый заголовок слайда'));
+  assert.ok(multi.revealHtml.includes('Обновлённый текст презентации после редактирования.'));
+});
+
+test('Test 55: JSON symbol extraction, tsc diagnostic links, model-swap previewer, and subagent session grouping', () => {
+  // 1. JSON top-level keys extracted cleanly
+  const pkgJson = '{\n  "name": "omniagents",\n  "version": "8.1.0",\n  "scripts": {\n    "dev": "tsx server.ts"\n  }\n}';
+  const jsonSymbols = extractIdeSymbols(pkgJson, 'json');
+  assert.deepEqual(
+    jsonSymbols.map((s) => s.name),
+    ['name', 'version', 'scripts'],
+  );
+
+  // 2. TypeScript diagnostic links
+  const diagLinks = extractDiagnosticLinks([
+    'src/App.tsx(42,15): error TS2322: Type string is not assignable.',
+    'server.ts:108:3 - error TS2304: Cannot find name foo.',
+    'General warning without location',
+  ]);
+  assert.equal(diagLinks[0].file, 'src/App.tsx');
+  assert.equal(diagLinks[0].line, 42);
+  assert.equal(diagLinks[1].file, 'server.ts');
+  assert.equal(diagLinks[1].line, 108);
+  assert.equal(diagLinks[2].file, null);
+
+  // 3. Model-Swap instant preview helper
+  const trace = {
+    id: 'tr-test-1',
+    timestamp: '2026-12-20T10:00:00Z',
+    domainTag: 'rust_core' as const,
+    privacyScope: 'STANDARD_CLOUD_ALLOWED' as const,
+    teacherModel: 'claude-opus',
+    kind: 'sft_golden' as const,
+    canonicalSystem: 'Use Result in Rust.',
+    activeToolsSchema: ['omni-ast-mcp'],
+    messages: [{ role: 'user' as const, content: 'Fix unwrap' }],
+    chosen: 'Use ? operator',
+    verification: { stopGatesPassed: true, userApproved: true, qualityScore: 0.95 },
+  };
+  assert.ok(formatTracePreviewForModel(trace, 'qwen_chatml').renderedPrompt.includes('<|im_start|>'));
+  assert.ok(formatTracePreviewForModel(trace, 'gemma3').renderedPrompt.includes('<start_of_turn>'));
+  assert.ok(formatTracePreviewForModel(trace, 'llama3_instruct').renderedPrompt.includes('<|begin_of_text|>'));
+  assert.ok(formatTracePreviewForModel(trace, 'deepseek_coder').renderedPrompt.includes('### Instruction:'));
+
+  // 4. Primary vs Subagent session grouping
+  const sessions = [
+    { id: 'main-1', title: 'Main Agent', coder: 'claude_code', model: 'm1', status: 'idle', pinned: false },
+    { id: 'sub-1', title: '[sub:review] /diff', coder: 'claude_code', model: 'm1', status: 'idle', parentSessionId: 'main-1', subagentRole: 'review' },
+    { id: 'sub-pin', title: '[sub:explore] /rg', coder: 'omnicoder', model: 'm1', status: 'idle', pinned: true, parentSessionId: 'main-1', subagentRole: 'explore' },
+    { id: 'sub-run', title: '[sub:test] /test', coder: 'opencode', model: 'm2', status: 'running', parentSessionId: 'main-1', subagentRole: 'test' },
+  ];
+  const hiddenSubs = filterPrimaryAndSubagentSessions(sessions, { includeSubagents: false });
+  assert.equal(hiddenSubs.primaryCount, 1);
+  assert.equal(hiddenSubs.subagentCount, 3);
+  assert.deepEqual(hiddenSubs.cleanableSubagentIds, ['sub-1']);
+  assert.equal(hiddenSubs.items.some((s) => s.id === 'sub-1'), false);
+  assert.equal(hiddenSubs.items.some((s) => s.id === 'sub-pin'), false);
+  assert.equal(hiddenSubs.items[0].id, 'main-1');
+  assert.equal(hiddenSubs.items.some((s) => s.id === 'sub-run'), true);
+
+  const allShown = filterPrimaryAndSubagentSessions(sessions, { includeSubagents: true });
+  assert.equal(allShown.items.length, 4);
+});
+
 
 
 

@@ -117,15 +117,39 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh, initialRe
     Array<{ manifest: string; ecosystem: string; count: number; topPackages: string[]; queryHint: string }>
   >([]);
   const [qaBusy, setQaBusy] = useState(false);
+  const [savedDossiersCount, setSavedDossiersCount] = useState(0);
 
   useEffect(() => {
+    let cancelled = false;
     void apiGet<{ manifests: Array<{ manifest: string; ecosystem: string; count: number; topPackages: string[]; queryHint: string }> }>(
       '/api/research/manifests',
     )
-      .then((res) => setWorkspaceManifests(res.manifests))
-      .catch(() => {
-        // ignore if unreachable
-      });
+      .then((res) => {
+        if (!cancelled) setWorkspaceManifests(res.manifests);
+      })
+      .catch(() => {});
+
+    void apiPost<OfflineDocSearchResult>('/api/research/docs', { query: 'blake3 zeroize' })
+      .then((res) => {
+        if (!cancelled) setDocsRes(res);
+      })
+      .catch(() => {});
+
+    void apiPost<OmniQaSuiteReport>('/api/qa/lab', { ssimDelta: 0.0042 })
+      .then((res) => {
+        if (!cancelled) setQaRes(res);
+      })
+      .catch(() => {});
+
+    void apiGet<{ dossiers?: unknown[] }>('/api/research/openresearch/history')
+      .then((res) => {
+        if (!cancelled && Array.isArray(res?.dossiers)) setSavedDossiersCount(res.dossiers.length);
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
   const [qaRes, setQaRes] = useState<(OmniQaSuiteReport & {
     realAuditDetails?: {
@@ -438,7 +462,7 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh, initialRe
         <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
           <div className="text-[11px] text-slate-500 dark:text-slate-400">Найдено (BM25)</div>
           <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-            {docsRes ? docsRes.hits.length : '—'}
+            {docsRes ? docsRes.hits.length : '...'}
           </div>
         </div>
         <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
@@ -450,13 +474,13 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh, initialRe
         <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
           <div className="text-[11px] text-slate-500 dark:text-slate-400">Утечки gitleaks</div>
           <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-            {qaRes?.gitleaksAudit ? qaRes.gitleaksAudit.realRiskCount : '—'}
+            {qaRes?.gitleaksAudit ? qaRes.gitleaksAudit.realRiskCount : '...'}
           </div>
         </div>
         <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
           <div className="text-[11px] text-slate-500 dark:text-slate-400">Связка AST</div>
           <div className="mt-1 text-xs font-mono font-semibold text-blue-600 dark:text-blue-400 truncate">
-            {linkedAst ? linkedAst.dossierId : 'не выбрана'}
+            {linkedAst ? linkedAst.dossierId : savedDossiersCount > 0 ? `${savedDossiersCount} досье готово` : 'индекс готов'}
           </div>
         </div>
       </div>

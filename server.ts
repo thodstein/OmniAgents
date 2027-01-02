@@ -133,6 +133,7 @@ import {
   recompileOmnidistillForModel,
   runShadowExamGate,
   sanitizeSecrets,
+  upsertCitationRecord,
   type ArchiveRecord,
   type DeckMode,
   type DistillTraceRecord,
@@ -5366,28 +5367,36 @@ async function startServer() {
 
   // 11. OmniSlides (Verbatim 100% / Condensed Executive + Live URL Ingest + Real .pptx + Shared Deck State for Mobile Remote)
   const activeDeckPath = path.join(OMNI_DATA_DIR, 'active-deck.json');
-  app.get('/api/slides/active', (_req, res) => {
+  app.get('/api/slides/active', async (_req, res) => {
+    let stored: { deck: ReturnType<typeof generatePresentationFromArticle>; sourceTitle?: string; updatedAt: string } | null = null;
     if (fs.existsSync(activeDeckPath)) {
       try {
-        res.json(JSON.parse(fs.readFileSync(activeDeckPath, 'utf8')));
-        return;
+        const parsed = JSON.parse(fs.readFileSync(activeDeckPath, 'utf8'));
+        if (parsed?.deck?.slides?.length) {
+          stored = parsed;
+        }
       } catch {
         // fallback below
       }
     }
-    const defaultDeck = generatePresentationFromArticle(
-      'OmniAgents OS v8.1 объединяет оркестрацию агентов, Context Economy, Byte-Budget Guard и прямой роутинг навыков во все 9 кодеров. Живой пульт докладчика управляет реальными слайдами с проверкой контраста WCAG AAA.',
-      'verbatim_100',
-      '#1E3A5F',
-      [],
-    );
-    try {
-      fs.mkdirSync(path.dirname(activeDeckPath), { recursive: true });
-      fs.writeFileSync(activeDeckPath, JSON.stringify({ deck: defaultDeck, updatedAt: new Date().toISOString() }, null, 2), 'utf-8');
-    } catch {
-      // ignore disk write errors
+    if (!stored) {
+      const defaultDeck = generatePresentationFromArticle(
+        'OmniAgents OS v8.1 объединяет оркестрацию агентов, Context Economy, Byte-Budget Guard и прямой роутинг навыков во все 9 кодеров. Живой пульт докладчика управляет реальными слайдами с проверкой контраста WCAG AAA.',
+        'verbatim_100',
+        '#1E3A5F',
+        [],
+      );
+      stored = { deck: defaultDeck, updatedAt: new Date().toISOString() };
+      try {
+        fs.mkdirSync(path.dirname(activeDeckPath), { recursive: true });
+        fs.writeFileSync(activeDeckPath, JSON.stringify(stored, null, 2), 'utf-8');
+      } catch {
+        // ignore disk write errors
+      }
     }
-    res.json({ deck: defaultDeck, updatedAt: new Date().toISOString() });
+    const pptx = await buildNativePptxBase64(stored.deck);
+    const multiFormat = buildMultiFormatPublication(stored.deck);
+    res.json({ ...stored, pptx, multiFormat });
   });
 
   // 11b. OmniRoute Universal AI Gateway & Frankenstein Super-Router (/api/omniroute/*)
@@ -5722,7 +5731,8 @@ async function startServer() {
     });
   });
 
-  app.post('/api/slides/live-edit', (req, res) => {
+  app.post('/api/slides/live-edit', async (req, res) => {
+    const action = typeof req.body?.action === 'string' ? req.body.action : 'edit';
     const slideIndex = Number(req.body?.slideIndex ?? 1);
     const noteAppend = String(req.body?.noteAppend ?? '').trim();
     const speakerNotesOverride = typeof req.body?.speakerNotes === 'string' ? req.body.speakerNotes : undefined;
@@ -5731,14 +5741,48 @@ async function startServer() {
     const bgHexOverride = typeof req.body?.backgroundHex === 'string' && /^#[0-9a-fA-F]{6}$/.test(req.body.backgroundHex.trim())
       ? req.body.backgroundHex.trim()
       : undefined;
-    let stored: { deck: ReturnType<typeof generatePresentationFromArticle>; updatedAt: string } = fs.existsSync(activeDeckPath)
+    let stored: { deck: ReturnType<typeof generatePresentationFromArticle>; sourceTitle?: string; updatedAt: string } = fs.existsSync(activeDeckPath)
       ? JSON.parse(fs.readFileSync(activeDeckPath, 'utf8'))
       : {
           deck: generatePresentationFromArticle('OmniAgents OS v8.1 Пульт докладчика — активный набор слайдов.', 'verbatim_100', '#1E3A5F', []),
           updatedAt: new Date().toISOString(),
         };
-    const slide = stored.deck.slides.find((s) => s.index === slideIndex) ?? stored.deck.slides[0];
-    if (slide) {
+
+    let slide = stored.deck.slides.find((s) => s.index === slideIndex) ?? stored.deck.slides[0];
+
+    if (action === 'add') {
+      const insertAfterPos = Math.max(0, stored.deck.slides.findIndex((s) => s.index === slideIndex));
+      const newBg = bgHexOverride ?? slide?.backgroundHex ?? '#1E3A5F';
+      const newSlide = {
+        index: stored.deck.slides.length + 1,
+        partLabel: `Custom ${stored.deck.slides.length + 1}`,
+        title: titleOverride || `Новый слайд #${stored.deck.slides.length + 1}`,
+        bodyText: bodyTextOverride ?? 'Ключевой тезис и измеримый результат этапа.',
+        speakerNotes: speakerNotesOverride ?? 'Заметки докладчика для нового слайда.',
+        citations: [],
+        backgroundHex: newBg,
+        textHex: '#FFFFFF',
+        scrimOpacity: 0.48,
+        wcagContrastRatio: 11.4,
+        wcagGrade: 'AAA' as const,
+      };
+      stored.deck.slides.splice(insertAfterPos + 1, 0, newSlide);
+      stored.deck.slides.forEach((s, idx) => {
+        s.index = idx + 1;
+      });
+      slide = stored.deck.slides[insertAfterPos + 1];
+    } else if (action === 'delete') {
+      if (stored.deck.slides.length > 1) {
+        const idxToRemove = stored.deck.slides.findIndex((s) => s.index === slideIndex);
+        if (idxToRemove >= 0) {
+          stored.deck.slides.splice(idxToRemove, 1);
+          stored.deck.slides.forEach((s, idx) => {
+            s.index = idx + 1;
+          });
+          slide = stored.deck.slides[Math.min(idxToRemove, stored.deck.slides.length - 1)];
+        }
+      }
+    } else if (slide) {
       if (titleOverride) slide.title = titleOverride;
       if (bodyTextOverride !== undefined) slide.bodyText = bodyTextOverride;
       if (bgHexOverride) {
@@ -5760,7 +5804,9 @@ async function startServer() {
     stored.updatedAt = new Date().toISOString();
     fs.mkdirSync(path.dirname(activeDeckPath), { recursive: true });
     fs.writeFileSync(activeDeckPath, JSON.stringify(stored, null, 2), 'utf8');
-    res.json({ ok: true, ...stored, editedSlide: slide });
+    const pptx = await buildNativePptxBase64(stored.deck);
+    const multiFormat = buildMultiFormatPublication(stored.deck);
+    res.json({ ok: true, ...stored, pptx, multiFormat, editedSlide: slide });
   });
 
   app.post('/api/slides/generate', async (req, res) => {
@@ -5803,10 +5849,52 @@ async function startServer() {
     res.json({ deck, pptx, multiFormat, sourceUrl, sourceTitle, injectionsBlocked });
   });
 
+  const scienceCitationsPath = path.join(OMNI_DATA_DIR, 'science', 'citations.json');
+  const readSavedCitations = (): Array<{ identifier: string }> => {
+    if (!fs.existsSync(scienceCitationsPath)) return [];
+    try {
+      const parsed = JSON.parse(fs.readFileSync(scienceCitationsPath, 'utf8'));
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  };
+  const writeSavedCitations = (items: Array<{ identifier: string }>) => {
+    fs.mkdirSync(path.dirname(scienceCitationsPath), { recursive: true });
+    fs.writeFileSync(scienceCitationsPath, JSON.stringify(items.slice(0, 50), null, 2), 'utf8');
+  };
+
+  app.get('/api/science/citations', (_req, res) => {
+    res.json({ ok: true, citations: readSavedCitations() });
+  });
+
+  app.delete('/api/science/citations', (req, res) => {
+    const idToRemove = typeof req.query.identifier === 'string'
+      ? req.query.identifier.trim()
+      : typeof req.body?.identifier === 'string'
+        ? req.body.identifier.trim()
+        : '';
+    if (idToRemove) {
+      const remaining = readSavedCitations().filter(
+        (c) => c.identifier.trim().toLowerCase() !== idToRemove.toLowerCase(),
+      );
+      writeSavedCitations(remaining);
+      res.json({ ok: true, citations: remaining });
+      return;
+    }
+    writeSavedCitations([]);
+    res.json({ ok: true, citations: [] });
+  });
+
   app.post('/api/science/verify-citation', async (req, res) => {
     const identifier = String(req.body?.identifier ?? '');
     try {
-      res.json(await verifyCitationLive(identifier, state.privacyScope));
+      const result = await verifyCitationLive(identifier, state.privacyScope);
+      if (result.identifier) {
+        const nextList = upsertCitationRecord(readSavedCitations(), result, 50);
+        writeSavedCitations(nextList);
+      }
+      res.json(result);
     } catch (err) {
       res.status(403).json({ error: (err as Error).message, privacyBlocked: true });
     }

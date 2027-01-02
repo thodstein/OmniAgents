@@ -22,7 +22,13 @@ import {
 } from 'lucide-react';
 import { apiPost, type OmniAppState } from '../api/client';
 import { ExplainDisclosure } from './ExplainDisclosure';
-import type { PortableDistillPackage, ShadowExamResult, TargetModelFamily } from '../engine/distill_slides_science';
+import {
+  formatTracePreviewForModel,
+  type DistillTraceRecord,
+  type PortableDistillPackage,
+  type ShadowExamResult,
+  type TargetModelFamily,
+} from '../engine/distill_slides_science';
 
 interface Props {
   state: OmniAppState;
@@ -190,6 +196,24 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
   const activeLoraVramGb = stats.activeLora ? Number((stats.activeLora.sizeMb / 1024).toFixed(2)) : 0;
   const totalVramGb = Number((selectedModelMeta.vramGb + activeLoraVramGb + 0.35).toFixed(2));
   const vramPct = Math.min(100, Math.round((totalVramGb / VRAM_BUDGET_GB) * 100));
+
+  const liveTemplatePreview = useMemo(() => {
+    const sampleTrace: DistillTraceRecord = state.distillTraces[0] ?? {
+      id: 'preview-trace-01',
+      timestamp: new Date().toISOString(),
+      domainTag: 'rust_core',
+      privacyScope: 'STANDARD_CLOUD_ALLOWED',
+      teacherModel: teacherModel || 'claude-opus',
+      kind,
+      canonicalSystem: 'Ты — инженер OmniAgents OS. Пиши чистый, типобезопасный код без .unwrap() и утечек секретов.',
+      activeToolsSchema: ['omni_rg_search', 'omni_dcg_evaluate'],
+      messages: [{ role: 'user', content: prompt }],
+      chosen,
+      rejected: kind === 'orpo_correction' ? rejected : undefined,
+      verification: { stopGatesPassed: true, compilerOrTestOk: true, secretsRedacted: 0 },
+    };
+    return formatTracePreviewForModel(sampleTrace, targetTemplate);
+  }, [state.distillTraces, teacherModel, kind, prompt, chosen, rejected, targetTemplate]);
 
   const applyPreset = (p: (typeof TRACE_PRESETS)[number]) => {
     setDomainTag(p.domainTag);
@@ -650,13 +674,31 @@ export const DistillView: React.FC<Props> = ({ state, onRefresh }) => {
             </div>
 
             {!compiledResult && !examResult && !compileResult && (
-              <div className="p-6 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-center space-y-2">
-                <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  Пайплайн готов к запуску для модели <span className="font-mono">{selectedModelMeta.baseModel}</span>
+              <div className="p-4 rounded-lg bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="font-semibold text-slate-800 dark:text-slate-200">
+                    Живой предпросмотр шаблона (<span className="font-mono text-blue-600 dark:text-blue-400">{selectedModelMeta.baseModel}</span> · {targetTemplate})
+                  </div>
+                  <span className="font-mono text-[11px] text-slate-500">
+                    Трасса #{liveTemplatePreview.id} · {liveTemplatePreview.kind}
+                  </span>
                 </div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Нажмите «Перекомпилировать» чтобы собрать реальный пакет .omnidistill.zst с Replay Buffer 25%, или «QLoRA + Shadow Exam» чтобы выполнить trainer.py и получить оценку качества.
-                </p>
+                <pre className="p-3 rounded bg-slate-950 text-emerald-300 border border-slate-800 text-[11px] font-mono overflow-x-auto max-h-48 whitespace-pre-wrap">
+                  {liveTemplatePreview.renderedPrompt}
+                </pre>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                  <span>При переключении модели сверху шаблон токенизации перестраивается мгновенно без пересборки датасета.</span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleRecompile(false)}
+                      className="px-2.5 py-1 rounded bg-blue-600 text-white font-medium hover:bg-blue-700 disabled:opacity-50"
+                    >
+                      Собрать .omnidistill.zst
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
 

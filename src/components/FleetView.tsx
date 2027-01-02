@@ -12,6 +12,7 @@ import {
   Plus,
   RefreshCw,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   TerminalSquare,
   Trash2,
@@ -807,6 +808,85 @@ export const FleetView: React.FC<Props> = ({
 
       {dashboardTab === 'overview' && (
         <div className="space-y-6">
+          {/* Unified Governance & Routing Control Bar */}
+          <section
+            aria-label="Единая политика безопасности, автономности и маршрутизации"
+            className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-3"
+          >
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <ShieldCheck className={`w-4 h-4 shrink-0 ${state.privacyScope === 'AIRGAPPED_LOCAL_ONLY' ? 'text-amber-500' : 'text-emerald-500'}`} />
+                <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  Единое управление политиками ОС
+                </span>
+                <span className="hidden sm:inline text-[11px] text-slate-400">
+                  PrivacyGate · Профиль · Роутинг · Бюджет
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                <span>Шаги: <strong className="text-slate-900 dark:text-slate-100">{state.budget.usedSteps}/{state.budget.maxSteps}</strong></span>
+                <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
+                <span>Токены: <strong className="text-slate-900 dark:text-slate-100">{Math.round(state.budget.usedTokens / 1000)}k/{Math.round(state.budget.maxTokens / 1000)}k</strong></span>
+                <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
+                <span>Свитчер: <strong className="text-slate-900 dark:text-slate-100">{state.switchStrategy}</strong></span>
+                <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
+                <span>Воркеры: <strong className="text-slate-900 dark:text-slate-100">{state.workers.filter((w) => w.status === 'running').length}/{state.workers.length}</strong></span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-2.5 border-t border-slate-100 dark:border-slate-800/80 text-xs">
+              <label className="flex flex-col gap-1 min-w-0">
+                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Контур (PrivacyGate)</span>
+                <select
+                  aria-label="Режим приватности PrivacyGate"
+                  value={state.privacyScope}
+                  onChange={(e) => void handlePolicyChange({ privacyScope: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 font-mono text-[11px] text-slate-900 dark:text-slate-100"
+                >
+                  <option value="STANDARD_CLOUD_ALLOWED">Cloud + Local (Standard)</option>
+                  <option value="AIRGAPPED_LOCAL_ONLY">Air-Gapped Local Only</option>
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-1 min-w-0">
+                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Автономность агентов</span>
+                <select
+                  aria-label="Профиль автономности агентов"
+                  value={state.autonomyProfile}
+                  onChange={(e) => void handlePolicyChange({ autonomyProfile: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 font-mono text-[11px] text-slate-900 dark:text-slate-100"
+                >
+                  <option value="Autopilot">Autopilot</option>
+                  <option value="Standard">Standard (HITL)</option>
+                  <option value="Paranoid">Paranoid (Strict)</option>
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-1 min-w-0">
+                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Комбо роутинга OmniRoute</span>
+                <select
+                  aria-label="Маршрутизация OmniRoute по умолчанию"
+                  value={state.omniRoute?.config.defaultCombo || 'omniroute/auto'}
+                  onChange={(e) => {
+                    const combo = e.target.value;
+                    void apiPost('/api/omniroute/config', { defaultCombo: combo })
+                      .then(() => {
+                        setNotice(`Маршрутизатор переключён на ${combo}.`);
+                        return onRefresh();
+                      })
+                      .catch((err) => setError((err as Error).message));
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 font-mono text-[11px] text-slate-900 dark:text-slate-100"
+                >
+                  <option value="omniroute/auto">omniroute/auto</option>
+                  <option value="omniroute/auto-code">omniroute/auto-code</option>
+                  <option value="omniroute/coding-best">omniroute/coding-best</option>
+                  <option value="omniroute/local-first">omniroute/local-first</option>
+                </select>
+              </label>
+            </div>
+          </section>
+
           {/* Executive Agent Summary & Quick Control */}
           <DashboardAgentsSummary
             state={state}

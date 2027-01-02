@@ -200,39 +200,51 @@ export const GitHubDirectPushCard: React.FC<{ defaultBranch?: string }> = ({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs font-mono">
-        <input
-          aria-label="GitHub owner"
-          type="text"
-          value={owner}
-          onChange={(e) => setOwner(e.target.value)}
-          placeholder="owner (напр. octocat)"
-          className="px-2.5 py-1.5 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-        />
-        <input
-          aria-label="GitHub repo"
-          type="text"
-          value={repo}
-          onChange={(e) => setRepo(e.target.value)}
-          placeholder="omniagents-os"
-          className="px-2.5 py-1.5 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-        />
-        <input
-          aria-label="GitHub целевая ветка"
-          type="text"
-          value={branch}
-          onChange={(e) => setBranch(e.target.value)}
-          placeholder="feat/branch"
-          className="px-2.5 py-1.5 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-        />
-        <input
-          aria-label="GitHub базовая ветка"
-          type="text"
-          value={baseBranch}
-          onChange={(e) => setBaseBranch(e.target.value)}
-          placeholder="main"
-          className="px-2.5 py-1.5 rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-        />
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+        <label className="space-y-1">
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">Owner / Организация</span>
+          <input
+            aria-label="GitHub owner"
+            type="text"
+            value={owner}
+            onChange={(e) => setOwner(e.target.value)}
+            placeholder="owner (напр. octocat)"
+            className="w-full px-2.5 py-1.5 font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+          />
+        </label>
+        <label className="space-y-1">
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">Репозиторий</span>
+          <input
+            aria-label="GitHub repo"
+            type="text"
+            value={repo}
+            onChange={(e) => setRepo(e.target.value)}
+            placeholder="omniagents-os"
+            className="w-full px-2.5 py-1.5 font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+          />
+        </label>
+        <label className="space-y-1">
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">Целевая ветка</span>
+          <input
+            aria-label="GitHub целевая ветка"
+            type="text"
+            value={branch}
+            onChange={(e) => setBranch(e.target.value)}
+            placeholder="feat/branch"
+            className="w-full px-2.5 py-1.5 font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+          />
+        </label>
+        <label className="space-y-1">
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">Базовая ветка</span>
+          <input
+            aria-label="GitHub базовая ветка"
+            type="text"
+            value={baseBranch}
+            onChange={(e) => setBaseBranch(e.target.value)}
+            placeholder="main"
+            className="w-full px-2.5 py-1.5 font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+          />
+        </label>
       </div>
 
       <div className="flex flex-col sm:flex-row gap-2">

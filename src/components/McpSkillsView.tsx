@@ -80,6 +80,7 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
   const [selectedDomain, setSelectedDomain] = useState<number>(0);
   const [invokeOutput, setInvokeOutput] = useState<string | null>(null);
   const [invokeError, setInvokeError] = useState<string | null>(null);
+  const [lastInvokedTool, setLastInvokedTool] = useState<{ serverId: string; toolName: string; blake3: string } | null>(null);
 
   // Direct Injection (All or Selected Skills + MCP + Plugins -> Project or Coder)
   const [plugins, setPlugins] = useState<PluginItem[]>([]);
@@ -275,6 +276,34 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
       .catch(() => {});
   }, []);
 
+  useEffect(() => {
+    if (workspaceTab !== 'rpc' || rpcTools.length > 0) return;
+    apiPost<{ result?: { tools?: Array<{ name: string; description: string; inputSchema?: Record<string, unknown> }> } }>('/api/mcp/rpc', {
+      jsonrpc: '2.0',
+      id: Date.now(),
+      method: 'tools/list',
+    })
+      .then((res) => {
+        const list = res.result?.tools ?? [];
+        if (list.length > 0) setRpcTools(list);
+      })
+      .catch(() => {});
+  }, [workspaceTab, rpcTools.length]);
+
+  const openInRpcPlayground = (serverId: string, toolName: string) => {
+    const available = rpcTools.length > 0 ? rpcTools.map((t) => t.name) : Object.keys(DEFAULT_RPC_ARGS);
+    const exact = available.find((n) => n === toolName);
+    const token = toolName.replace(/^omni_/, '').split('_')[0];
+    const matched =
+      exact ??
+      available.find((n) => n.includes(token)) ??
+      (serverId.includes('search') ? 'omni_search_free' : serverId.includes('ast') ? 'omni_ast_skeleton' : 'omni_discover_tools');
+    setSelectedRpcTool(matched);
+    const preset = DEFAULT_RPC_ARGS[matched] ?? { query: serverId, tool: toolName };
+    setRpcArgsJson(JSON.stringify(preset, null, 2));
+    setWorkspaceTab('rpc');
+  };
+
   const domains = Array.from(
     new Map(state.mcpServers.map((s) => [s.domainId, s.domainName])).entries(),
   ).sort((a, b) => a[0] - b[0]);
@@ -399,12 +428,14 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
   const handleInvokeMcp = async (serverId: string, toolName: string) => {
     setInvokeError(null);
     setInvokeOutput(null);
+    setLastInvokedTool(null);
     try {
       const res = await apiPost<{ result: { server: string; tool: string; output: string; blake3: string } }>('/api/mcp/invoke', {
         serverId,
         toolName,
         args: { dryRun: true, caller: 'OmniAgents-OS-Console' },
       });
+      setLastInvokedTool({ serverId: res.result.server, toolName: res.result.tool, blake3: res.result.blake3 });
       setInvokeOutput(`[JSON-RPC 2.0 OK] ${res.result.server}::${res.result.tool}\nBLAKE3: ${res.result.blake3.slice(0, 24)}…\n${res.result.output}`);
     } catch (err) {
       setInvokeError((err as Error).message);
@@ -509,6 +540,30 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
 
   return (
     <div className="space-y-4">
+      {/* Compact 4-card KPI strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+        <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">MCP-серверы</div>
+          <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">{state.mcpServers.length}</div>
+        </div>
+        <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">Навыки SKILL.md</div>
+          <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">{state.skills.length}</div>
+        </div>
+        <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">JSON-RPC инструменты</div>
+          <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-blue-600 dark:text-blue-400">
+            {rpcTools.length || Object.keys(DEFAULT_RPC_ARGS).length}
+          </div>
+        </div>
+        <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">Плагины и хуки</div>
+          <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+            {plugins.length || 7}
+          </div>
+        </div>
+      </div>
+
       {/* Compact Workspace KPI & Tab Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
         <div className="flex flex-wrap gap-1" role="tablist" aria-label="Разделы MCP и Навыки">
@@ -1250,9 +1305,25 @@ export const McpSkillsView: React.FC<Props> = ({ state, onRefresh }) => {
       </>)}
 
       {invokeOutput && (
-        <pre className="p-4 text-xs font-mono rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-emerald-900 dark:text-emerald-200 whitespace-pre-wrap overflow-x-auto max-h-72">
-          {invokeOutput}
-        </pre>
+        <div className="p-4 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 space-y-2.5">
+          {lastInvokedTool && workspaceTab !== 'rpc' && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-mono font-semibold text-emerald-800 dark:text-emerald-300">
+                {lastInvokedTool.serverId}::{lastInvokedTool.toolName}
+              </span>
+              <button
+                type="button"
+                onClick={() => openInRpcPlayground(lastInvokedTool.serverId, lastInvokedTool.toolName)}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-medium transition-colors"
+              >
+                Открыть в JSON-RPC Playground →
+              </button>
+            </div>
+          )}
+          <pre className="text-xs font-mono text-emerald-900 dark:text-emerald-200 whitespace-pre-wrap overflow-x-auto max-h-72">
+            {invokeOutput}
+          </pre>
+        </div>
       )}
       {invokeError && (
         <div role="alert" className="p-4 text-sm rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-red-800 dark:text-red-200">

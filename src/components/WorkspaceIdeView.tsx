@@ -30,7 +30,12 @@ import {
 } from 'lucide-react';
 import { apiDelete, apiGet, apiPost, apiPut } from '../api/client';
 import { classifyDiffLine } from '../engine/agent_edit_helpers';
-import { buildClientInlineDiff, extractDiagnosticLinks } from '../utils/ideClientHelpers';
+import {
+  buildClientInlineDiff,
+  extractDiagnosticLinks,
+  extractIdeSymbols,
+  extractTscDiagnosticLinks,
+} from '../utils/ideClientHelpers';
 
 export interface IdeTreeNode {
   name: string;
@@ -314,6 +319,10 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
           backups: IdeBackupItem[];
           symbols?: IdeSymbolItem[];
         }>(`/api/ide/file?path=${encodeURIComponent(clean)}`);
+        const syms =
+          res.symbols && res.symbols.length > 0
+            ? res.symbols
+            : extractIdeSymbols(res.file.content, res.file.language);
         const nextTab: OpenEditorTab = {
           path: res.file.path,
           savedContent: res.file.content,
@@ -323,7 +332,7 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
           bytes: res.file.bytes,
           lines: res.file.lines,
           backups: res.backups ?? [],
-          symbols: res.symbols ?? [],
+          symbols: syms,
         };
         setTabs((prev) => [...prev.filter((t) => t.path !== nextTab.path), nextTab]);
         setActivePath(nextTab.path);
@@ -385,7 +394,7 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
     if (initialFilePath) {
       void openFile(initialFilePath);
     } else if (tabs.length === 0) {
-      void openFile('package.json');
+      void openFile('src/engine/core_engine.ts');
     }
   }, [initialFilePath]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -2099,6 +2108,14 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
                 Live Runner (Lint / Тесты / Поиск / Аудит)
               </div>
               <div className="flex flex-wrap items-center gap-1">
+                <button
+                  type="button"
+                  disabled={typecheckBusy}
+                  onClick={() => void handleRunTypecheck()}
+                  className="px-2 py-1 rounded border border-blue-500/40 bg-blue-500/10 font-mono text-[11px] text-blue-700 dark:text-blue-300 hover:bg-blue-500/20 disabled:opacity-40"
+                >
+                  {typecheckBusy ? 'tsc…' : 'Typecheck (tsc)'}
+                </button>
                 {PRESET_RUN_COMMANDS.map((p) => (
                   <button
                     key={p.cmd}
@@ -2113,6 +2130,45 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
                 ))}
               </div>
             </div>
+
+            {typecheckResult && (
+              <div
+                className={`mx-3 mt-2.5 p-2.5 rounded-md border text-xs font-mono space-y-1.5 ${
+                  typecheckResult.ok
+                    ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-200'
+                    : 'bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-900 text-red-800 dark:text-red-200'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold">{typecheckResult.summary}</span>
+                  <button
+                    type="button"
+                    onClick={() => setTypecheckResult(null)}
+                    className="text-[11px] opacity-70 hover:opacity-100"
+                  >
+                    Скрыть
+                  </button>
+                </div>
+                {typecheckResult.diagnostics.length > 0 && (
+                  <div className="space-y-1 max-h-28 overflow-y-auto">
+                    {extractTscDiagnosticLinks(typecheckResult.diagnostics).map((dl, idx) => (
+                      <div key={idx} className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="truncate">{dl.raw}</span>
+                        {dl.file && (
+                          <button
+                            type="button"
+                            onClick={() => void openFile(dl.file!, dl.line)}
+                            className="px-1.5 py-0.5 rounded bg-blue-600 text-white shrink-0 hover:bg-blue-700"
+                          >
+                            ↗ {dl.file}:{dl.line}
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="p-3 space-y-2.5">
               <form

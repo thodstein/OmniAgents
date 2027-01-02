@@ -9,6 +9,7 @@ import {
   Network,
   PauseCircle,
   Pin,
+  Plus,
   Redo2,
   RefreshCw,
   Route,
@@ -27,6 +28,7 @@ import { useRemoteBridge, type ExecutionMode, type MobilePersona } from '../hook
 import {
   createDefaultPermissionRules,
   extractThinkingBlock,
+  filterPrimaryAndSubagentSessions,
   type SessionPermissionRule,
 } from '../engine/agent_client_helpers';
 
@@ -58,6 +60,9 @@ export const DashboardAgentsSummary: React.FC<DashboardAgentsSummaryProps> = ({
   const [totalCodersCount, setTotalCodersCount] = useState<number>(6);
   const [worktreesCount, setWorktreesCount] = useState<number>(0);
   const [syncingAllCoders, setSyncingAllCoders] = useState(false);
+  const [showSubagents, setShowSubagents] = useState(false);
+  const [cleaningSubagents, setCleaningSubagents] = useState(false);
+  const [creatingQuickSession, setCreatingQuickSession] = useState(false);
   const [winSummary, setWinSummary] = useState<{ onlineNodes: number; executed: number; ramPct: number } | null>(null);
 
   const bridge = useRemoteBridge({
@@ -112,20 +117,54 @@ export const DashboardAgentsSummary: React.FC<DashboardAgentsSummaryProps> = ({
     };
   }, []);
 
-  const activeSession = useMemo(
-    () => bridge.sessions.find((s) => s.id === selectedSessionId) ?? bridge.sessions[0] ?? null,
-    [bridge.sessions, selectedSessionId],
+  const sessionGroup = useMemo(
+    () =>
+      filterPrimaryAndSubagentSessions(bridge.sessions, {
+        showArchived: false,
+        includeSubagents: showSubagents,
+      }),
+    [bridge.sessions, showSubagents],
   );
 
-  const visibleSessions = useMemo(() => {
-    const filtered = bridge.sessions.filter((s) => !s.archived || s.id === activeSession?.id);
-    return [...filtered].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
-  }, [bridge.sessions, activeSession?.id]);
+  const visibleSessions = sessionGroup.items;
+  const subagentsCount = sessionGroup.subagentCount;
 
-  const subagentsCount = useMemo(
-    () => bridge.sessions.filter((s) => Boolean(s.parentSessionId)).length,
-    [bridge.sessions],
-  );
+  const activeSession = useMemo(() => {
+    const selected = bridge.sessions.find((s) => s.id === selectedSessionId);
+    if (selected && !selected.archived) return selected;
+    return visibleSessions[0] ?? bridge.sessions[0] ?? null;
+  }, [bridge.sessions, selectedSessionId, visibleSessions]);
+
+  const handleQuickCreateSession = async () => {
+    if (creatingQuickSession) return;
+    setCreatingQuickSession(true);
+    try {
+      const created = await bridge.createSession('antigravity', 'antigravity_mobile', undefined, {
+        executionMode: 'agent',
+      });
+      setSelectedSessionId(created.id);
+      setQuickNote(`Создана новая сессия: «${created.title}».`);
+    } catch (err) {
+      setQuickNote(`Ошибка создания сессии: ${(err as Error).message}`);
+    } finally {
+      setCreatingQuickSession(false);
+    }
+  };
+
+  const handleArchiveIdleSubagents = async () => {
+    if (cleaningSubagents || sessionGroup.cleanableSubagentIds.length === 0) return;
+    setCleaningSubagents(true);
+    try {
+      await Promise.all(
+        sessionGroup.cleanableSubagentIds.map((id) => bridge.updateSession(id, { archived: true })),
+      );
+      setQuickNote(`В архив перенесено завершённых субагентов: ${sessionGroup.cleanableSubagentIds.length}.`);
+    } catch (err) {
+      setQuickNote(`Ошибка очистки субагентов: ${(err as Error).message}`);
+    } finally {
+      setCleaningSubagents(false);
+    }
+  };
 
   const activeAccount = useMemo(
     () => state.accounts.find((a) => a.status === 'active') ?? state.accounts[0] ?? null,
@@ -237,13 +276,14 @@ export const DashboardAgentsSummary: React.FC<DashboardAgentsSummaryProps> = ({
     setSyncingAllCoders(true);
     setQuickNote(null);
     try {
-      const res = await apiPost<{ ok: boolean; syncedCount: number; total: number }>('/api/coders/sync-all', {
+      const res = await apiPost<{ ok: boolean; syncedCount: number; totalCoders?: number; total?: number }>('/api/coders/sync-all', {
         useOmniRoute: true,
         omniRouteCombo: activeCombo,
       });
+      const total = res.totalCoders ?? res.total ?? 6;
       setConfiguredCodersCount(res.syncedCount);
-      setTotalCodersCount(res.total || 6);
-      setQuickNote(`Синхронизировано кодеров: ${res.syncedCount}/${res.total || 6} (шлюз ${activeCombo}).`);
+      setTotalCodersCount(total);
+      setQuickNote(`Синхронизировано кодеров: ${res.syncedCount}/${total} (шлюз ${activeCombo}).`);
     } catch (err) {
       setQuickNote(`Ошибка синхронизации кодеров: ${(err as Error).message}`);
     } finally {
@@ -400,6 +440,43 @@ export const DashboardAgentsSummary: React.FC<DashboardAgentsSummaryProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800">
         {/* Left: Compact Agent Sessions Overview */}
         <div className="lg:col-span-5 divide-y divide-slate-200 dark:divide-slate-800">
+          <div className="px-4 py-2 bg-slate-50/60 dark:bg-[#0B0F17]/50 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="flex items-center gap-2 font-mono text-slate-600 dark:text-slate-300">
+              <span>Основные: {sessionGroup.primaryCount}</span>
+              {subagentsCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowSubagents((v) => !v)}
+                  className={`px-1.5 py-0.5 rounded border transition-colors ${
+                    showSubagents
+                      ? 'border-cyan-500 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:border-cyan-500/60'
+                  }`}
+                >
+                  Субагенты: {subagentsCount} {showSubagents ? '(скрыть)' : '(показать)'}
+                </button>
+              )}
+              {sessionGroup.cleanableSubagentIds.length > 0 && (
+                <button
+                  type="button"
+                  disabled={cleaningSubagents}
+                  onClick={() => void handleArchiveIdleSubagents()}
+                  className="text-slate-500 hover:text-amber-600 dark:hover:text-amber-400 hover:underline disabled:opacity-40"
+                >
+                  Архив ({sessionGroup.cleanableSubagentIds.length})
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={creatingQuickSession}
+              onClick={() => void handleQuickCreateSession()}
+              className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 font-medium hover:underline disabled:opacity-40"
+            >
+              <Plus className="w-3 h-3" />
+              Новая сессия
+            </button>
+          </div>
           {visibleSessions.slice(0, 5).map((sess) => {
             const isSelected = sess.id === activeSession?.id;
             const doneT = sess.todos.filter((t) => t.status === 'done').length;
@@ -422,7 +499,7 @@ export const DashboardAgentsSummary: React.FC<DashboardAgentsSummaryProps> = ({
                     ) : (
                       <Bot className={`w-3.5 h-3.5 shrink-0 ${isSelected ? 'text-blue-600 dark:text-blue-400' : 'text-slate-400'}`} />
                     )}
-                    {sess.parentSessionId && (
+                    {(sess.parentSessionId || sess.subagentRole) && (
                       <span className="px-1 py-0.2 rounded bg-cyan-50 dark:bg-cyan-950/60 border border-cyan-200 dark:border-cyan-800/70 font-mono text-[10px] text-cyan-700 dark:text-cyan-300 shrink-0">
                         sub:{sess.subagentRole || 'task'}
                       </span>

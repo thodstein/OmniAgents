@@ -790,7 +790,7 @@ export const AgentOrchestratorView: React.FC<Props> = ({
         )}
 
         {notice && (
-          <div className="mt-3 p-3 text-xs rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-3">
+          <div role="status" className="mt-3 p-3 text-xs rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-3">
             <span>{notice}</span>
             <button type="button" onClick={() => setNotice(null)} className="shrink-0 font-semibold hover:underline">
               Закрыть
@@ -798,7 +798,7 @@ export const AgentOrchestratorView: React.FC<Props> = ({
           </div>
         )}
         {error && (
-          <div className="mt-3 p-3 text-xs rounded-lg border border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300 flex items-center justify-between gap-3">
+          <div role="alert" className="mt-3 p-3 text-xs rounded-lg border border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300 flex items-center justify-between gap-3">
             <span>{error}</span>
             <button type="button" onClick={() => setError(null)} className="shrink-0 font-semibold hover:underline">
               Закрыть
@@ -1015,9 +1015,33 @@ export const AgentOrchestratorView: React.FC<Props> = ({
         {/* Interactive Topological Phase Map */}
         {dag && dag.nodes.length > 0 && (
           <div className="pt-3 border-t border-slate-200 dark:border-slate-800">
-            <div className="flex items-center justify-between text-[11px] text-slate-500 mb-2">
-              <span className="font-semibold uppercase tracking-wider">Карта топологического потока (Фаза 0 → Фаза 4)</span>
-              <span className="font-mono">{streamingStepId ? `Идёт шаг: ${streamingStepId}` : 'Кликните узел для инспекции'}</span>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 mb-2">
+              <div className="flex items-center gap-2">
+                <span className="font-semibold uppercase tracking-wider">Карта топологического потока (Фаза 0 → Фаза 4)</span>
+                <span className="font-mono text-slate-400">
+                  {streamingStepId ? `Идёт шаг: ${streamingStepId}` : 'Кликните узел для инспекции'}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleExecuteNextStep}
+                  disabled={executingAll || executingStepIdx !== null}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-emerald-500 disabled:opacity-40"
+                >
+                  <Play className="w-3 h-3 text-emerald-500" />
+                  Следующий шаг
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExecuteAll}
+                  disabled={executingAll || executingStepIdx !== null}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-40"
+                >
+                  <Zap className="w-3 h-3" />
+                  {executingAll ? 'Выполнение…' : 'Выполнить весь DAG'}
+                </button>
+              </div>
             </div>
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
               {dag.nodes.map((node, idx) => {

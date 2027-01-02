@@ -196,40 +196,44 @@ export function exportPortableOmnidistill(
   };
 }
 
+export function formatTracePreviewForModel(
+  rec: DistillTraceRecord,
+  targetModel: TargetModelFamily,
+): { id: string; kind: DistillKind; renderedPrompt: string; chosen: string; rejected?: string } {
+  const dialog = rec.messages.map((m) => `${m.role}: ${m.content}`).join('\n');
+  let renderedPrompt = '';
+
+  switch (targetModel) {
+    case 'qwen_chatml':
+      renderedPrompt = `<|im_start|>system\n${rec.canonicalSystem}<|im_end|>\n<|im_start|>user\n${dialog}<|im_end|>\n<|im_start|>assistant\n${rec.chosen}<|im_end|>`;
+      break;
+    case 'gemma3':
+      renderedPrompt = `<start_of_turn>user\n${rec.canonicalSystem}\n\n${dialog}<end_of_turn>\n<start_of_turn>model\n${rec.chosen}<end_of_turn>`;
+      break;
+    case 'llama3_instruct':
+      renderedPrompt = `<|begin_of_text|><|start_header_id|>system<|end_header_id|>\n\n${rec.canonicalSystem}<|eot_id|><|start_header_id|>user<|end_header_id|>\n\n${dialog}<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n${rec.chosen}<|eot_id|>`;
+      break;
+    case 'deepseek_coder':
+      renderedPrompt = `### System:\n${rec.canonicalSystem}\n### Instruction:\n${dialog}\n### Response:\n${rec.chosen}<|EOT|>`;
+      break;
+  }
+
+  return {
+    id: rec.id,
+    kind: rec.kind,
+    renderedPrompt,
+    chosen: rec.chosen,
+    rejected: rec.rejected,
+  };
+}
+
 // Model-Swap Re-Compiler: transforms portable .omnidistill.zst JSONL into any local model's Jinja chat-template
 export function recompileOmnidistillForModel(
   jsonlPayload: string,
   targetModel: TargetModelFamily,
 ): Array<{ id: string; kind: DistillKind; renderedPrompt: string; chosen: string; rejected?: string }> {
   const lines = jsonlPayload.split('\n').filter((l) => l.trim().length > 0);
-  return lines.map((line) => {
-    const rec = JSON.parse(line) as DistillTraceRecord;
-    const dialog = rec.messages.map((m) => `${m.role}: ${m.content}`).join('\n');
-    let renderedPrompt = '';
-
-    switch (targetModel) {
-      case 'qwen_chatml':
-        renderedPrompt = `<|im_start|>system\n${rec.canonicalSystem}<|im_end|>\n<|im_start|>user\n${dialog}<|im_end|>\n<|im_start|>assistant\n${rec.chosen}<|im_end|>`;
-        break;
-      case 'gemma3':
-        renderedPrompt = `<start_of_turn>user\n${rec.canonicalSystem}\n\n${dialog}<end_of_turn>\n<start_of_turn>model\n${rec.chosen}<end_of_turn>`;
-        break;
-      case 'llama3_instruct':
-        renderedPrompt = `<|begin_of_text|><|start_header_id|>system<|end_header_id|>\n\n${rec.canonicalSystem}<|eot_id|><|start_header_id|>user<|end_header_id|>\n\n${dialog}<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n${rec.chosen}<|eot_id|>`;
-        break;
-      case 'deepseek_coder':
-        renderedPrompt = `### System:\n${rec.canonicalSystem}\n### Instruction:\n${dialog}\n### Response:\n${rec.chosen}<|EOT|>`;
-        break;
-    }
-
-    return {
-      id: rec.id,
-      kind: rec.kind,
-      renderedPrompt,
-      chosen: rec.chosen,
-      rejected: rec.rejected,
-    };
-  });
+  return lines.map((line) => formatTracePreviewForModel(JSON.parse(line) as DistillTraceRecord, targetModel));
 }
 
 // Shadow Exam Gate (omni-eval-mcp): validates new LoRA adapter before promoting to production
@@ -670,6 +674,16 @@ export function verifyCitationAndRetractionGate(identifier: string): CitationVer
     title: `Верифицированная публикация (${clean})`,
     reason: 'DOI/PMID валиден, ретракций не обнаружено.',
   };
+}
+
+export function upsertCitationRecord<T extends { identifier: string }>(
+  list: T[],
+  record: T,
+  maxItems = 50,
+): T[] {
+  const key = record.identifier.trim().toLowerCase();
+  const filtered = list.filter((item) => item.identifier.trim().toLowerCase() !== key);
+  return [record, ...filtered].slice(0, Math.max(1, maxItems));
 }
 
 // ============================================================================

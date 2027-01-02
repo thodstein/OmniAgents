@@ -203,11 +203,34 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
     void loadSandboxState();
     let cancelled = false;
     const loadWorkspaceContext = async () => {
-      const [treeRes, gitRes] = await Promise.allSettled([
+      const [treeRes, gitRes, routerRes, discoverRes, rtkRes, dcgRes] = await Promise.allSettled([
         apiGet<{ ok: boolean; tree?: IdeTreeNodeLite[] }>('/api/ide/tree'),
         apiGet<{ ok: boolean; changedFiles?: Array<{ path: string }> }>('/api/ide/git/status'),
+        apiPost<SkillRoutingOutput>('/api/router/route', {
+          repoFiles: ['src/engine/core_engine.ts', 'Cargo.toml', 'crates/omni-sandbox/src/lib.rs'],
+          diffFiles: ['crates/omni-sandbox/src/lib.rs'],
+          intent: ROUTER_PRESETS[0].intent,
+          phase: ROUTER_PRESETS[0].phase,
+          errorOutput: ROUTER_PRESETS[0].errorOutput,
+          tier: ROUTER_PRESETS[0].tier,
+        }),
+        apiPost<{ tools: Array<{ id: string; domainName: string; capabilities: string; tools?: string[] }> }>('/api/economy/discover', {
+          query: 'blake3 rust',
+          limit: 8,
+        }),
+        apiPost<NonNullable<typeof rtkResult>>('/api/economy/rtk', { rawOutput: rtkInput }),
+        apiPost<CommandEvaluation>('/api/sandbox/dcg', { command: 'rm -rf /' }),
       ]);
       if (cancelled) return;
+
+      if (routerRes.status === 'fulfilled') setRouteResult(routerRes.value);
+      if (discoverRes.status === 'fulfilled') setDiscoverTools(discoverRes.value.tools ?? []);
+      if (rtkRes.status === 'fulfilled') setRtkResult(rtkRes.value);
+      if (dcgRes.status === 'fulfilled') setDcgResult(dcgRes.value);
+      if (gitRes.status === 'fulfilled' && Array.isArray(gitRes.value.changedFiles)) {
+        setGitChangedFiles(gitRes.value.changedFiles.map((f) => f.path).slice(0, 12));
+      }
+
       if (treeRes.status === 'fulfilled' && Array.isArray(treeRes.value.tree)) {
         const files = flattenWorkspaceCodeFiles(treeRes.value.tree);
         const preferred =
@@ -218,9 +241,25 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
           '';
         setWorkspaceFiles(files);
         setSelectedWorkspaceFile(preferred);
-      }
-      if (gitRes.status === 'fulfilled' && Array.isArray(gitRes.value.changedFiles)) {
-        setGitChangedFiles(gitRes.value.changedFiles.map((f) => f.path).slice(0, 12));
+        if (preferred) {
+          try {
+            const doc = await apiGet<{ relPath?: string; path?: string; content: string; bytes: number; blake3: string }>(
+              `/api/workspace/read?path=${encodeURIComponent(preferred)}`,
+            );
+            if (!cancelled && doc.content) {
+              const resolvedPath = doc.relPath ?? doc.path ?? preferred;
+              setSourceCode(doc.content);
+              setActiveSourcePath(resolvedPath);
+              setWorkspaceFileMeta(`${resolvedPath} · ${doc.bytes} Б · BLAKE3 ${doc.blake3.slice(0, 10)}`);
+              const skel = await apiPost<{ skeleton: string; savingsPct: number; symbols: string[] }>('/api/economy/skeleton', {
+                source: doc.content,
+              });
+              if (!cancelled) setSkeletonOut(skel);
+            }
+          } catch {
+            // fallback to default Rust sample + skeleton below
+          }
+        }
       }
     };
     void loadWorkspaceContext();
@@ -425,7 +464,7 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
         </div>
         <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
           <div className="text-[11px] text-slate-500 dark:text-slate-400">Файлов репо (AST)</div>
-          <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">{workspaceFiles.length || '—'}</div>
+          <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">{workspaceFiles.length > 0 ? workspaceFiles.length : '...'}</div>
         </div>
         <div className="p-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
           <div className="text-[11px] text-slate-500 dark:text-slate-400">Файлов CAS</div>

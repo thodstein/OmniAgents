@@ -186,3 +186,71 @@ export function extractThinkingBlock(rawContent: string): {
     answer: answer || rawContent,
   };
 }
+
+export interface SessionGroupingItem {
+  id: string;
+  title: string;
+  coder: string;
+  model: string;
+  status: string;
+  pinned?: boolean;
+  archived?: boolean;
+  parentSessionId?: string | null;
+  subagentRole?: string | null;
+}
+
+export function filterPrimaryAndSubagentSessions<T extends SessionGroupingItem>(
+  sessions: T[],
+  options: {
+    showArchived?: boolean;
+    includeSubagents?: boolean;
+    coderFilter?: string;
+    searchQuery?: string;
+  } = {},
+): {
+  items: T[];
+  primaryCount: number;
+  subagentCount: number;
+  cleanableSubagentIds: string[];
+} {
+  const showArchived = Boolean(options.showArchived);
+  const includeSubagents = Boolean(options.includeSubagents);
+  const coderFilter = options.coderFilter && options.coderFilter !== 'all' ? options.coderFilter : null;
+  const q = (options.searchQuery || '').trim().toLowerCase();
+
+  const pool = sessions.filter((s) => Boolean(s.archived) === showArchived);
+  const isChildSub = (s: T) => Boolean(s.parentSessionId || s.subagentRole);
+  const primaryCount = pool.filter((s) => !isChildSub(s)).length;
+  const subagentCount = pool.filter(isChildSub).length;
+  const cleanableSubagentIds = pool
+    .filter((s) => isChildSub(s) && s.status !== 'running' && !s.pinned)
+    .map((s) => s.id);
+
+  const items = pool
+    .filter((s) => {
+      if (includeSubagents || q.length > 0) return true;
+      return !isChildSub(s) || s.status === 'running';
+    })
+    .filter((s) => (coderFilter ? s.coder === coderFilter : true))
+    .filter((s) => {
+      if (!q) return true;
+      return (
+        s.title.toLowerCase().includes(q) ||
+        s.coder.toLowerCase().includes(q) ||
+        s.model.toLowerCase().includes(q) ||
+        (s.subagentRole || '').toLowerCase().includes(q)
+      );
+    })
+    .sort((a, b) => {
+      const subDiff = Number(isChildSub(a)) - Number(isChildSub(b));
+      if (!includeSubagents && subDiff !== 0) return subDiff;
+      const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+      if (pinDiff !== 0) return pinDiff;
+      const runDiff = Number(b.status === 'running') - Number(a.status === 'running');
+      if (runDiff !== 0) return runDiff;
+      return subDiff;
+    });
+
+  return { items, primaryCount, subagentCount, cleanableSubagentIds };
+}
+

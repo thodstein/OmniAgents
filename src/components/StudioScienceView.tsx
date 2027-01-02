@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
-import { BookCheck, Box, Check, Copy, Download, Dumbbell, Film, Presentation, Save, ShieldCheck, Trash2 } from 'lucide-react';
-import { apiGet, apiPost } from '../api/client';
+import React, { useEffect, useRef, useState } from 'react';
+import { BookCheck, Box, Check, Copy, Download, Dumbbell, ExternalLink, Film, Plus, Presentation, RotateCcw, Save, ShieldCheck, Trash2 } from 'lucide-react';
+import { apiDelete, apiGet, apiPost } from '../api/client';
 import { ExplainDisclosure } from './ExplainDisclosure';
 import { AllSportsStudioView } from './AllSportsStudioView';
 import type { CitationVerificationResult, DeckMode, GeneratedDeck } from '../engine/distill_slides_science';
@@ -73,13 +73,40 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
 
   useEffect(() => {
     let cancelled = false;
+    apiGet<{ ok?: boolean; citations?: SavedCitation[] }>('/api/science/citations')
+      .then((res) => {
+        if (cancelled || !Array.isArray(res?.citations) || res.citations.length === 0) return;
+        setCitations((prev) => {
+          const seen = new Set(res.citations!.map((c) => c.identifier.trim().toLowerCase()));
+          const merged = [...res.citations!, ...prev.filter((p) => !seen.has(p.identifier.trim().toLowerCase()))];
+          return merged.slice(0, 50);
+        });
+      })
+      .catch(() => {
+        // ignore if offline
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
     if (deckData) return;
-    apiGet<{ deck: GeneratedDeck; updatedAt?: string }>('/api/slides/active')
+    apiGet<{
+      deck: GeneratedDeck;
+      pptx?: { base64: string; bytes: number; blake3: string };
+      multiFormat?: MultiFormatPublication;
+      sourceTitle?: string;
+      updatedAt?: string;
+    }>('/api/slides/active')
       .then((res) => {
         if (cancelled || !res?.deck) return;
         setDeckData({
           deck: res.deck,
-          pptx: { base64: '', bytes: 0, blake3: 'disk-active' },
+          pptx: res.pptx ?? { base64: '', bytes: 0, blake3: 'disk-active' },
+          multiFormat: res.multiFormat,
+          sourceTitle: res.sourceTitle,
         });
         setActiveSlideIdx(0);
       })
@@ -131,6 +158,9 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
   const [ebuR128, setEbuR128] = useState(true);
   const [sheetGrid, setSheetGrid] = useState<'2x2' | '4x2'>('4x2');
   const [ffmpegCopied, setFfmpegCopied] = useState(false);
+  const [yawDeg, setYawDeg] = useState(0);
+  const [pitchDeg, setPitchDeg] = useState(0);
+  const mediaAutoLoadedRef = useRef(false);
   const [ffmpegPlan, setFfmpegPlan] = useState<(Omit<FfmpegDryRunPlan, 'contactSheetFrames'> & {
     hostAvailable?: boolean;
     ffmpegVersion?: string;
@@ -204,15 +234,68 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
     setSlidesNotice(null);
     setSlidesError(null);
     try {
-      const res = await apiPost<{ ok: boolean; deck: GeneratedDeck; updatedAt: string }>('/api/slides/live-edit', {
+      const res = await apiPost<{
+        ok: boolean;
+        deck: GeneratedDeck;
+        pptx?: { base64: string; bytes: number; blake3: string };
+        multiFormat?: MultiFormatPublication;
+        updatedAt: string;
+      }>('/api/slides/live-edit', {
         slideIndex: sl.index,
         title: editTitle,
         bodyText: editBody,
         speakerNotes: editNotes,
         backgroundHex: editBgHex,
       });
-      setDeckData((prev) => (prev ? { ...prev, deck: res.deck } : prev));
-      setSlidesNotice(`Слайд #${sl.index} сохранён на диск (.omni/active-deck.json) и синхронизирован с мобильным пультом.`);
+      setDeckData((prev) =>
+        prev
+          ? {
+              ...prev,
+              deck: res.deck,
+              pptx: res.pptx ?? prev.pptx,
+              multiFormat: res.multiFormat ?? prev.multiFormat,
+            }
+          : prev,
+      );
+      setSlidesNotice(`Слайд #${sl.index} сохранён на диск (.omni/active-deck.json), .pptx/${res.pptx?.bytes ?? 0} Б и Typst пересобраны.`);
+    } catch (err) {
+      setSlidesError((err as Error).message);
+    } finally {
+      setSavingSlide(false);
+    }
+  };
+
+  const handleSlideSorterAction = async (action: 'add' | 'delete', targetIndex: number) => {
+    if (!deckData) return;
+    setSavingSlide(true);
+    setSlidesNotice(null);
+    setSlidesError(null);
+    try {
+      const res = await apiPost<{
+        ok: boolean;
+        deck: GeneratedDeck;
+        pptx?: { base64: string; bytes: number; blake3: string };
+        multiFormat?: MultiFormatPublication;
+        editedSlide?: { index: number };
+      }>('/api/slides/live-edit', {
+        action,
+        slideIndex: targetIndex,
+        backgroundHex: editBgHex,
+      });
+      setDeckData((prev) =>
+        prev
+          ? {
+              ...prev,
+              deck: res.deck,
+              pptx: res.pptx ?? prev.pptx,
+              multiFormat: res.multiFormat ?? prev.multiFormat,
+            }
+          : prev,
+      );
+      if (res.editedSlide?.index) {
+        setActiveSlideIdx(Math.max(0, Math.min(res.deck.slides.length - 1, res.editedSlide.index - 1)));
+      }
+      setSlidesNotice(action === 'add' ? 'Новый слайд добавлен в .omni/active-deck.json и .pptx пересобран.' : 'Слайд удалён, нумерация и .pptx обновлены.');
     } catch (err) {
       setSlidesError((err as Error).message);
     } finally {
@@ -360,14 +443,27 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
     URL.revokeObjectURL(url);
   };
 
+  useEffect(() => {
+    if (activeStudioTab !== 'media_3d_video' || mediaAutoLoadedRef.current) return;
+    mediaAutoLoadedRef.current = true;
+    void handleAnalyze3d('omni_drone');
+    void handleFfmpegDryRun();
+  }, [activeStudioTab]);
+
   const currentSlide = deckData?.deck.slides[activeSlideIdx];
 
   return (
     <div className="space-y-6">
       {/* Studio Category Sub-tabs */}
-      <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-medium">
+      <div
+        role="tablist"
+        aria-label="Разделы студии и науки"
+        className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-medium"
+      >
         <button
           type="button"
+          role="tab"
+          aria-selected={activeStudioTab === 'allsports_3d'}
           onClick={() => setActiveStudioTab('allsports_3d')}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all whitespace-nowrap ${
             activeStudioTab === 'allsports_3d'
@@ -381,6 +477,8 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
 
         <button
           type="button"
+          role="tab"
+          aria-selected={activeStudioTab === 'omni_slides'}
           onClick={() => setActiveStudioTab('omni_slides')}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all whitespace-nowrap ${
             activeStudioTab === 'omni_slides'
@@ -394,6 +492,8 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
 
         <button
           type="button"
+          role="tab"
+          aria-selected={activeStudioTab === 'media_3d_video'}
           onClick={() => setActiveStudioTab('media_3d_video')}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all whitespace-nowrap ${
             activeStudioTab === 'media_3d_video'
@@ -407,6 +507,8 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
 
         <button
           type="button"
+          role="tab"
+          aria-selected={activeStudioTab === 'omni_science'}
           onClick={() => setActiveStudioTab('omni_science')}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all whitespace-nowrap ${
             activeStudioTab === 'omni_science'
@@ -623,7 +725,7 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     {deckData.deck.slides.map((s, idx) => (
                       <button
                         key={s.index}
@@ -638,9 +740,30 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
                         {s.index}
                       </button>
                     ))}
+                    <button
+                      type="button"
+                      disabled={savingSlide}
+                      onClick={() => void handleSlideSorterAction('add', currentSlide.index)}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-emerald-500/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 disabled:opacity-50"
+                      title="Добавить слайд после текущего"
+                    >
+                      <Plus className="w-3 h-3" />
+                      Слайд
+                    </button>
+                    {deckData.deck.slides.length > 1 && (
+                      <button
+                        type="button"
+                        disabled={savingSlide}
+                        onClick={() => void handleSlideSorterAction('delete', currentSlide.index)}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-red-400/50 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-50"
+                        title="Удалить текущий слайд"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    )}
                   </div>
                   <span className="text-[11px] font-mono text-slate-500">
-                    Живой редактор · сохраняется в .omni/active-deck.json
+                    Живой редактор · .omni/active-deck.json
                   </span>
                 </div>
 
@@ -650,7 +773,17 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
                     <span className="font-semibold text-slate-800 dark:text-slate-200">
                       Редактировать слайд #{currentSlide.index} на диске
                     </span>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
+                      {['#1E3A5F', '#0F172A', '#14532D', '#4C1D95', '#7C2D12'].map((swatch) => (
+                        <button
+                          key={swatch}
+                          type="button"
+                          aria-label={`Цвет темы ${swatch}`}
+                          onClick={() => setEditBgHex(swatch)}
+                          className={`w-5 h-5 rounded border ${editBgHex.toUpperCase() === swatch ? 'ring-2 ring-blue-500 border-white' : 'border-slate-500/60'}`}
+                          style={{ backgroundColor: swatch }}
+                        />
+                      ))}
                       <input
                         aria-label="Цвет фона текущего слайда"
                         type="color"
@@ -896,7 +1029,11 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
               {citations.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setCitations([])}
+                  onClick={() => {
+                    setCitations([]);
+                    void apiDelete('/api/science/citations').catch(() => {});
+                  }}
+                  aria-label="Очистить библиотеку цитат"
                   className="inline-flex items-center gap-1 px-2 py-1 rounded border border-red-300 dark:border-red-900 text-red-600 dark:text-red-400"
                   title="Очистить библиотеку"
                 >
@@ -948,7 +1085,19 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
                   )}
                   <div className="text-slate-500 dark:text-slate-400">{c.reason}</div>
                 </div>
-                <span className="font-mono text-slate-400 shrink-0">{c.source}</span>
+                <div className="flex items-center gap-2 shrink-0">
+                  {c.verified && onLinkToResearch && (
+                    <button
+                      type="button"
+                      onClick={() => onLinkToResearch(`${c.title} (${c.identifier})`)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-purple-500/40 text-purple-700 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-950/30 font-medium whitespace-nowrap"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      В OpenResearch →
+                    </button>
+                  )}
+                  <span className="font-mono text-slate-400">{c.source}</span>
+                </div>
               </div>
             ))}
           </div>
@@ -1031,6 +1180,47 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
           {/* Interactive 6-View Orthographic Projections computed from Real GLB Vertices */}
           {meshReport?.realGlb ? (
             <div className="space-y-3">
+              <div className="p-2.5 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-3 text-[11px]">
+                <label className="flex items-center gap-2 flex-1 min-w-[140px]">
+                  <span className="font-mono text-slate-500">Yaw {yawDeg}°</span>
+                  <input
+                    aria-label="Поворот 3D модели по оси Yaw"
+                    type="range"
+                    min={-180}
+                    max={180}
+                    step={5}
+                    value={yawDeg}
+                    onChange={(e) => setYawDeg(Number(e.target.value))}
+                    className="flex-1 accent-blue-600"
+                  />
+                </label>
+                <label className="flex items-center gap-2 flex-1 min-w-[140px]">
+                  <span className="font-mono text-slate-500">Pitch {pitchDeg}°</span>
+                  <input
+                    aria-label="Наклон 3D модели по оси Pitch"
+                    type="range"
+                    min={-90}
+                    max={90}
+                    step={5}
+                    value={pitchDeg}
+                    onChange={(e) => setPitchDeg(Number(e.target.value))}
+                    className="flex-1 accent-blue-600"
+                  />
+                </label>
+                {(yawDeg !== 0 || pitchDeg !== 0) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setYawDeg(0);
+                      setPitchDeg(0);
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    Сброс
+                  </button>
+                )}
+              </div>
               <div className="grid grid-cols-3 gap-2">
                 {(
                   [
@@ -1042,7 +1232,19 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
                     { label: 'Iso 3/4', proj: (v: [number, number, number]) => [(v[0] - v[2]) * 0.72, -v[1] * 0.8 + (v[0] + v[2]) * 0.35] },
                   ] as const
                 ).map((cam) => {
-                  const verts = meshReport.realGlb!.vertices3d;
+                  const yawRad = (yawDeg * Math.PI) / 180;
+                  const pitchRad = (pitchDeg * Math.PI) / 180;
+                  const cosY = Math.cos(yawRad);
+                  const sinY = Math.sin(yawRad);
+                  const cosP = Math.cos(pitchRad);
+                  const sinP = Math.sin(pitchRad);
+                  const verts = meshReport.realGlb!.vertices3d.map(([x, y, z]): [number, number, number] => {
+                    const x1 = x * cosY - z * sinY;
+                    const z1 = x * sinY + z * cosY;
+                    const y2 = y * cosP - z1 * sinP;
+                    const z2 = y * sinP + z1 * cosP;
+                    return [x1, y2, z2];
+                  });
                   const edges = meshReport.realGlb!.projectionEdges;
                   const pts = verts.map((v) => cam.proj(v));
                   const xs = pts.map((p) => p[0]);
