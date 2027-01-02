@@ -142,16 +142,57 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh, onOpen
   const [frankResult, setFrankResult] = useState<{ ok: boolean; subcommand: string; exitCode: number; elapsedMs: number; output: string } | null>(null);
   const [showAllPatches, setShowAllPatches] = useState(false);
 
+  // Release bundle disk verification state
+  const [verifyMap, setVerifyMap] = useState<
+    Record<
+      string,
+      {
+        ok: boolean;
+        verifiedAt?: string;
+        error?: string;
+        checks: Array<{ file: string; exists: boolean; sizeBytes: number; sha256Match: boolean | null; blake3Match: boolean | null; note: string }>;
+      }
+    >
+  >({});
+  const [verifyingVer, setVerifyingVer] = useState<string | null>(null);
+
+  const handleVerifyRelease = async (version: string) => {
+    setVerifyingVer(version);
+    try {
+      const res = await apiGet<{
+        ok: boolean;
+        version: string;
+        verifiedAt?: string;
+        error?: string;
+        checks: Array<{ file: string; exists: boolean; sizeBytes: number; sha256Match: boolean | null; blake3Match: boolean | null; note: string }>;
+      }>(`/api/releases/verify-bundle?version=${encodeURIComponent(version)}`);
+      setVerifyMap((prev) => ({ ...prev, [version]: res }));
+    } catch (err) {
+      setVerifyMap((prev) => ({
+        ...prev,
+        [version]: { ok: false, error: (err as Error).message, checks: [] },
+      }));
+    } finally {
+      setVerifyingVer(null);
+    }
+  };
+
   // Git Readiness & GitHub Push Bundle Exporter
   const [gitReadiness, setGitReadiness] = useState<{
     hasGitDir: boolean;
-    gitAvailable: boolean;
+    branch?: string;
+    remoteUrl?: string | null;
+    workflowPresent?: boolean;
+    workflowsPresent?: string[];
+    hasReadme?: boolean;
+    totalFiles?: number;
+    binaryFiles?: number;
+    skippedFiles?: number;
+    totalBytes?: number;
+    dirCounts?: Record<string, number>;
     counts: { srcFiles: number; crateFiles: number; skills: number; patches: number; researchDossiers: number };
-    workflowsPresent: string[];
-    lockfilePresent: boolean;
     treeBlake3: string;
-    recommendedBranch: string;
-    pushCommand: string;
+    latestRelease?: string;
   } | null>(null);
   const [gitBranch, setGitBranch] = useState('feat/omniagents-v8-frankenstein');
   const [gitRemote, setGitRemote] = useState('https://github.com/OWNER/omniagents-os.git');
@@ -169,7 +210,7 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh, onOpen
     apiGet<NonNullable<typeof gitReadiness>>('/api/git/readiness')
       .then((g) => {
         setGitReadiness(g);
-        if (g.recommendedBranch) setGitBranch(g.recommendedBranch);
+        if (g.branch && g.hasGitDir) setGitBranch(g.branch);
       })
       .catch(() => {});
   };
@@ -670,7 +711,31 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh, onOpen
                       {file}
                     </a>
                   ))}
+                  <button
+                    type="button"
+                    disabled={verifyingVer === rel.version}
+                    onClick={() => void handleVerifyRelease(rel.version)}
+                    className="px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-blue-500 disabled:opacity-50"
+                  >
+                    {verifyingVer === rel.version ? 'Проверка…' : 'Проверить хеши'}
+                  </button>
                 </div>
+                {verifyMap[rel.version] && (
+                  <div
+                    className={`mt-1 p-2 rounded font-mono text-[10px] border ${
+                      verifyMap[rel.version].ok
+                        ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300'
+                    }`}
+                  >
+                    {verifyMap[rel.version].error && <div>{verifyMap[rel.version].error}</div>}
+                    {verifyMap[rel.version].checks.map((c) => (
+                      <div key={c.file}>
+                        {c.blake3Match && (c.sha256Match === null || c.sha256Match) ? '✓' : '✗'} {c.file} ({c.sizeBytes} Б) — {c.note}
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <p className="text-slate-500 dark:text-slate-400">{rel.changelog}</p>
               </div>
             ))}
@@ -753,10 +818,20 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh, onOpen
               </div>
               {gitReadiness && (
                 <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
-                  src: {gitReadiness.counts.srcFiles} · crates: {gitReadiness.counts.crateFiles} · patches: {gitReadiness.counts.patches} · BLAKE3 {gitReadiness.treeBlake3.slice(0, 10)}…
+                  {gitReadiness.totalFiles ?? (gitReadiness.counts.srcFiles + gitReadiness.counts.crateFiles + gitReadiness.counts.skills + gitReadiness.counts.patches)} файлов
+                  {gitReadiness.totalBytes ? ` · ${(gitReadiness.totalBytes / 1024 / 1024).toFixed(2)} МБ` : ''}
+                  {gitReadiness.binaryFiles ? ` (бинарных: ${gitReadiness.binaryFiles})` : ''} · BLAKE3 {gitReadiness.treeBlake3.slice(0, 10)}…
                 </span>
               )}
             </div>
+            {gitReadiness?.dirCounts && (
+              <div className="flex flex-wrap gap-x-2.5 gap-y-1 font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                {Object.entries(gitReadiness.dirCounts).map(([dir, cnt]) => (
+                  <span key={dir}>{dir}: {cnt}</span>
+                ))}
+                {gitReadiness.hasReadme ? <span className="text-emerald-600 dark:text-emerald-400">README.md ✓</span> : null}
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <input
                 aria-label="Целевая ветка GitHub"
@@ -1175,8 +1250,8 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh, onOpen
       <section className="p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Инспектор монорепозитория (9 Rust крейтов, 50 SKILL.md, 20 патчей, overlays, CI, APK, Sidecar)
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+              Инспектор монорепозитория (src, server, scripts, 58 SKILL.md, крейты, патчи, CI, APK, Sidecar)
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               Прямое чтение реальных файлов проекта с проверкой хеша BLAKE3 ({state.monorepoFiles.length} файлов)
@@ -1197,7 +1272,7 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh, onOpen
               }}
               className="px-2.5 py-1.5 text-xs font-mono rounded-md bg-slate-50 dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
             >
-              {['Все', 'canonical', 'skills', 'patches', 'crates', 'mobile', 'sidecar', '.github', 'archive', 'distill'].map((dir) => (
+              {['Все', 'src', 'server', 'scripts', 'public', 'skills', 'canonical', 'crates', 'patches', 'mobile', 'sidecar', '.github', '.cursor', '.codex', '.gemini', 'archive', 'distill'].map((dir) => (
                 <option key={dir} value={dir}>{dir === 'Все' ? `Все (${state.monorepoFiles.length})` : `${dir}/`}</option>
               ))}
             </select>

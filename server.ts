@@ -12,7 +12,7 @@ import { promisify } from 'node:util';
 import JSZip from 'jszip';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
-import { collectPushableWorkspaceFiles, pushWorkspaceToGitHub } from './server/githubPush';
+import { collectPushableWorkspaceFilesWithMeta, pushWorkspaceToGitHub } from './server/githubPush';
 import {
   consumeOAuthState,
   createOAuthState,
@@ -930,11 +930,41 @@ memoryEngine.addDagNode({ id: 'dag-a1', parentId: null, title: 'Этап A1: 9 R
 memoryEngine.addDagNode({ id: 'dag-a7', parentId: 'dag-a1', title: 'Этап A7: OmniSlides Verbatim 100% + OOXML .pptx', status: 'done' });
 memoryEngine.addDagNode({ id: 'dag-a8', parentId: 'dag-a7', title: 'Этап A8: OmniDistill QLoRA + Shadow Exam + Android OTA', status: 'in_progress' });
 
-// Safe confined file reader for inspecting monorepo files (canonical configs, overlays, 50 skills, patches, 9 Rust crates, CI, Flutter, archive, distill)
-const ALLOWED_INSPECT_ROOTS = ['canonical', 'crates', '.github', 'sidecar', 'mobile', 'skills', 'patches', 'archive', 'distill', 'Cargo.toml', 'src/engine', 'scripts'];
+// Safe confined file reader for inspecting all real monorepo files (src, server, canonical configs, skills, patches, crates, CI, Flutter, archive, distill, public)
+const ALLOWED_INSPECT_ROOTS = [
+  'src',
+  'server',
+  'server.ts',
+  'scripts',
+  'public',
+  'canonical',
+  'crates',
+  '.github',
+  '.cursor',
+  '.codex',
+  '.gemini',
+  'sidecar',
+  'mobile',
+  'skills',
+  'patches',
+  'archive',
+  'distill',
+  'Cargo.toml',
+  'package.json',
+  'tsconfig.json',
+  'vite.config.ts',
+  'index.html',
+  'README.md',
+  'opencode.json',
+  'metadata.json',
+  '.gitignore',
+  '.env.example',
+];
 
 function readConfinedProjectFile(relPath: string): { path: string; content: string; blake3: string; bytes: number } | null {
-  if (!relPath || relPath.includes('..') || relPath.includes('.env')) return null;
+  if (!relPath || relPath.includes('..')) return null;
+  const baseName = path.basename(relPath);
+  if (baseName.startsWith('.env') && baseName !== '.env.example') return null;
   const isAllowed = ALLOWED_INSPECT_ROOTS.some(
     (prefix) => relPath === prefix || relPath.startsWith(`${prefix}/`),
   );
@@ -945,12 +975,21 @@ function readConfinedProjectFile(relPath: string): { path: string; content: stri
     return null;
   }
   if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) return null;
-  const content = fs.readFileSync(resolved, 'utf-8');
+  const raw = fs.readFileSync(resolved);
+  if (/\.(png|jpg|jpeg|webp|ico|zip|omnimod|gz|zst|gguf)$/i.test(baseName) || raw.subarray(0, 4096).includes(0)) {
+    return {
+      path: relPath,
+      content: `[Бинарный файл: ${raw.length} байт · SHA-256: ${sha256Hex(raw)}]`,
+      blake3: blake3Hex(raw),
+      bytes: raw.length,
+    };
+  }
+  const content = raw.toString('utf-8');
   return {
     path: relPath,
     content,
     blake3: blake3Hex(content),
-    bytes: Buffer.byteLength(content, 'utf-8'),
+    bytes: raw.length,
   };
 }
 
@@ -959,6 +998,8 @@ function listInspectableMonorepoFiles(): string[] {
   const walk = (dir: string, relBase: string) => {
     if (!fs.existsSync(dir)) return;
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === '.git' || entry.name === 'target') continue;
+      if (entry.name.startsWith('.env') && entry.name !== '.env.example') continue;
       const nextRel = relBase ? `${relBase}/${entry.name}` : entry.name;
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
@@ -968,8 +1009,10 @@ function listInspectableMonorepoFiles(): string[] {
       }
     }
   };
-  if (fs.existsSync(path.join(WORKSPACE_ROOT, 'Cargo.toml'))) results.push('Cargo.toml');
-  for (const dir of ['canonical', '.github', 'crates', 'patches', 'skills', 'sidecar', 'mobile', 'archive', 'distill']) {
+  for (const rootFile of ['README.md', 'package.json', 'server.ts', 'tsconfig.json', 'vite.config.ts', 'index.html', 'Cargo.toml', 'opencode.json', 'metadata.json', '.gitignore', '.env.example']) {
+    if (fs.existsSync(path.join(WORKSPACE_ROOT, rootFile))) results.push(rootFile);
+  }
+  for (const dir of ['src', 'server', 'scripts', 'public', 'canonical', '.github', '.cursor', '.codex', '.gemini', 'crates', 'patches', 'skills', 'sidecar', 'mobile', 'archive', 'distill']) {
     walk(path.join(WORKSPACE_ROOT, dir), dir);
   }
   return results.sort();
@@ -5313,12 +5356,64 @@ async function startServer() {
     res.send(fs.readFileSync(targetAbs));
   });
 
+  app.get('/api/releases/verify-bundle', (req, res) => {
+    const version = String(req.query?.version ?? '').replace(/[^a-zA-Z0-9_.-]/g, '');
+    if (!version) {
+      res.status(400).json({ error: 'Не указана версия релиза' });
+      return;
+    }
+    const releasesRoot = path.resolve(WORKSPACE_ROOT, 'distill', 'releases');
+    const relDir = path.resolve(releasesRoot, version);
+    if (!relDir.startsWith(releasesRoot + path.sep) || !fs.existsSync(relDir)) {
+      res.status(404).json({ ok: false, version, error: 'Директория релиза не найдена на диске', checks: [] });
+      return;
+    }
+    const latestPath = path.join(relDir, 'latest.json');
+    if (!fs.existsSync(latestPath)) {
+      res.status(404).json({ ok: false, version, error: 'Отсутствует latest.json', checks: [] });
+      return;
+    }
+    const latest = JSON.parse(fs.readFileSync(latestPath, 'utf-8')) as ReleaseRecord;
+    const checks: Array<{ file: string; exists: boolean; sizeBytes: number; sha256Match: boolean | null; blake3Match: boolean | null; note: string }> = [];
+
+    for (const [label, meta] of [
+      ['windowsZip', latest.windowsZip],
+      ['omnimod', latest.omnimod],
+    ] as const) {
+      const safeFile = path.basename(meta.file);
+      const abs = path.join(relDir, safeFile);
+      if (!fs.existsSync(abs)) {
+        checks.push({ file: safeFile, exists: false, sizeBytes: 0, sha256Match: false, blake3Match: false, note: `${label}: файл отсутствует` });
+        continue;
+      }
+      const buf = fs.readFileSync(abs);
+      const actualBlake3 = blake3Hex(buf);
+      const actualSha256 = 'sha256' in meta ? sha256Hex(buf) : null;
+      const blake3Match = actualBlake3 === meta.blake3;
+      const sha256Match = 'sha256' in meta ? actualSha256 === meta.sha256 : null;
+      checks.push({
+        file: safeFile,
+        exists: true,
+        sizeBytes: buf.length,
+        sha256Match,
+        blake3Match,
+        note: blake3Match && (sha256Match === null || sha256Match) ? 'OK (хеши совпали)' : 'Несовпадение контрольной суммы',
+      });
+    }
+
+    const ok = checks.length > 0 && checks.every((c) => c.exists && c.blake3Match && (c.sha256Match === null || c.sha256Match));
+    res.json({ ok, version, verifiedAt: new Date().toISOString(), checks });
+  });
+
   app.get('/api/git/readiness', async (_req, res) => {
     const workflowPath = path.join(WORKSPACE_ROOT, '.github', 'workflows', 'release.yml');
-    const srcFiles = fdFindFiles(WORKSPACE_ROOT, '', { subDir: 'src', maxResults: 200 }).files;
+    const ciWorkflowPath = path.join(WORKSPACE_ROOT, '.github', 'workflows', 'ci-build.yml');
+    const srcFiles = fdFindFiles(WORKSPACE_ROOT, '', { subDir: 'src', maxResults: 300 }).files;
     const crateFiles = fdFindFiles(WORKSPACE_ROOT, '', { subDir: 'crates', maxResults: 200 }).files;
-    const skillFiles = fdFindFiles(WORKSPACE_ROOT, 'SKILL.md', { subDir: 'skills', maxResults: 100 }).files;
-    const patchFiles = fdFindFiles(WORKSPACE_ROOT, '.patch', { subDir: 'patches', maxResults: 100 }).files;
+    const skillFiles = fdFindFiles(WORKSPACE_ROOT, 'SKILL.md', { subDir: 'skills', maxResults: 200 }).files;
+    const patchFiles = fdFindFiles(WORKSPACE_ROOT, '.patch', { subDir: 'patches', maxResults: 200 }).files;
+    const pushMeta = collectPushableWorkspaceFilesWithMeta(WORKSPACE_ROOT, 1000);
+    const totalBytes = pushMeta.files.reduce((acc, f) => acc + f.sizeBytes, 0);
     let hasGitDir = fs.existsSync(path.join(WORKSPACE_ROOT, '.git'));
     let branch = 'main';
     let remoteUrl: string | null = null;
@@ -5336,12 +5431,23 @@ async function startServer() {
         remoteUrl = null;
       }
     }
-    const treeSignature = blake3Hex(`${srcFiles.length}:${crateFiles.length}:${skillFiles.length}:${patchFiles.length}:${state.appVersion}`);
+    const treeSignature = blake3Hex(pushMeta.files.map((f) => `${f.relPath}:${f.blake3}`).join('|'));
+    const workflowsPresent = [
+      ...(fs.existsSync(ciWorkflowPath) ? ['.github/workflows/ci-build.yml'] : []),
+      ...(fs.existsSync(workflowPath) ? ['.github/workflows/release.yml'] : []),
+    ];
     res.json({
       hasGitDir,
       branch,
       remoteUrl,
       workflowPresent: fs.existsSync(workflowPath),
+      workflowsPresent,
+      hasReadme: fs.existsSync(path.join(WORKSPACE_ROOT, 'README.md')),
+      totalFiles: pushMeta.files.length,
+      binaryFiles: pushMeta.binaryCount,
+      skippedFiles: pushMeta.skippedFiles.length,
+      totalBytes,
+      dirCounts: pushMeta.dirCounts,
       counts: {
         srcFiles: srcFiles.length,
         crateFiles: crateFiles.length,
@@ -5359,9 +5465,10 @@ async function startServer() {
     const remote = String(req.query.remote || 'https://github.com/YOUR_ORG/omniagents-os.git').replace(/[^A-Za-z0-9_.:/@-]/g, '');
     const zip = new JSZip();
 
-    const workspaceFiles = collectPushableWorkspaceFiles(WORKSPACE_ROOT, 600);
+    const { files: workspaceFiles, dirCounts, binaryCount, skippedFiles } = collectPushableWorkspaceFilesWithMeta(WORKSPACE_ROOT, 1000);
+    const totalBytes = workspaceFiles.reduce((acc, f) => acc + f.sizeBytes, 0);
     for (const f of workspaceFiles) {
-      zip.file(f.relPath, f.content);
+      zip.file(f.relPath, f.encoding === 'base64' ? f.rawBuffer : f.content);
     }
 
     const pushScript = [
@@ -5372,16 +5479,37 @@ async function startServer() {
       'if [ ! -d .git ]; then git init -b "${BRANCH}"; fi',
       'git add -A',
       'git status -sb',
-      `git commit -m "feat(omniagents): release ${state.appVersion} + full workspace sync" || true`,
+      `git commit -m "feat(omniagents): release ${state.appVersion} + full workspace sync (${workspaceFiles.length} files)" || true`,
       'if ! git remote get-url origin >/dev/null 2>&1; then git remote add origin "${REMOTE}"; fi',
       'git push -u origin "${BRANCH}"',
       '',
     ].join('\n');
     zip.file('push-to-github.sh', pushScript);
+
+    const dirSummaryLines = Object.entries(dirCounts).map(([dir, count]) => `- \`${dir}\`: ${count}`);
     zip.file(
       'PUSH_INSTRUCTIONS.md',
-      `# OmniAgents OS ${state.appVersion} — Full GitHub Push Bundle (${workspaceFiles.length} files)\n\n- Target branch: \`${branch}\`\n- Target remote: \`${remote}\`\n- Run inside unpacked directory:\n\`\`\`bash\nbash push-to-github.sh\n\`\`\`\n`,
+      [
+        `# OmniAgents OS ${state.appVersion} — Full GitHub Push Bundle`,
+        '',
+        `- Files included: **${workspaceFiles.length}** (binary: ${binaryCount}, total: ${(totalBytes / 1024 / 1024).toFixed(2)} MB)`,
+        `- Skipped files: **${skippedFiles.length}**`,
+        `- Target branch: \`${branch}\``,
+        `- Target remote: \`${remote}\``,
+        '',
+        '## Directory Breakdown',
+        ...dirSummaryLines,
+        '',
+        '## Push to GitHub',
+        '```bash',
+        'bash push-to-github.sh',
+        '```',
+        '',
+      ].join('\n'),
     );
+
+    const manifestLines = workspaceFiles.map((f) => `${sha256Hex(f.rawBuffer)}  ${f.sizeBytes}  ${f.relPath}`);
+    zip.file('MANIFEST_SHA256.txt', manifestLines.join('\n') + '\n');
 
     const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
     res.setHeader('Content-Disposition', `attachment; filename="omniagents-git-push-${branch.replace(/\//g, '-')}.zip"`);

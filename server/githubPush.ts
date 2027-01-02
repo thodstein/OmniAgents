@@ -6,6 +6,21 @@ export interface GitHubPushFile {
   path: string;
   sizeBytes: number;
   blake3: string;
+  encoding?: 'utf-8' | 'base64';
+}
+
+export interface CollectedPushFile {
+  relPath: string;
+  content: string;
+  rawBuffer: Buffer;
+  encoding: 'utf-8' | 'base64';
+  sizeBytes: number;
+  blake3: string;
+}
+
+export interface SkippedPushFile {
+  path: string;
+  reason: string;
 }
 
 export interface GitHubPushInput {
@@ -29,7 +44,10 @@ export interface GitHubPushResult {
   baseBranch: string;
   commitMessage: string;
   filesCount: number;
+  binaryCount: number;
   totalBytes: number;
+  dirCounts: Record<string, number>;
+  skippedFiles: SkippedPushFile[];
   treeBlake3: string;
   filesPreview: GitHubPushFile[];
   commitSha?: string;
@@ -61,7 +79,11 @@ const SKIP_FILES = new Set([
   'state.json.bak',
 ]);
 
-const ALLOWED_EXTS = /\.(ts|tsx|js|mjs|cjs|rs|toml|md|json|yml|yaml|patch|sh|py|dart|html|css|svg|txt|lock|kt|kts|xml|gradle|properties|typ|sql|ps1)$/i;
+const TEXT_EXTS = /\.(ts|tsx|js|mjs|cjs|rs|toml|md|json|jsonl|yml|yaml|patch|sh|py|dart|html|css|svg|txt|lock|kt|kts|xml|gradle|properties|typ|sql|ps1|webmanifest)$/i;
+const BINARY_EXTS = /\.(png|jpg|jpeg|webp|ico|gif|woff2|woff|ttf|zip|omnimod|gz|zst|gguf)$/i;
+
+const MAX_TEXT_BYTES = 2_000_000;
+const MAX_BINARY_BYTES = 5_000_000;
 
 export function validateGitHubTarget(owner: string, repo: string, branch: string): { valid: boolean; error?: string } {
   if (!SAFE_OWNER_RE.test(owner)) {
@@ -76,19 +98,88 @@ export function validateGitHubTarget(owner: string, repo: string, branch: string
   return { valid: true };
 }
 
-export function collectPushableWorkspaceFiles(
+export function computeDirCounts(paths: string[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const relPath of paths) {
+    const top = relPath.includes('/') ? relPath.slice(0, relPath.indexOf('/')) : '(root)';
+    counts[top] = (counts[top] ?? 0) + 1;
+  }
+  return Object.fromEntries(Object.entries(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])));
+}
+
+export function collectPushableWorkspaceFilesWithMeta(
   workspaceRoot: string,
-  maxFiles = 600,
-): Array<{ relPath: string; content: string; sizeBytes: number; blake3: string }> {
-  const collected: Array<{ relPath: string; content: string; sizeBytes: number; blake3: string }> = [];
+  maxFiles = 1000,
+): { files: CollectedPushFile[]; skippedFiles: SkippedPushFile[]; dirCounts: Record<string, number>; binaryCount: number } {
+  const collected: CollectedPushFile[] = [];
+  const skippedFiles: SkippedPushFile[] = [];
   const resolvedRoot = path.resolve(workspaceRoot);
 
-  const shouldSkipRel = (rel: string): boolean => {
+  const shouldSkipRel = (rel: string): string | null => {
     const low = rel.toLowerCase();
-    if (low.includes('.omni/secrets') || low.includes('.omni/tmp') || low.includes('.omni/state.json')) return true;
-    if (low.includes('.omni/donors/bin/')) return true;
-    if (low.includes('.env') && !low.endsWith('.env.example')) return true;
-    return false;
+    if (low.includes('.omni/secrets') || low.includes('.omni/tmp') || low.includes('.omni/state.json')) return 'runtime-excluded';
+    if (low.includes('.omni/donors/bin/')) return 'donor-binary-excluded';
+    if (low.includes('.env') && !low.endsWith('.env.example')) return 'secret-env-excluded';
+    return null;
+  };
+
+  const pushFile = (absPath: string, relPath: string) => {
+    const baseName = path.basename(absPath);
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(absPath);
+    } catch {
+      return;
+    }
+
+    const isSpecialText = baseName === '.env.example' || baseName === '.gitignore' || baseName === 'Dockerfile';
+    const isBinary = BINARY_EXTS.test(baseName);
+    const isText = TEXT_EXTS.test(baseName) || isSpecialText;
+
+    if (!isText && !isBinary) {
+      skippedFiles.push({ path: relPath, reason: 'unsupported-extension' });
+      return;
+    }
+
+    try {
+      const rawBuffer = fs.readFileSync(absPath);
+      if (isBinary) {
+        if (stat.size > MAX_BINARY_BYTES) {
+          skippedFiles.push({ path: relPath, reason: `too-large (${stat.size}B > ${MAX_BINARY_BYTES}B)` });
+          return;
+        }
+        collected.push({
+          relPath,
+          content: rawBuffer.toString('base64'),
+          rawBuffer,
+          encoding: 'base64',
+          sizeBytes: rawBuffer.length,
+          blake3: blake3Hex(rawBuffer),
+        });
+        return;
+      }
+
+      if (stat.size > MAX_TEXT_BYTES) {
+        skippedFiles.push({ path: relPath, reason: `too-large (${stat.size}B > ${MAX_TEXT_BYTES}B)` });
+        return;
+      }
+
+      const content = rawBuffer.toString('utf-8');
+      if (content.includes('\u0000')) {
+        skippedFiles.push({ path: relPath, reason: 'binary-nul-in-text' });
+        return;
+      }
+      collected.push({
+        relPath,
+        content,
+        rawBuffer,
+        encoding: 'utf-8',
+        sizeBytes: rawBuffer.length,
+        blake3: blake3Hex(rawBuffer),
+      });
+    } catch {
+      skippedFiles.push({ path: relPath, reason: 'read-error' });
+    }
   };
 
   const walk = (absDir: string, relDir: string) => {
@@ -106,28 +197,16 @@ export function collectPushableWorkspaceFiles(
       if (ent.name.startsWith('.env') && ent.name !== '.env.example') continue;
 
       const nextRel = relDir ? `${relDir}/${ent.name}` : ent.name;
-      if (shouldSkipRel(nextRel)) continue;
+      const skipReason = shouldSkipRel(nextRel);
+      if (skipReason) continue;
 
       const nextAbs = path.resolve(absDir, ent.name);
       if (!nextAbs.startsWith(resolvedRoot + path.sep)) continue;
 
       if (ent.isDirectory()) {
         walk(nextAbs, nextRel);
-      } else if (ALLOWED_EXTS.test(ent.name) || ent.name === '.env.example' || ent.name === '.gitignore' || ent.name === 'Dockerfile') {
-        try {
-          const stat = fs.statSync(nextAbs);
-          if (stat.size > 1_500_000) continue; // skip multi-MB binary-scale assets
-          const content = fs.readFileSync(nextAbs, 'utf-8');
-          if (content.includes('\u0000')) continue; // skip binary-like content
-          collected.push({
-            relPath: nextRel,
-            content,
-            sizeBytes: Buffer.byteLength(content, 'utf-8'),
-            blake3: blake3Hex(content),
-          });
-        } catch {
-          // ignore unreadable
-        }
+      } else {
+        pushFile(nextAbs, nextRel);
       }
     }
   };
@@ -147,7 +226,11 @@ export function collectPushableWorkspaceFiles(
     'mobile',
     'sidecar',
     'distill',
+    'archive',
     'public',
+    'README.md',
+    'AGENTS.md',
+    'LICENSE',
     'package.json',
     'tsconfig.json',
     'vite.config.ts',
@@ -170,22 +253,21 @@ export function collectPushableWorkspaceFiles(
     const stat = fs.statSync(abs);
     if (stat.isDirectory()) {
       walk(abs, target);
-    } else if (stat.size <= 1_500_000) {
-      try {
-        const content = fs.readFileSync(abs, 'utf-8');
-        collected.push({
-          relPath: target,
-          content,
-          sizeBytes: Buffer.byteLength(content, 'utf-8'),
-          blake3: blake3Hex(content),
-        });
-      } catch {
-        // ignore unreadable
-      }
+    } else {
+      pushFile(abs, target);
     }
   }
 
-  return collected;
+  const binaryCount = collected.filter((f) => f.encoding === 'base64').length;
+  const dirCounts = computeDirCounts(collected.map((f) => f.relPath));
+  return { files: collected, skippedFiles, dirCounts, binaryCount };
+}
+
+export function collectPushableWorkspaceFiles(
+  workspaceRoot: string,
+  maxFiles = 1000,
+): CollectedPushFile[] {
+  return collectPushableWorkspaceFilesWithMeta(workspaceRoot, maxFiles).files;
 }
 
 async function githubApiJson<T>(
@@ -230,20 +312,27 @@ export async function pushWorkspaceToGitHub(input: GitHubPushInput): Promise<Git
       baseBranch,
       commitMessage,
       filesCount: 0,
+      binaryCount: 0,
       totalBytes: 0,
+      dirCounts: {},
+      skippedFiles: [],
       treeBlake3: '',
       filesPreview: [],
       error: check.error,
     };
   }
 
-  const files = collectPushableWorkspaceFiles(input.workspaceRoot, input.maxFiles ?? 600);
+  const { files, skippedFiles, dirCounts, binaryCount } = collectPushableWorkspaceFilesWithMeta(
+    input.workspaceRoot,
+    input.maxFiles ?? 1000,
+  );
   const totalBytes = files.reduce((acc, f) => acc + f.sizeBytes, 0);
   const treeBlake3 = blake3Hex(files.map((f) => `${f.relPath}:${f.blake3}`).join('|'));
-  const filesPreview: GitHubPushFile[] = files.slice(0, 120).map((f) => ({
+  const filesPreview: GitHubPushFile[] = files.slice(0, 500).map((f) => ({
     path: f.relPath,
     sizeBytes: f.sizeBytes,
     blake3: f.blake3,
+    encoding: f.encoding,
   }));
 
   if (input.dryRun) {
@@ -256,7 +345,10 @@ export async function pushWorkspaceToGitHub(input: GitHubPushInput): Promise<Git
       baseBranch,
       commitMessage,
       filesCount: files.length,
+      binaryCount,
       totalBytes,
+      dirCounts,
+      skippedFiles,
       treeBlake3,
       filesPreview,
       branchUrl: `https://github.com/${owner}/${repo}/tree/${encodeURIComponent(branch)}`,
@@ -274,7 +366,10 @@ export async function pushWorkspaceToGitHub(input: GitHubPushInput): Promise<Git
       baseBranch,
       commitMessage,
       filesCount: files.length,
+      binaryCount,
       totalBytes,
+      dirCounts,
+      skippedFiles,
       treeBlake3,
       filesPreview,
       error: 'Подключите GitHub через OAuth или задайте GITHUB_TOKEN в Settings > Secrets.',
@@ -298,6 +393,10 @@ export async function pushWorkspaceToGitHub(input: GitHubPushInput): Promise<Git
       input.token,
     );
     if (!baseRef.ok || !baseRef.data?.object?.sha) {
+      const emptyHint =
+        baseRef.status === 409
+          ? ' Репозиторий пуст — создайте в нём первый файл (например, README.md) на GitHub или скачайте Git Push Bundle (.zip) и выполните push-to-github.sh.'
+          : '';
       return {
         ok: false,
         dryRun: false,
@@ -307,10 +406,13 @@ export async function pushWorkspaceToGitHub(input: GitHubPushInput): Promise<Git
         baseBranch,
         commitMessage,
         filesCount: files.length,
+        binaryCount,
         totalBytes,
+        dirCounts,
+        skippedFiles,
         treeBlake3,
         filesPreview,
-        error: `Не удалось получить базовую ветку "${baseBranch}" (HTTP ${baseRef.status}): ${baseRef.errorText || 'проверьте доступ к репозиторию'}.`,
+        error: `Не удалось получить базовую ветку "${baseBranch}" (HTTP ${baseRef.status}): ${baseRef.errorText || 'проверьте доступ к репозиторию'}.${emptyHint}`,
       };
     }
     parentSha = baseRef.data.object.sha;
@@ -330,23 +432,73 @@ export async function pushWorkspaceToGitHub(input: GitHubPushInput): Promise<Git
       baseBranch,
       commitMessage,
       filesCount: files.length,
+      binaryCount,
       totalBytes,
+      dirCounts,
+      skippedFiles,
       treeBlake3,
       filesPreview,
       error: `Ошибка чтения родительского коммита (HTTP ${parentCommit.status}).`,
     };
   }
 
-  // 2. Create chained Git trees in batches so all 300+ files commit cleanly without hitting single-request size caps
+  // 2. Upload binary blobs via Git Data API (/git/blobs) so PNG/ZIP/OMNIMOD/GGUF push cleanly
+  const blobShaByPath = new Map<string, string>();
+  for (const f of files) {
+    if (f.encoding !== 'base64') continue;
+    const blobRes = await githubApiJson<{ sha: string }>(
+      `/repos/${repoEnc}/git/blobs`,
+      input.token,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          content: f.content,
+          encoding: 'base64',
+        }),
+      },
+    );
+    if (!blobRes.ok || !blobRes.data?.sha) {
+      return {
+        ok: false,
+        dryRun: false,
+        owner,
+        repo,
+        branch,
+        baseBranch,
+        commitMessage,
+        filesCount: files.length,
+        binaryCount,
+        totalBytes,
+        dirCounts,
+        skippedFiles,
+        treeBlake3,
+        filesPreview,
+        error: `Ошибка загрузки бинарного blob "${f.relPath}" (HTTP ${blobRes.status}): ${blobRes.errorText || ''}`,
+      };
+    }
+    blobShaByPath.set(f.relPath, blobRes.data.sha);
+  }
+
+  // 3. Create chained Git trees in batches so all 330+ files commit cleanly without hitting request size caps
   let currentTreeSha = parentCommit.data.tree.sha;
   const CHUNK_SIZE = 75;
   for (let i = 0; i < files.length; i += CHUNK_SIZE) {
-    const treeEntries = files.slice(i, i + CHUNK_SIZE).map((f) => ({
-      path: f.relPath,
-      mode: '100644' as const,
-      type: 'blob' as const,
-      content: f.content,
-    }));
+    const treeEntries = files.slice(i, i + CHUNK_SIZE).map((f) => {
+      if (f.encoding === 'base64') {
+        return {
+          path: f.relPath,
+          mode: '100644' as const,
+          type: 'blob' as const,
+          sha: blobShaByPath.get(f.relPath)!,
+        };
+      }
+      return {
+        path: f.relPath,
+        mode: '100644' as const,
+        type: 'blob' as const,
+        content: f.content,
+      };
+    });
 
     const treeRes = await githubApiJson<{ sha: string }>(
       `/repos/${repoEnc}/git/trees`,
@@ -369,7 +521,10 @@ export async function pushWorkspaceToGitHub(input: GitHubPushInput): Promise<Git
         baseBranch,
         commitMessage,
         filesCount: files.length,
+        binaryCount,
         totalBytes,
+        dirCounts,
+        skippedFiles,
         treeBlake3,
         filesPreview,
         error: `Ошибка создания дерева Git (HTTP ${treeRes.status}): ${treeRes.errorText || ''}`,
@@ -378,7 +533,7 @@ export async function pushWorkspaceToGitHub(input: GitHubPushInput): Promise<Git
     currentTreeSha = treeRes.data.sha;
   }
 
-  // 3. Create commit
+  // 4. Create commit
   const commitRes = await githubApiJson<{ sha: string }>(
     `/repos/${repoEnc}/git/commits`,
     input.token,
@@ -401,14 +556,17 @@ export async function pushWorkspaceToGitHub(input: GitHubPushInput): Promise<Git
       baseBranch,
       commitMessage,
       filesCount: files.length,
+      binaryCount,
       totalBytes,
+      dirCounts,
+      skippedFiles,
       treeBlake3,
       filesPreview,
       error: `Ошибка создания коммита (HTTP ${commitRes.status}): ${commitRes.errorText || ''}`,
     };
   }
 
-  // 4. Create or update branch ref
+  // 5. Create or update branch ref
   if (branchExists) {
     const upd = await githubApiJson<{ ref: string }>(
       `/repos/${repoEnc}/git/refs/heads/${encodeURIComponent(branch)}`,
@@ -428,7 +586,10 @@ export async function pushWorkspaceToGitHub(input: GitHubPushInput): Promise<Git
         baseBranch,
         commitMessage,
         filesCount: files.length,
+        binaryCount,
         totalBytes,
+        dirCounts,
+        skippedFiles,
         treeBlake3,
         filesPreview,
         error: `Не удалось обновить ветку "${branch}" (HTTP ${upd.status}).`,
@@ -453,7 +614,10 @@ export async function pushWorkspaceToGitHub(input: GitHubPushInput): Promise<Git
         baseBranch,
         commitMessage,
         filesCount: files.length,
+        binaryCount,
         totalBytes,
+        dirCounts,
+        skippedFiles,
         treeBlake3,
         filesPreview,
         error: `Не удалось создать ветку "${branch}" (HTTP ${crt.status}).`,
@@ -470,7 +634,10 @@ export async function pushWorkspaceToGitHub(input: GitHubPushInput): Promise<Git
     baseBranch,
     commitMessage,
     filesCount: files.length,
+    binaryCount,
     totalBytes,
+    dirCounts,
+    skippedFiles,
     treeBlake3,
     filesPreview,
     commitSha: commitRes.data.sha,

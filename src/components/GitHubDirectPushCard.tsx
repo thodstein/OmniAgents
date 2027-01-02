@@ -19,9 +19,12 @@ interface PushResult {
   baseBranch: string;
   commitMessage: string;
   filesCount: number;
+  binaryCount?: number;
   totalBytes: number;
+  dirCounts?: Record<string, number>;
+  skippedFiles?: Array<{ path: string; reason: string }>;
   treeBlake3: string;
-  filesPreview: Array<{ path: string; sizeBytes: number; blake3: string }>;
+  filesPreview: Array<{ path: string; sizeBytes: number; blake3: string; encoding?: 'utf-8' | 'base64' }>;
   commitSha?: string;
   branchUrl?: string;
   compareUrl?: string;
@@ -37,11 +40,13 @@ export const GitHubDirectPushCard: React.FC<{ defaultBranch?: string }> = ({
   const [repo, setRepo] = useState('omniagents-os');
   const [branch, setBranch] = useState(defaultBranch);
   const [baseBranch, setBaseBranch] = useState('main');
-  const [commitMessage, setCommitMessage] = useState('feat: OmniAgents OS v8.1 OpenResearch + Semantic AST + SSE');
+  const [commitMessage, setCommitMessage] = useState('feat: OmniAgents OS v8.1 full workspace sync');
   const [connecting, setConnecting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<PushResult | null>(null);
+  const [showAllFiles, setShowAllFiles] = useState(false);
+  const [fileFilter, setFileFilter] = useState('');
 
   const popupRef = useRef<Window | null>(null);
   const pollRef = useRef<number | null>(null);
@@ -158,6 +163,10 @@ export const GitHubDirectPushCard: React.FC<{ defaultBranch?: string }> = ({
 
   const canPushLive = Boolean(status?.connected || status?.envTokenConfigured);
   const callbackUrl = typeof window !== 'undefined' ? `${window.location.origin}/auth/callback` : '/auth/callback';
+  const filteredPreview = result
+    ? result.filesPreview.filter((f) => !fileFilter.trim() || f.path.toLowerCase().includes(fileFilter.trim().toLowerCase()))
+    : [];
+  const visiblePreview = showAllFiles ? filteredPreview : filteredPreview.slice(0, 12);
 
   return (
     <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
@@ -286,13 +295,33 @@ export const GitHubDirectPushCard: React.FC<{ defaultBranch?: string }> = ({
       )}
 
       {result && (
-        <div className="p-3 rounded bg-slate-950 border border-slate-800 font-mono text-[11px] text-slate-200 space-y-1.5">
+        <div className="p-3 rounded bg-slate-950 border border-slate-800 font-mono text-[11px] text-slate-200 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className={result.ok ? 'text-emerald-400 font-semibold' : 'text-amber-400 font-semibold'}>
-              {result.dryRun ? 'DRY-RUN ГОТОВ' : result.ok ? 'ПУШ ВЫПОЛНЕН' : 'ОШИБКА'} · {result.filesCount} файлов · {Math.round(result.totalBytes / 1024)} КБ
+              {result.dryRun ? 'DRY-RUN ГОТОВ' : result.ok ? 'ПУШ ВЫПОЛНЕН' : 'ОШИБКА'} · {result.filesCount} файлов
+              {result.binaryCount ? ` (бинарных: ${result.binaryCount})` : ''} · {(result.totalBytes / 1024 / 1024).toFixed(2)} МБ
             </span>
             <span className="text-slate-400">BLAKE3 {result.treeBlake3.slice(0, 12)}…</span>
           </div>
+
+          {result.dirCounts && Object.keys(result.dirCounts).length > 0 && (
+            <div className="text-[10px] text-slate-300 flex flex-wrap gap-x-3 gap-y-1 border-t border-slate-800 pt-1.5">
+              {Object.entries(result.dirCounts).map(([dir, cnt]) => (
+                <button
+                  key={dir}
+                  type="button"
+                  onClick={() => {
+                    setFileFilter(dir === '(root)' ? '' : `${dir}/`);
+                    setShowAllFiles(true);
+                  }}
+                  className="hover:text-sky-400 underline-offset-2 hover:underline"
+                >
+                  {dir}: {cnt}
+                </button>
+              ))}
+            </div>
+          )}
+
           {result.commitSha && result.branchUrl && (
             <div className="flex flex-wrap items-center gap-3 text-sky-400">
               <span>SHA: {result.commitSha.slice(0, 10)}</span>
@@ -306,14 +335,42 @@ export const GitHubDirectPushCard: React.FC<{ defaultBranch?: string }> = ({
               )}
             </div>
           )}
+
           {result.filesPreview.length > 0 && (
-            <div className="text-[10px] text-slate-400 max-h-24 overflow-y-auto">
-              {result.filesPreview.slice(0, 12).map((f) => (
-                <div key={f.path} className="truncate">
-                  + {f.path} ({f.sizeBytes} Б)
-                </div>
-              ))}
-              {result.filesCount > 12 && <div>…и ещё {result.filesCount - 12} файлов</div>}
+            <div className="space-y-1.5 border-t border-slate-800 pt-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <input
+                  type="text"
+                  aria-label="Фильтр файлов перед пушем"
+                  value={fileFilter}
+                  onChange={(e) => setFileFilter(e.target.value)}
+                  placeholder="Фильтр пути (напр. src/, skills/, server.ts)"
+                  className="px-2 py-1 text-[10px] rounded bg-slate-900 border border-slate-700 text-slate-200 flex-1 min-w-[160px]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowAllFiles((v) => !v)}
+                  className="text-[10px] text-sky-400 hover:underline whitespace-nowrap"
+                >
+                  {showAllFiles ? 'Свернуть' : `Показать все (${filteredPreview.length})`}
+                </button>
+              </div>
+              <div className="text-[10px] text-slate-400 max-h-40 overflow-y-auto">
+                {visiblePreview.map((f) => (
+                  <div key={f.path} className="truncate">
+                    + {f.path} ({f.sizeBytes} Б{f.encoding === 'base64' ? ', bin' : ''})
+                  </div>
+                ))}
+                {!showAllFiles && filteredPreview.length > 12 && (
+                  <div className="text-slate-500">…и ещё {filteredPreview.length - 12} файлов (нажмите «Показать все»)</div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {result.skippedFiles && result.skippedFiles.length > 0 && (
+            <div className="text-[10px] text-amber-400/90 border-t border-slate-800 pt-1.5">
+              Пропущено ({result.skippedFiles.length}): {result.skippedFiles.map((s) => `${s.path} [${s.reason}]`).join(', ')}
             </div>
           )}
         </div>

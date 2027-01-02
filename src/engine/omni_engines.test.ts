@@ -1154,11 +1154,19 @@ test('Live SSE events, Semantic Memory + AST Call-Graph Linker, GitHub Push dry-
   });
   assert.equal(dry.ok, true);
   assert.equal(dry.dryRun, true);
-  assert.ok(dry.filesCount >= 200);
+  assert.ok(dry.filesCount >= 300);
+  assert.ok(dry.binaryCount >= 4);
+  assert.ok(dry.dirCounts.src >= 90);
+  assert.ok(dry.dirCounts.skills >= 100);
+  assert.ok(dry.dirCounts.archive >= 3);
   assert.equal(dry.treeBlake3.length, 64);
   assert.equal(dry.filesPreview.some((f) => f.path === '.env' || f.path.includes('state.json')), false);
-  const fullFiles = (await import('../../server/githubPush')).collectPushableWorkspaceFiles(root, 600);
+  const fullFiles = (await import('../../server/githubPush')).collectPushableWorkspaceFiles(root, 1000);
   assert.equal(fullFiles.some((f) => f.relPath === 'server.ts'), true);
+  assert.equal(fullFiles.some((f) => f.relPath === 'README.md'), true);
+  assert.equal(fullFiles.some((f) => f.relPath === 'archive/manifest.json'), true);
+  assert.equal(fullFiles.some((f) => f.relPath === 'public/manifest.webmanifest'), true);
+  assert.equal(fullFiles.some((f) => f.relPath === 'public/pwa-192x192.png' && f.encoding === 'base64'), true);
   assert.equal(fullFiles.some((f) => f.relPath === 'src/components/AgentsControlView.tsx'), true);
   assert.equal(fullFiles.some((f) => f.relPath.startsWith('skills/')), true);
 
