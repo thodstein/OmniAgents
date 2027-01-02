@@ -49,6 +49,9 @@ function flattenWorkspaceCodeFiles(nodes: IdeTreeNodeLite[], out: string[] = [])
 interface Props {
   state: OmniAppState;
   onRefresh: () => Promise<void>;
+  onOpenFileInIde?: (filePath: string) => void;
+  initialCodeSnippet?: string;
+  initialSourcePath?: string;
 }
 
 type CoderTab = 'router' | 'economy' | 'sandbox' | 'calculator';
@@ -105,8 +108,14 @@ const DCG_PRESETS = [
   'Remove-Item -Recurse -Force C:\\Users',
 ];
 
-export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
-  const [activeTab, setActiveTab] = useState<CoderTab>('router');
+export const CoderEconomyView: React.FC<Props> = ({
+  state,
+  onRefresh,
+  onOpenFileInIde,
+  initialCodeSnippet,
+  initialSourcePath,
+}) => {
+  const [activeTab, setActiveTab] = useState<CoderTab>(initialCodeSnippet ? 'economy' : 'router');
   const [economySubTab, setEconomySubTab] = useState<'skeleton' | 'spill' | 'rtk'>('skeleton');
 
   // SkillRouter v2 state
@@ -147,6 +156,17 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
   const [sliceCount, setSliceCount] = useState(6);
   const [sliceOut, setSliceOut] = useState<string>('');
   const [copiedSkel, setCopiedSkel] = useState(false);
+
+  useEffect(() => {
+    if (initialCodeSnippet) {
+      setSourceCode(initialCodeSnippet);
+      setActiveTab('economy');
+      setEconomySubTab('skeleton');
+      if (initialSourcePath) {
+        setActiveSourcePath(initialSourcePath);
+      }
+    }
+  }, [initialCodeSnippet, initialSourcePath]);
 
   // Real RTK CLI Compressor & Cargo Diagnostic Clusterer (POST /api/economy/rtk)
   const [rtkInput, setRtkInput] = useState(
@@ -842,6 +862,16 @@ export const CoderEconomyView: React.FC<Props> = ({ state, onRefresh }) => {
                             {copiedSkel ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
                             {copiedSkel ? 'Скопировано' : 'Копировать'}
                           </button>
+                          {onOpenFileInIde && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenFileInIde(activeSourcePath || 'package.json')}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-blue-500/40 bg-blue-500/10 text-blue-600 dark:text-blue-400 font-mono text-[10px] hover:bg-blue-500/20"
+                            >
+                              <FileCode2 className="w-3 h-3" />
+                              Открыть в IDE
+                            </button>
+                          )}
                         </div>
                       </div>
                       <div className="h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">

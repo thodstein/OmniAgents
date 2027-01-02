@@ -18,6 +18,7 @@ import {
   Sparkles,
   Users,
   Wand2,
+  Workflow,
 } from 'lucide-react';
 import {
   ALL_SPORTS_25_MUSCLES,
@@ -37,11 +38,13 @@ import { ExplainDisclosure } from './ExplainDisclosure';
 interface Props {
   onLinkToResearch?: (topic: string) => void;
   onDispatchWorkerTask?: (title: string, prompt: string) => void;
+  onPlanInOrchestrator?: (prompt: string) => void;
 }
 
 export const AllSportsStudioView: React.FC<Props> = ({
   onLinkToResearch,
   onDispatchWorkerTask,
+  onPlanInOrchestrator,
 }) => {
   const [selectedMotionId, setSelectedMotionId] = useState<string>('powerlifting_back_squat');
   const [gender, setGender] = useState<BodyGender>('male');
@@ -561,6 +564,24 @@ export const AllSportsStudioView: React.FC<Props> = ({
                     <span className="flex items-center gap-2">
                       <BookOpen className="w-3.5 h-3.5 text-indigo-500" />
                       <span>Исследовать в OpenResearch Frankenstein</span>
+                    </span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </button>
+                )}
+
+                {onPlanInOrchestrator && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onPlanInOrchestrator(
+                        `Провести кинематический аудит и сгенерировать edits.json для движения ${currentMotion.motionName} (${currentMotion.id}) с проверкой вальгуса`,
+                      )
+                    }
+                    className="w-full py-2 px-3 rounded-lg border border-blue-300 dark:border-blue-800 bg-blue-50/50 dark:bg-blue-950/20 text-blue-700 dark:text-blue-300 text-left hover:bg-blue-100 dark:hover:bg-blue-900/40 flex items-center justify-between"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Workflow className="w-3.5 h-3.5 text-blue-500" />
+                      <span>Синтезировать DAG в Авто-Оркестраторе</span>
                     </span>
                     <ExternalLink className="w-3.5 h-3.5" />
                   </button>

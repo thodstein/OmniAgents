@@ -3,15 +3,17 @@ import { Archive, CheckCircle2, Download, FileCode2, GitBranch, Package, Refresh
 import { apiGet, apiPost, type OmniAppState } from '../api/client';
 import type { DonorUpdateResult } from '../engine/distill_slides_science';
 import { ExplainDisclosure } from './ExplainDisclosure';
+import { EditionUpdatesPanel } from './EditionUpdatesPanel';
 import { FrankensteinWorkbench } from './FrankensteinWorkbench';
 import { GitHubDirectPushCard } from './GitHubDirectPushCard';
 
 interface Props {
   state: OmniAppState;
   onRefresh: () => Promise<void>;
+  onOpenFileInIde?: (filePath: string) => void;
 }
 
-export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
+export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh, onOpenFileInIde }) => {
   const [workspaceTab, setWorkspaceTab] = useState<'releases' | 'donors' | 'toolchains' | 'inspector'>('releases');
   const [donorPage, setDonorPage] = useState(1);
   const [releaseVersion, setReleaseVersion] = useState('v8.1.1');
@@ -559,8 +561,10 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
       {/* Interactive Frankenstein 20/20+8 Workbench, Live Native Donor Tools & 79-Donor Audit */}
       {workspaceTab === 'toolchains' && <FrankensteinWorkbench />}
 
-      {/* 1. One-Click GitHub Release Factory & App Self-Updater */}
+      {/* 1. Edition Splitter & Auto-Updates + Release Factory + OmniGC */}
       {workspaceTab === 'releases' && (
+      <div className="space-y-6">
+        <EditionUpdatesPanel onRefreshAppState={onRefresh} />
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-6 p-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4">
           <div className="flex items-center justify-between">
@@ -810,6 +814,7 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
           </div>
         </div>
       </section>
+      </div>
       )}
 
       {/* 2. Upstream Donor Sync Matrix (All 8 Domains) */}
@@ -1131,6 +1136,18 @@ export const ReleasesRegistryView: React.FC<Props> = ({ state, onRefresh }) => {
             <pre className="p-3.5 rounded bg-slate-50 dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-800 text-xs font-mono overflow-x-auto max-h-72 text-slate-800 dark:text-slate-200">
               {fileContent.content}
             </pre>
+            {onOpenFileInIde && (
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={() => onOpenFileInIde(fileContent.path)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono rounded-md bg-blue-600 hover:bg-blue-700 text-white"
+                >
+                  <FileCode2 className="w-3.5 h-3.5" />
+                  Редактировать {fileContent.path} в IDE Workbench →
+                </button>
+              </div>
+            )}
           </div>
         )}
       </section>

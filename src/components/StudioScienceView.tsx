@@ -9,11 +9,12 @@ import type { FfmpegDryRunPlan, Mesh3dQaReport, MultiFormatPublication } from '.
 interface Props {
   onLinkToResearch?: (topic: string) => void;
   onDispatchWorkerTask?: (title: string, prompt: string) => void;
+  onPlanInOrchestrator?: (prompt: string) => void;
 }
 
 const SAMPLE_ARTICLE = `Автономная инженерная ОС OmniAgents v8.1 объединяет Pure Rust ядро Контура 1 и изолированный Контур 2 на базе uv с жёстким потолком VRAM 5.2 ГБ для NVIDIA RTX 3060. Система дистилляции OmniDistill сохраняет верифицированные решения и пары исправлений ORPO в модель-независимом формате .omnidistill.zst, позволяя в один клик переобучать любую новую локальную модель при её замене. Модуль OmniSlides гарантирует стопроцентную дословную передачу текста статьи в нативный OOXML .pptx без обрезаний через Zero-Truncation Integrity Gate, автоматически рассчитывает карту яркости фона и накладывает адаптивный scrim до достижения контраста WCAG AAA. Научный контур OmniScience проверяет каждый DOI и PMID по открытым базам PubMed, OpenAlex и Crossref, блокируя галлюцинации и отозванные публикации.`;
 
-export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatchWorkerTask }) => {
+export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatchWorkerTask, onPlanInOrchestrator }) => {
   type StudioTab = 'allsports_3d' | 'omni_slides' | 'media_3d_video' | 'omni_science';
   const [activeStudioTab, setActiveStudioTab] = useState<StudioTab>('allsports_3d');
   // OmniSlides state
@@ -552,6 +553,7 @@ export const StudioScienceView: React.FC<Props> = ({ onLinkToResearch, onDispatc
         <AllSportsStudioView
           onLinkToResearch={onLinkToResearch}
           onDispatchWorkerTask={onDispatchWorkerTask}
+          onPlanInOrchestrator={onPlanInOrchestrator}
         />
       )}
 

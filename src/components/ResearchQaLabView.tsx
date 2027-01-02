@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BookOpen, Bug, ClipboardList, Globe, Search, ShieldCheck, Sparkles, Zap } from 'lucide-react';
+import { BookOpen, Bug, ClipboardList, FileCode2, Globe, Search, ShieldCheck, Sparkles, Workflow, Zap } from 'lucide-react';
 import { apiGet, apiPost, type OmniAppState } from '../api/client';
 import { ExplainDisclosure } from './ExplainDisclosure';
 import { OpenResearchPanel } from './OpenResearchPanel';
@@ -19,6 +19,9 @@ interface Props {
   state: OmniAppState;
   onRefresh: () => Promise<void>;
   initialResearchTopic?: string;
+  onOpenFileInIde?: (filePath: string) => void;
+  onPlanInOrchestrator?: (prompt: string) => void;
+  initialChangedFile?: string;
 }
 
 type ResearchQaTab = 'research' | 'search_cdp' | 'impact_trace' | 'omniqa';
@@ -44,8 +47,17 @@ const STACKTRACE_PRESETS: Array<{ label: string; text: string }> = [
   },
 ];
 
-export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh, initialResearchTopic }) => {
-  const [activeTab, setActiveTab] = useState<ResearchQaTab>(initialResearchTopic ? 'research' : 'research');
+export const ResearchQaLabView: React.FC<Props> = ({
+  state,
+  onRefresh,
+  initialResearchTopic,
+  onOpenFileInIde,
+  onPlanInOrchestrator,
+  initialChangedFile,
+}) => {
+  const [activeTab, setActiveTab] = useState<ResearchQaTab>(
+    initialChangedFile ? 'impact_trace' : initialResearchTopic ? 'research' : 'research',
+  );
   const [linkedAst, setLinkedAst] = useState<{ dossierId: string; topic: string } | null>(null);
 
   // Stage A2: Search, CDP, Offline Context7
@@ -66,7 +78,7 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh, initialRe
   const [docsRes, setDocsRes] = useState<OfflineDocSearchResult | null>(null);
 
   // Stage A6: Test-Impact, Real git log / BLAKE3 inspect, Clipboard Stacktrace Trigger, Real OmniQA Lab
-  const [changedCrate, setChangedCrate] = useState('src/engine/core_engine.ts');
+  const [changedCrate, setChangedCrate] = useState(initialChangedFile || 'src/engine/core_engine.ts');
   const [impactBusy, setImpactBusy] = useState(false);
   const [impactRes, setImpactRes] = useState<(TestImpactResult & {
     graphNodesScanned?: number;
@@ -882,6 +894,31 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh, initialRe
                     {`exit=${impactRes.executed.exitCode} · ${impactRes.executed.durationMs} мс · ${impactRes.executed.summary}\n${impactRes.executed.stdout}`}
                   </pre>
                 )}
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  {onOpenFileInIde && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenFileInIde(changedCrate)}
+                      className="px-2.5 py-1 rounded border border-blue-500/40 bg-blue-500/10 text-blue-600 dark:text-blue-400 font-mono text-[10px] inline-flex items-center gap-1"
+                    >
+                      <FileCode2 className="w-3 h-3" />
+                      Открыть {changedCrate.split('/').pop()} в IDE
+                    </button>
+                  )}
+                  {onPlanInOrchestrator && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const prompt = `Синтезировать DAG для проверки регрессий и исправления ошибок в ${changedCrate}`;
+                        onPlanInOrchestrator(prompt);
+                      }}
+                      className="px-2.5 py-1 rounded border border-indigo-500/40 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 font-mono text-[10px] inline-flex items-center gap-1"
+                    >
+                      <Workflow className="w-3 h-3" />
+                      Синтезировать DAG
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 
@@ -989,6 +1026,18 @@ export const ResearchQaLabView: React.FC<Props> = ({ state, onRefresh, initialRe
                   <pre className="p-2 rounded bg-slate-950 text-slate-200 border border-slate-800 text-[11px] font-mono overflow-x-auto max-h-36 whitespace-pre">
                     {clipRes.codeSnippet.numberedPreview}
                   </pre>
+                )}
+                {onOpenFileInIde && (clipRes.codeSnippet?.path || clipRes.analysis.fileReference) && (
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() => onOpenFileInIde(clipRes.codeSnippet?.path || clipRes.analysis.fileReference || 'package.json')}
+                      className="px-2.5 py-1 rounded border border-blue-500/40 bg-blue-500/10 text-blue-600 dark:text-blue-400 font-mono text-[10px] inline-flex items-center gap-1"
+                    >
+                      <FileCode2 className="w-3 h-3" />
+                      Открыть {clipRes.analysis.fileReference || clipRes.codeSnippet?.path} в IDE
+                    </button>
+                  </div>
                 )}
                 {clipRes.workerSpawned && (
                   <div className="text-emerald-700 dark:text-emerald-400 font-medium">

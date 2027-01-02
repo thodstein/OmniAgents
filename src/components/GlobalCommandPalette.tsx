@@ -37,6 +37,7 @@ interface Props {
   onOpenDiskInspector?: (dir?: string) => void;
   onRefreshState?: () => Promise<void>;
   onToggleTheme: () => void;
+  onOpenOmniDoctor?: () => void;
 }
 
 export const GlobalCommandPalette: React.FC<Props> = ({
@@ -51,6 +52,7 @@ export const GlobalCommandPalette: React.FC<Props> = ({
   onOpenDiskInspector,
   onRefreshState,
   onToggleTheme,
+  onOpenOmniDoctor,
 }) => {
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
@@ -76,6 +78,98 @@ export const GlobalCommandPalette: React.FC<Props> = ({
 
   const actions = useMemo<CommandPaletteAction[]>(() => {
     const items: CommandPaletteAction[] = [];
+
+    // 00. OmniDoctor Diagnostics, Auto-Repair & System Backup
+    items.push(
+      {
+        id: 'op-omni-doctor',
+        group: 'Диагностика и Здоровье',
+        title: 'OmniDoctor: Полная диагностика системы (8 наборов)',
+        subtitle: 'Проверить Node.js, память, 5-OS эмуляторы, DCG шлюз, CAS BLAKE3 и целостность',
+        keywords: 'doctor доктор диагностика здоровье health repair авто-починка проверка',
+        onExecute: () => {
+          if (onOpenOmniDoctor) onOpenOmniDoctor();
+          else onNavigateTab('releases');
+        },
+      },
+      {
+        id: 'op-omni-doctor-repair',
+        group: 'Диагностика и Здоровье',
+        title: 'OmniDoctor: Мгновенная авто-починка окружения',
+        subtitle: 'Очистить временные буферы .omni/tmp, инициализировать каталоги и синхронизировать lockfile',
+        keywords: 'repair починка fix очистить tmp кэш восстановить',
+        keepOpen: true,
+        onExecute: async () => {
+          setActionStatus('Выполнение авто-починки окружения…');
+          try {
+            const res = await apiPost<{ ok: boolean; repair: { resultingScore: number; actions: string[] } }>('/api/doctor/repair', {});
+            setActionStatus(`Авто-починка OK · Индекс здоровья: ${res.repair.resultingScore}/100 (${res.repair.actions.length} действий)`);
+            await onRefreshState?.();
+          } catch (err) {
+            setActionStatus(`Ошибка авто-починки: ${(err as Error).message}`);
+          }
+        },
+      },
+      {
+        id: 'op-system-backup-export',
+        group: 'Диагностика и Здоровье',
+        title: 'Экспорт полного бэкапа системы (.omnipack)',
+        subtitle: 'Скачать архив со снимками манифестов, доноров, эмуляторов и BLAKE3 подписью',
+        keywords: 'backup бэкап экспорт архив omnipack zip скачать snapshot',
+        keepOpen: true,
+        onExecute: async () => {
+          setActionStatus('Генерация резервной копии .omnipack…');
+          try {
+            const res = await fetch('/api/system/export-backup');
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const blob = await res.blob();
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `omniagents-backup-${new Date().toISOString().slice(0, 10)}.omnipack`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            window.URL.revokeObjectURL(url);
+            setActionStatus(`Бэкап успешно скачан (${(blob.size / 1024).toFixed(1)} КБ).`);
+          } catch (err) {
+            setActionStatus(`Ошибка бэкапа: ${(err as Error).message}`);
+          }
+        },
+      },
+      {
+        id: 'op-emu-android',
+        group: '5-OS Эмуляторы и Репозитории',
+        title: 'Android: Запустить TinyDroid ART (:5555)',
+        subtitle: 'ADB bridge, сенсорная поверхность, 420 МБ RAM, установка APK',
+        keywords: 'android tinydroid adb apk эмулятор телефон мобайл 5os',
+        onExecute: () => onNavigateTab('mobile'),
+      },
+      {
+        id: 'op-emu-ios',
+        group: '5-OS Эмуляторы и Репозитории',
+        title: 'iOS: Переключить на iPhone WebKit Simulator',
+        subtitle: '390×844 responsive surface, XCUITest bridge, Safari inspect',
+        keywords: 'ios iphone webkit айфон эмулятор simulator 5os',
+        onExecute: () => onNavigateTab('mobile'),
+      },
+      {
+        id: 'op-github-analyzer',
+        group: '5-OS Эмуляторы и Репозитории',
+        title: 'GitHub: Анализ и Встраивание репозиториев',
+        subtitle: 'Инспекция зависимостей, звезд, лицензии и встраивание в 5-OS профили',
+        keywords: 'github analyzer git репозиторий embed встроить',
+        onExecute: () => onNavigateTab('mobile'),
+      },
+      {
+        id: 'op-edition-updater',
+        group: 'Релизы и Обновления',
+        title: 'Проверить OTA обновления (Windows Полная / Mobile Companion)',
+        subtitle: 'Каналы stable, canary, mobile-ota и откат по BLAKE3',
+        keywords: 'update ota обновление редакция windows mobile каналы stable canary',
+        onExecute: () => onNavigateTab('releases'),
+      },
+    );
 
     // 0. Live 1-Click Operational Commands
     items.push(

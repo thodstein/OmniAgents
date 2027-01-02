@@ -33,6 +33,7 @@ interface Props {
   onOpenAgentsTab?: (sessionId?: string) => void;
   onOpenMobileClient?: (persona: MobilePersona) => void;
   initialTaskPrompt?: string;
+  onOpenFileInIde?: (filePath: string) => void;
 }
 
 type PopupTriggerKind = 'command' | 'skill' | 'mcp' | 'model';
@@ -55,6 +56,7 @@ export const FleetView: React.FC<Props> = ({
   onOpenAgentsTab,
   onOpenMobileClient,
   initialTaskPrompt,
+  onOpenFileInIde,
 }) => {
   const [dashboardTab, setDashboardTab] = useState<'overview' | 'tasks' | 'workers' | 'matrix'>('overview');
   const [selectedProjectId, setSelectedProjectId] = useState<string>(state.projects[0]?.id ?? 'proj-omniagents-core');
@@ -1051,8 +1053,20 @@ export const FleetView: React.FC<Props> = ({
                   <div className="font-mono text-[11px] text-slate-700 dark:text-slate-300">
                     Стек: <span className="font-semibold">{selectedProject.stack}</span> · Ветка: {selectedProject.gitBranch}
                   </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                    {selectedProject.description}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      {selectedProject.description}
+                    </div>
+                    {onOpenFileInIde && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenFileInIde(selectedProject.rootRel ? `${selectedProject.rootRel}/Cargo.toml` : 'package.json')}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10px] font-mono text-slate-700 dark:text-slate-300 hover:border-blue-500 shrink-0"
+                      >
+                        <FolderGit2 className="w-3 h-3 text-blue-500" />
+                        Открыть в IDE
+                      </button>
+                    )}
                   </div>
                 </div>
               )}

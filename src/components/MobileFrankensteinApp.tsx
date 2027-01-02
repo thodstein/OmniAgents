@@ -688,7 +688,7 @@ export function MobileFrankensteinApp({
                   {isOpenCode ? 'Omni OpenCode Mobile' : 'Omni Antigravity Mobile'}
                 </div>
                 <div className="text-[10px] font-mono text-slate-400 truncate">
-                  {bridge.deviceName} · {bridge.status?.hostId ?? 'connecting...'}
+                  Mobile Edition · {bridge.deviceName} · {bridge.status?.hostId ?? 'connecting...'}
                 </div>
               </div>
             </div>
@@ -2366,7 +2366,7 @@ export function MobileFrankensteinApp({
               { id: 'files', label: 'Файлы', icon: FolderGit2 },
               { id: 'dag', label: 'Рой', icon: Layers },
               { id: 'terminal', label: 'PTY', icon: Terminal },
-              { id: 'windows', label: 'Win-ПК', icon: Monitor, badge: winHitlCount > 0 ? winHitlCount : undefined, badgeColor: 'bg-sky-400' },
+              { id: 'windows', label: 'ПК·Эмул', icon: Monitor, badge: winHitlCount > 0 ? winHitlCount : undefined, badgeColor: 'bg-sky-400' },
               { id: 'approvals', label: 'Аппрувы', icon: ShieldAlert, badge: badges.totalAttentionCount, badgeColor: 'bg-amber-500' },
             ] as Array<{
               id: MobileTab;

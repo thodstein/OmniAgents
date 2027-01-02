@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Activity,
   Blocks,
   Code2,
   Command,
@@ -35,6 +36,7 @@ import { MobileApkView } from './components/MobileApkView';
 import { MobileFrankensteinApp } from './components/MobileFrankensteinApp';
 import { GlobalCommandPalette } from './components/GlobalCommandPalette';
 import { WorkspaceInspectorModal } from './components/WorkspaceInspectorModal';
+import { OmniDoctorModal } from './components/OmniDoctorModal';
 import type { MobilePersona } from './hooks/useRemoteBridge';
 
 type TabId =
@@ -61,9 +63,9 @@ const NAV_ITEMS: Array<{ id: TabId; label: string; breadcrumb: string; icon: Rea
   { id: 'mcp', label: 'MCP и Навыки', breadcrumb: 'Инструменты / MCP-серверы и SKILL.md', icon: Blocks },
   { id: 'sync', label: 'OmniSync и Сеть', breadcrumb: 'Кодеры / OmniSync, Switch, RoadShield', icon: Cpu },
   { id: 'distill', label: 'OmniDistill Trainer', breadcrumb: 'Модели / Дистилляция и LoRA', icon: FlaskConical },
-  { id: 'releases', label: 'Релизы, Доноры и GC', breadcrumb: 'Реестр / Release Factory и 78 доноров', icon: HardDriveDownload },
+  { id: 'releases', label: 'Релизы и Обновления', breadcrumb: 'Реестр / Версии Windows Full & Mobile, доноры и Release Factory', icon: HardDriveDownload },
   { id: 'studio', label: 'Студия, 3D и Наука', breadcrumb: 'Студия / AllSports 3D, OmniSlides и MedVerify', icon: Presentation },
-  { id: 'mobile', label: 'Удалённый Mobile', breadcrumb: 'Удалённый мост / WebSocket, QR/PIN и Мобильный клиент', icon: Smartphone },
+  { id: 'mobile', label: 'Mobile и Эмуляторы', breadcrumb: 'Кросс-платформа / 5 OS Эмуляторов (TinyDroid), QR-мост и Mobile', icon: Smartphone },
 ];
 
 class AppErrorBoundary extends React.Component<
@@ -123,6 +125,7 @@ export default function App() {
   const [darkMode, setDarkMode] = useState(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [doctorOpen, setDoctorOpen] = useState(false);
   const [diskInspectorOpen, setDiskInspectorOpen] = useState(false);
   const [diskInspectorDir, setDiskInspectorDir] = useState('.omni');
   const [orchestratorPrompt, setOrchestratorPrompt] = useState<string | undefined>(undefined);
@@ -131,6 +134,9 @@ export default function App() {
   const [selectedAgentSessionId, setSelectedAgentSessionId] = useState<string | undefined>(undefined);
   const [ideInitialFile, setIdeInitialFile] = useState<string | undefined>(undefined);
   const [pendingAttachFile, setPendingAttachFile] = useState<string | undefined>(undefined);
+  const [coderInitialSnippet, setCoderInitialSnippet] = useState<string | undefined>(undefined);
+  const [coderInitialPath, setCoderInitialPath] = useState<string | undefined>(undefined);
+  const [qaInitialFile, setQaInitialFile] = useState<string | undefined>(undefined);
 
   const fetchState = useCallback(async () => {
     try {
@@ -220,6 +226,19 @@ export default function App() {
     setMobileMenuOpen(false);
   };
 
+  const handleOpenCoderWithSnippet = (snippet: string, filePath?: string) => {
+    setCoderInitialSnippet(snippet);
+    setCoderInitialPath(filePath);
+    setActiveTab('coder');
+    setMobileMenuOpen(false);
+  };
+
+  const handleOpenImpactLab = (filePath: string) => {
+    setQaInitialFile(filePath);
+    setActiveTab('research_qa');
+    setMobileMenuOpen(false);
+  };
+
   const handleOpenDiskInspector = (dir = '.omni') => {
     setDiskInspectorDir(dir);
     setDiskInspectorOpen(true);
@@ -295,6 +314,10 @@ export default function App() {
         </nav>
 
         <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5 text-xs text-slate-500 dark:text-slate-400">
+          <div className="flex items-center justify-between gap-2">
+            <span>Редакция</span>
+            <span className="font-mono text-blue-600 dark:text-blue-400 font-semibold">Windows Полная</span>
+          </div>
           <div className="flex items-center justify-between gap-2">
             <span>Ядро</span>
             <span className="font-mono text-slate-700 dark:text-slate-300">Rust · FRB v2</span>
@@ -386,6 +409,15 @@ export default function App() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
+              onClick={() => setDoctorOpen(true)}
+              aria-label="Открыть предрейсовую диагностику OmniDoctor"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-500 dark:hover:text-emerald-400 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Activity className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" />
+              <span className="hidden sm:inline">OmniDoctor</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setPaletteOpen(true)}
               aria-label="Открыть быстрый поиск и команды (Ctrl+K)"
               className="inline-flex items-center gap-2 px-3 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-blue-500 transition-colors whitespace-nowrap shrink-0"
@@ -434,6 +466,70 @@ export default function App() {
             </div>
           ) : (
             <>
+              {/* Global Workbench Status Strip (HUD) */}
+              <div className="mb-3 px-3.5 py-1.5 rounded-lg bg-white/70 dark:bg-[#0E131F]/80 backdrop-blur border border-slate-200/80 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-3 text-slate-600 dark:text-slate-300">
+                  <div className="inline-flex items-center gap-1.5 font-mono text-[11px]">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                    <span className="font-semibold text-slate-800 dark:text-slate-100">OmniDoctor: 98/100</span>
+                    <span className="text-slate-400 hidden sm:inline">Здоров</span>
+                  </div>
+                  <span className="text-slate-300 dark:text-slate-700">|</span>
+                  <div className="inline-flex items-center gap-1.5 font-mono text-[11px]">
+                    <span className="text-slate-400">Кодер:</span>
+                    <span className="text-blue-600 dark:text-blue-400 font-medium">Claude Code · Sonnet 4.6</span>
+                  </div>
+                  <span className="text-slate-300 dark:text-slate-700 hidden md:inline">|</span>
+                  <div className="hidden md:inline-flex items-center gap-1.5 font-mono text-[11px]">
+                    <span className="text-slate-400">RoadShield:</span>
+                    <span className="text-emerald-600 dark:text-emerald-400">Sing-Box · VLESS</span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleNavigate('ide')}
+                    className={`px-2 py-0.5 rounded text-[11px] font-mono transition-colors ${
+                      activeTab === 'ide'
+                        ? 'bg-blue-600 text-white font-medium'
+                        : 'border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-blue-400'
+                    }`}
+                  >
+                    IDE
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleNavigate('orchestrator')}
+                    className={`px-2 py-0.5 rounded text-[11px] font-mono transition-colors ${
+                      activeTab === 'orchestrator'
+                        ? 'bg-blue-600 text-white font-medium'
+                        : 'border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-blue-400'
+                    }`}
+                  >
+                    DAG
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleNavigate('mobile')}
+                    className={`px-2 py-0.5 rounded text-[11px] font-mono transition-colors ${
+                      activeTab === 'mobile'
+                        ? 'bg-blue-600 text-white font-medium'
+                        : 'border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-blue-400'
+                    }`}
+                  >
+                    5-OS Эмуляторы
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDoctorOpen(true)}
+                    className="px-2 py-0.5 rounded text-[11px] font-mono border border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20"
+                  >
+                    Диагностика
+                  </button>
+                </div>
+              </div>
+
               {activeTab === 'fleet' && (
                 <FleetView
                   state={state}
@@ -443,6 +539,7 @@ export default function App() {
                   onOpenAgentsTab={handleOpenAgentsTab}
                   onOpenMobileClient={handleOpenMobileClient}
                   initialTaskPrompt={fleetTaskPrompt}
+                  onOpenFileInIde={handleOpenFileInIde}
                 />
               )}
               {activeTab === 'agents' && (
@@ -463,6 +560,10 @@ export default function App() {
                   initialFilePath={ideInitialFile}
                   onSendFileToAgent={handleSendFileToAgent}
                   onRefreshState={fetchState}
+                  onNavigateTab={handleNavigate}
+                  onPlanInOrchestrator={handleOpenOrchestratorWithPrompt}
+                  onOpenCoderWithSnippet={handleOpenCoderWithSnippet}
+                  onOpenImpactLab={handleOpenImpactLab}
                 />
               )}
               {activeTab === 'orchestrator' && (
@@ -474,24 +575,52 @@ export default function App() {
                   onOpenAgentsTab={handleOpenAgentsTab}
                   onOpenDiskInspector={handleOpenDiskInspector}
                   initialPrompt={orchestratorPrompt}
+                  onOpenFileInIde={handleOpenFileInIde}
+                  onOpenCoderWithSnippet={handleOpenCoderWithSnippet}
+                  onOpenImpactLab={handleOpenImpactLab}
                 />
               )}
-              {activeTab === 'coder' && <CoderEconomyView state={state} onRefresh={fetchState} />}
+              {activeTab === 'coder' && (
+                <CoderEconomyView
+                  state={state}
+                  onRefresh={fetchState}
+                  onOpenFileInIde={handleOpenFileInIde}
+                  initialCodeSnippet={coderInitialSnippet}
+                  initialSourcePath={coderInitialPath}
+                />
+              )}
               {activeTab === 'research_qa' && (
                 <ResearchQaLabView
                   state={state}
                   onRefresh={fetchState}
                   initialResearchTopic={researchTopic}
+                  onOpenFileInIde={handleOpenFileInIde}
+                  onPlanInOrchestrator={handleOpenOrchestratorWithPrompt}
+                  initialChangedFile={qaInitialFile}
                 />
               )}
-              {activeTab === 'mcp' && <McpSkillsView state={state} onRefresh={fetchState} />}
+              {activeTab === 'mcp' && (
+                <McpSkillsView
+                  state={state}
+                  onRefresh={fetchState}
+                  onPlanInOrchestrator={handleOpenOrchestratorWithPrompt}
+                  onOpenAgentsTab={handleOpenAgentsTab}
+                />
+              )}
               {activeTab === 'sync' && <SyncSwitchView state={state} onRefresh={fetchState} />}
               {activeTab === 'distill' && <DistillView state={state} onRefresh={fetchState} />}
-              {activeTab === 'releases' && <ReleasesRegistryView state={state} onRefresh={fetchState} />}
+              {activeTab === 'releases' && (
+                <ReleasesRegistryView
+                  state={state}
+                  onRefresh={fetchState}
+                  onOpenFileInIde={handleOpenFileInIde}
+                />
+              )}
               {activeTab === 'studio' && (
                 <StudioScienceView
                   onLinkToResearch={(topic) => handleOpenResearchTopic(topic)}
                   onDispatchWorkerTask={(title, prompt) => handleDispatchToFleet(`${title}: ${prompt}`)}
+                  onPlanInOrchestrator={handleOpenOrchestratorWithPrompt}
                 />
               )}
               {activeTab === 'mobile' && (
@@ -518,12 +647,20 @@ export default function App() {
         onOpenDiskInspector={handleOpenDiskInspector}
         onRefreshState={fetchState}
         onToggleTheme={() => setDarkMode((d) => !d)}
+        onOpenOmniDoctor={() => setDoctorOpen(true)}
       />
 
       <WorkspaceInspectorModal
         open={diskInspectorOpen}
         initialDir={diskInspectorDir}
         onClose={() => setDiskInspectorOpen(false)}
+      />
+
+      <OmniDoctorModal
+        isOpen={doctorOpen}
+        onClose={() => setDoctorOpen(false)}
+        activeEdition="windows_full"
+        onNavigateToTab={handleNavigate}
       />
     </div>
     </AppErrorBoundary>

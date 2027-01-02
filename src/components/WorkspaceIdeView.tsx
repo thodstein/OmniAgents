@@ -5,6 +5,7 @@ import {
   ChevronRight,
   ChevronUp,
   Code2,
+  Cpu,
   FileCode2,
   FileDiff,
   FilePlus2,
@@ -27,6 +28,7 @@ import {
   Sparkles,
   Terminal,
   Trash2,
+  Workflow,
   X,
 } from 'lucide-react';
 import { apiDelete, apiGet, apiPost, apiPut } from '../api/client';
@@ -117,10 +119,14 @@ interface RunnerLogItem {
   ts: string;
 }
 
-interface WorkspaceIdeViewProps {
+export interface WorkspaceIdeViewProps {
   initialFilePath?: string;
   onSendFileToAgent: (filePath: string) => Promise<void> | void;
   onRefreshState: () => Promise<void>;
+  onNavigateTab?: (tab: string) => void;
+  onPlanInOrchestrator?: (prompt: string) => void;
+  onOpenCoderWithSnippet?: (code: string, filePath?: string) => void;
+  onOpenImpactLab?: (filePath: string) => void;
 }
 
 const PRESET_RUN_COMMANDS = [
@@ -166,6 +172,10 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
   initialFilePath,
   onSendFileToAgent,
   onRefreshState,
+  onNavigateTab,
+  onPlanInOrchestrator,
+  onOpenCoderWithSnippet,
+  onOpenImpactLab,
 }) => {
   // Left Sidebar Mode: Files | Project Search | Git Source Control
   const [sidebarMode, setSidebarMode] = useState<'files' | 'search' | 'git'>('files');
@@ -1141,6 +1151,47 @@ export const WorkspaceIdeView: React.FC<WorkspaceIdeViewProps> = ({
                     <Send className="w-3.5 h-3.5" />
                     {sendingDiff ? 'Отправляю Diff…' : 'Отправить Diff в утверждение'}
                   </button>
+                  <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
+                  {onPlanInOrchestrator && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAgentMenuOpen(false);
+                        const prompt = `Синтезировать автономный пайплайн DAG для файла ${activeTab.path}: проверить типизацию, AST зависимости и подготовить CAS-патч.`;
+                        onPlanInOrchestrator(prompt);
+                      }}
+                      className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 text-blue-600 dark:text-blue-400"
+                    >
+                      <Workflow className="w-3.5 h-3.5" />
+                      Синтезировать DAG в Оркестраторе
+                    </button>
+                  )}
+                  {onOpenCoderWithSnippet && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAgentMenuOpen(false);
+                        onOpenCoderWithSnippet(activeTab.draftContent, activeTab.path);
+                      }}
+                      className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 text-purple-600 dark:text-purple-400"
+                    >
+                      <Cpu className="w-3.5 h-3.5" />
+                      AST Skeleton в Coder Economy
+                    </button>
+                  )}
+                  {onOpenImpactLab && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAgentMenuOpen(false);
+                        onOpenImpactLab(activeTab.path);
+                      }}
+                      className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 text-amber-600 dark:text-amber-400"
+                    >
+                      <Search className="w-3.5 h-3.5" />
+                      Проверить влияние в OmniQA Lab
+                    </button>
+                  )}
                 </div>
               )}
             </div>

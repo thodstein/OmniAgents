@@ -38,6 +38,7 @@ import { extractThinkingBlock } from '../engine/agent_client_helpers';
 import { ExplainDisclosure } from './ExplainDisclosure';
 import { PWAInstallButton } from './PWAInstallButton';
 import { AgentMarkdown } from './shared/AgentMarkdown';
+import { EmulatorsHubView } from './EmulatorsHubView';
 import { WindowsLocalAgentPanel } from './WindowsLocalAgentPanel';
 
 interface HostPairingInfo {
@@ -70,7 +71,7 @@ interface Props {
 type CompanionTab = 'agents' | 'fleet' | 'terminal' | 'deck' | 'studio';
 
 export const MobileApkView: React.FC<Props> = ({ state, onRefresh, onOpenMobileClient }) => {
-  const [mobileTab, setMobileTab] = useState<'bridge' | 'windows' | 'daemon'>('bridge');
+  const [mobileTab, setMobileTab] = useState<'bridge' | 'emulators' | 'windows' | 'daemon'>('emulators');
   const [tab, setTab] = useState<CompanionTab>('agents');
   const [qrPersona, setQrPersona] = useState<MobilePersona>('antigravity_mobile');
   const [daemonCoder, setDaemonCoder] = useState<RemoteCoderKind>('claude_code');
@@ -243,11 +244,12 @@ export const MobileApkView: React.FC<Props> = ({ state, onRefresh, onOpenMobileC
         </div>
       </div>
 
-      {/* Workspace Tabs: QR Bridge / Windows PC & LLM / External CLI Daemon */}
+      {/* Workspace Tabs: 5-OS Emulators / QR Bridge / Windows PC & LLM / External CLI Daemon */}
       <div className="flex flex-wrap items-center justify-between gap-3 p-1.5 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
-        <div role="tablist" aria-label="Разделы мобильного моста и ПК-управления" className="flex flex-wrap items-center gap-1">
+        <div role="tablist" aria-label="Разделы мобильного моста, эмуляторов и ПК-управления" className="flex flex-wrap items-center gap-1">
           {(
             [
+              ['emulators', 'Эмуляторы (5 OS)'],
               ['bridge', 'QR-мост & Телефон'],
               ['windows', 'Windows ПК & Локальные LLM'],
               ['daemon', 'CLI-демон ПК (.mjs)'],
@@ -273,6 +275,10 @@ export const MobileApkView: React.FC<Props> = ({ state, onRefresh, onOpenMobileC
           {pairing ? `${pairing.hostname} · ${pairing.platform}` : 'Remote Bridge v8.1'}
         </span>
       </div>
+
+      {mobileTab === 'emulators' && (
+        <EmulatorsHubView onRefreshAppState={onRefresh} />
+      )}
 
       {mobileTab === 'windows' && (
         <div className="space-y-4">

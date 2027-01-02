@@ -44,6 +44,9 @@ interface Props {
   onOpenAgentsTab?: (sessionId?: string) => void;
   onOpenDiskInspector?: (dir?: string) => void;
   initialPrompt?: string;
+  onOpenFileInIde?: (filePath: string) => void;
+  onOpenCoderWithSnippet?: (code: string, filePath?: string) => void;
+  onOpenImpactLab?: (filePath: string) => void;
 }
 
 interface ZeroStubReport {
@@ -76,6 +79,9 @@ export const AgentOrchestratorView: React.FC<Props> = ({
   onOpenAgentsTab,
   onOpenDiskInspector,
   initialPrompt,
+  onOpenFileInIde,
+  onOpenCoderWithSnippet,
+  onOpenImpactLab,
 }) => {
   const [prompt, setPrompt] = useState(
     initialPrompt?.trim() ||
@@ -1413,9 +1419,69 @@ export const AgentOrchestratorView: React.FC<Props> = ({
                     )}
                   </div>
                   {inspectedNode.outputResult ? (
-                    <pre className="p-3 rounded-lg bg-slate-950 text-emerald-400 text-xs font-mono overflow-x-auto max-h-60">
-                      {JSON.stringify(inspectedNode.outputResult, null, 2)}
-                    </pre>
+                    <div className="space-y-1.5">
+                      <pre className="p-3 rounded-lg bg-slate-950 text-emerald-400 text-xs font-mono overflow-x-auto max-h-60">
+                        {JSON.stringify(inspectedNode.outputResult, null, 2)}
+                      </pre>
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(JSON.stringify(inspectedNode.outputResult, null, 2));
+                            setNotice(`Вывод шага #${inspectedNode.sequence} скопирован в буфер.`);
+                          }}
+                          className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 hover:border-blue-500 font-mono text-[10px] text-slate-700 dark:text-slate-300 inline-flex items-center gap-1"
+                        >
+                          <Copy className="w-3 h-3" />
+                          Копировать JSON
+                        </button>
+                        {onOpenFileInIde && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const targetPath =
+                                (inspectedNode.inputArgs as Record<string, unknown>)?.path as string ||
+                                (inspectedNode.inputArgs as Record<string, unknown>)?.subDir as string ||
+                                (inspectedNode.outputResult as Record<string, unknown>)?.path as string ||
+                                'package.json';
+                              onOpenFileInIde(targetPath);
+                            }}
+                            className="px-2 py-1 rounded border border-blue-500/40 bg-blue-500/10 text-blue-600 dark:text-blue-400 font-mono text-[10px] inline-flex items-center gap-1"
+                          >
+                            <FileCode2 className="w-3 h-3" />
+                            Открыть в IDE
+                          </button>
+                        )}
+                        {onOpenCoderWithSnippet && inspectedNode.outputResult && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const snippet = JSON.stringify(inspectedNode.outputResult, null, 2);
+                              onOpenCoderWithSnippet(snippet, `step-${inspectedNode.sequence}.json`);
+                            }}
+                            className="px-2 py-1 rounded border border-purple-500/40 bg-purple-500/10 text-purple-600 dark:text-purple-400 font-mono text-[10px] inline-flex items-center gap-1"
+                          >
+                            <Blocks className="w-3 h-3" />
+                            В Coder Economy
+                          </button>
+                        )}
+                        {onOpenImpactLab && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const targetPath =
+                                (inspectedNode.inputArgs as Record<string, unknown>)?.path as string ||
+                                'src/engine/core_engine.ts';
+                              onOpenImpactLab(targetPath);
+                            }}
+                            className="px-2 py-1 rounded border border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400 font-mono text-[10px] inline-flex items-center gap-1"
+                          >
+                            <ShieldCheck className="w-3 h-3" />
+                            В OmniQA Lab
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   ) : (
                     <div className="p-4 rounded-lg bg-slate-50 dark:bg-slate-900/40 border border-dashed border-slate-300 dark:border-slate-800 text-center text-xs text-slate-400">
                       Нажмите «Запустить» или «Тест отказа» для проверки живого выполнения.
