@@ -1,6 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { McpServerDefinition } from './catalog';
+import {
+  analyzeYouTubeOutliers,
+  analyzeYouTubeRevenue,
+  findYouTubeNiches,
+  generateYouTubePackaging,
+  mineYouTubeComments,
+  validateYouTubeNiche,
+  type NicheCandidateInput,
+  type VideoSampleInput,
+} from './youtube_research_engine';
 
 export interface ThoughtStep {
   id: string;
@@ -492,6 +502,76 @@ export function executeLocalEcosystemMcpTool(params: {
       action: t,
       ...snap,
       controls: snap.controls.slice(0, 40),
+    };
+  }
+
+  // 7. omni-youtube-research-mcp (TubeLabHQ/youtube-research-skills offline)
+  if (
+    serverHint === 'omni-youtube-research-mcp' ||
+    ['yt_niche_find', 'yt_niche_validate', 'yt_outlier_analyze', 'yt_comment_mine', 'yt_packaging_generate', 'yt_revenue_sponsors'].includes(t)
+  ) {
+    if (t === 'yt_niche_find') {
+      const candidates = Array.isArray(args.candidates) && args.candidates.length > 0
+        ? (args.candidates as NicheCandidateInput[])
+        : [
+            { name: 'AI coding workflows', avgMonthlyViews: 180_000, competitorCount: 10, avgChannelAgeMonths: 11, estimatedRpmUsd: 12, facelessFriendly: true },
+            { name: 'Local LLM home labs', avgMonthlyViews: 115_000, competitorCount: 7, avgChannelAgeMonths: 9, estimatedRpmUsd: 11, facelessFriendly: true },
+          ];
+      return { engine: 'omni-youtube-research-mcp', offline: true, tool: t, niches: findYouTubeNiches(candidates) };
+    }
+    if (t === 'yt_niche_validate') {
+      return {
+        engine: 'omni-youtube-research-mcp',
+        offline: true,
+        tool: t,
+        result: validateYouTubeNiche({
+          name: String(args.name || 'AI Agents'),
+          avgMonthlyViews: Number(args.avgMonthlyViews ?? 90_000),
+          competitorCount: Number(args.competitorCount ?? 12),
+          avgChannelAgeMonths: Number(args.avgChannelAgeMonths ?? 14),
+          estimatedRpmUsd: Number(args.estimatedRpmUsd ?? 9),
+          facelessFriendly: Boolean(args.facelessFriendly ?? true),
+        }),
+      };
+    }
+    if (t === 'yt_outlier_analyze') {
+      const videos = Array.isArray(args.videos) && args.videos.length > 0
+        ? (args.videos as VideoSampleInput[])
+        : [
+            { title: 'Build Local AI Agent in 20 Min', views: 142_000 },
+            { title: 'Weekly Dev Update #12', views: 18_000 },
+            { title: 'VS Code Shortcuts', views: 21_000 },
+            { title: 'Self-Hosting 7B Model Cheaply', views: 67_000 },
+          ];
+      const baseline = typeof args.baselineMedian === 'number' ? args.baselineMedian : undefined;
+      return { engine: 'omni-youtube-research-mcp', offline: true, tool: t, ...analyzeYouTubeOutliers(videos, baseline) };
+    }
+    if (t === 'yt_comment_mine') {
+      const comments = (Array.isArray(args.comments) ? args.comments : String(args.comments || args.text || 'How do I run this offline?\nToo expensive for solo devs\nPlease make a tutorial on MCP setup\nHow do I run this offline?'));
+      return { engine: 'omni-youtube-research-mcp', offline: true, tool: t, ...mineYouTubeComments(comments as string[] | string) };
+    }
+    if (t === 'yt_packaging_generate') {
+      return {
+        engine: 'omni-youtube-research-mcp',
+        offline: true,
+        tool: t,
+        ...generateYouTubePackaging({
+          topic: String(args.topic || 'Автономные AI-агенты'),
+          audience: args.audience ? String(args.audience) : undefined,
+          outlierHook: args.outlierHook ? String(args.outlierHook) : undefined,
+        }),
+      };
+    }
+    return {
+      engine: 'omni-youtube-research-mcp',
+      offline: true,
+      tool: 'yt_revenue_sponsors',
+      ...analyzeYouTubeRevenue({
+        niche: String(args.niche || 'AI & Developer Tools'),
+        monthlyViews: Number(args.monthlyViews ?? 120_000),
+        rpmUsd: args.rpmUsd !== undefined ? Number(args.rpmUsd) : undefined,
+        sponsorCpmUsd: args.sponsorCpmUsd !== undefined ? Number(args.sponsorCpmUsd) : undefined,
+      }),
     };
   }
 

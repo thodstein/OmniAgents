@@ -3,6 +3,7 @@ import { Activity, CheckCircle2, Copy, Download, FileCode2, FolderInput, FolderS
 import { apiGet, apiPost, apiPut, type DiscoveredAssetItem, type OmniAppState } from '../api/client';
 import { ExplainDisclosure } from './ExplainDisclosure';
 import { ExternalMcpHubCard } from './ExternalMcpHubCard';
+import { YouTubeResearchWorkbench } from './YouTubeResearchWorkbench';
 import type { SkillDiskFileBundle, SkillSaveResult } from '../engine/workspace_inspector';
 
 interface Props {
@@ -79,7 +80,7 @@ export const McpSkillsView: React.FC<Props> = ({
   onPlanInOrchestrator,
   onOpenAgentsTab,
 }) => {
-  const [workspaceTab, setWorkspaceTab] = useState<'catalog' | 'inject' | 'rpc'>('catalog');
+  const [workspaceTab, setWorkspaceTab] = useState<'catalog' | 'inject' | 'rpc' | 'youtube'>('catalog');
   const [subTab, setSubTab] = useState<'mcp' | 'skills'>('mcp');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDomain, setSelectedDomain] = useState<number>(0);
@@ -578,6 +579,7 @@ export const McpSkillsView: React.FC<Props> = ({
         <div className="flex flex-wrap gap-1" role="tablist" aria-label="Разделы MCP и Навыки">
           {[
             { id: 'catalog' as const, label: `Каталог (${state.mcpServers.length} MCP · ${state.skills.length} SKILL.md)` },
+            { id: 'youtube' as const, label: 'YouTube Lab (TubeLabHQ)' },
             { id: 'inject' as const, label: 'Направление в кодеры & Импорт' },
             { id: 'rpc' as const, label: `JSON-RPC 2.0 (${rpcTools.length || Object.keys(DEFAULT_RPC_ARGS).length}) & Бенчмарк` },
           ].map((tab) => {
@@ -615,6 +617,21 @@ export const McpSkillsView: React.FC<Props> = ({
           </button>
         </div>
       </div>
+
+      {/* YouTube Research Lab (TubeLabHQ) Offline Workbench */}
+      {workspaceTab === 'youtube' && (
+        <YouTubeResearchWorkbench
+          onSendToAgent={
+            onOpenAgentsTab
+              ? (prompt) => {
+                  if (navigator.clipboard?.writeText) void navigator.clipboard.writeText(prompt);
+                  onOpenAgentsTab();
+                }
+              : undefined
+          }
+          onPlanInOrchestrator={onPlanInOrchestrator}
+        />
+      )}
 
       {/* Direct Capability Injection Panel */}
       {workspaceTab === 'inject' && (<>

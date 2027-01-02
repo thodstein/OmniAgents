@@ -179,6 +179,12 @@ export const AgentPowerSuitePanel: React.FC<Props> = ({
   };
 
   useEffect(() => {
+    if (open && initialSection && SECTION_TABS.some((t) => t.id === initialSection)) {
+      setSection(initialSection);
+    }
+  }, [open, initialSection]);
+
+  useEffect(() => {
     if (sessions.length === 0) return;
     const validIds = new Set(sessions.map((s) => s.id));
     const nextA =

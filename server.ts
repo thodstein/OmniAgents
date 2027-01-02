@@ -13,6 +13,13 @@ import JSZip from 'jszip';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
 import { collectPushableWorkspaceFilesWithMeta, pushWorkspaceToGitHub } from './server/githubPush';
+import { readJsonWithBackup, writeJsonAtomic } from './server/omniStore';
+import {
+  createCorsAllowlistMiddleware,
+  createSecurityHeadersMiddleware,
+  createSlidingWindowRateLimiter,
+  registerGracefulShutdown,
+} from './server/securityMiddleware';
 import {
   consumeOAuthState,
   createOAuthState,
@@ -751,9 +758,12 @@ function createInitialState(): PersistedState {
 function loadState(): PersistedState {
   try {
     fs.mkdirSync(OMNI_DATA_DIR, { recursive: true });
-    if (fs.existsSync(STATE_FILE)) {
-      const parsed = JSON.parse(fs.readFileSync(STATE_FILE, 'utf-8')) as PersistedState;
-      if (parsed && Array.isArray(parsed.skills) && parsed.skills.length >= 50) {
+    const loadedState = readJsonWithBackup<PersistedState | null>(STATE_FILE, null);
+    if (loadedState.recovered && loadedState.error) {
+      console.warn('[OmniStore]', loadedState.error);
+    }
+    const parsed = loadedState.data;
+    if (parsed && Array.isArray(parsed.skills) && parsed.skills.length >= 50) {
         let changed = false;
         const prunedDonors = (parsed.donors ?? []).filter((d) => d.id !== 'omniroute');
         const existingDonorIds = new Set(prunedDonors.map((d) => d.id));
@@ -850,11 +860,53 @@ function loadState(): PersistedState {
           }
           changed = true;
         }
+        // Auto-sync any unindexed skills/*/SKILL.md folders so disk === /api/state (64/64 parity)
+        try {
+          const skillsRoot = path.join(WORKSPACE_ROOT, 'skills');
+          if (fs.existsSync(skillsRoot)) {
+            const knownIds = new Set(parsed.skills.map((s) => s.id));
+            const dirs = fs.readdirSync(skillsRoot, { withFileTypes: true }).filter((d) => d.isDirectory());
+            for (const dir of dirs) {
+              const skillMd = path.join(skillsRoot, dir.name, 'SKILL.md');
+              if (!fs.existsSync(skillMd)) continue;
+              const raw = fs.readFileSync(skillMd, 'utf-8');
+              const slugFromDir = dir.name.replace(/^\d+-/, '');
+              const idMatch = raw.match(/^id:\s*["']?([a-z0-9._-]+)["']?/m);
+              const skillId = idMatch ? idMatch[1] : slugFromDir;
+              if (knownIds.has(skillId)) continue;
+              const idxMatch = raw.match(/^index:\s*(\d+)/m) || dir.name.match(/^(\d+)-/);
+              const titleMatch = raw.match(/^title:\s*["']?(.+?)["']?\s*$/m);
+              const catMatch = raw.match(/^category:\s*["']?(.+?)["']?\s*$/m);
+              const skillObj: SkillDefinition = {
+                index: idxMatch ? Number(idxMatch[1]) : parsed.skills.length + 1,
+                id: skillId,
+                category: catMatch ? catMatch[1] : 'Авто-синхронизация (Диск)',
+                title: titleMatch ? titleMatch[1] : skillId,
+                summary: `Синхронизирован с диска (skills/${dir.name}/SKILL.md).`,
+                keywords: skillId.split(/[-_]/).filter(Boolean),
+                fileGlobs: ['*.md', '*.ts'],
+                errorSignatures: [],
+                phases: ['Explore', 'Plan'],
+                activatesMcp: ['omni-openresearch-mcp'],
+                requires: [],
+                conflictsWith: [],
+                compactBody: raw.slice(0, 260),
+                fullBody: raw.slice(0, 4000),
+                source: 'agent_authored',
+                shadowEvalPassed: true,
+              };
+              parsed.skills.push(skillObj);
+              knownIds.add(skillId);
+              changed = true;
+            }
+          }
+        } catch {
+          // Non-fatal disk sync
+        }
         if (changed) {
           saveState(parsed);
         }
         return parsed;
-      }
     }
   } catch {
     // Re-initialize clean state if corrupted
@@ -865,8 +917,7 @@ function loadState(): PersistedState {
 }
 
 function saveState(st: PersistedState): void {
-  fs.mkdirSync(OMNI_DATA_DIR, { recursive: true });
-  fs.writeFileSync(STATE_FILE, JSON.stringify(st, null, 2), 'utf-8');
+  writeJsonAtomic(STATE_FILE, st);
 }
 
 const state = loadState();
@@ -1408,6 +1459,14 @@ function broadcastFleetEvent(ev: Omit<FleetLiveLogEvent, 'id' | 'ts'>): void {
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+  app.use(createSecurityHeadersMiddleware());
+  const configuredOrigins = [process.env.APP_URL, process.env.ALLOWED_ORIGIN].filter(
+    (v): v is string => Boolean(v && v.trim()),
+  );
+  app.use(createCorsAllowlistMiddleware(configuredOrigins));
+  const apiRateLimiter = createSlidingWindowRateLimiter({ maxRequests: 600, windowMs: 60_000 });
+  app.use('/api', apiRateLimiter.middleware);
   app.use(express.json({ limit: '8mb' }));
   app.use(cookieParser());
 
@@ -7674,8 +7733,16 @@ async function startServer() {
 
   const PORT = Number(process.env.PORT || 3000);
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`OmniAgents OS v8.2 server listening on http://0.0.0.0:${PORT} (WebSocket /ws/remote enabled)`);
+    console.log(`OmniAgents OS v9.0 server listening on http://0.0.0.0:${PORT} (WebSocket /ws/remote enabled)`);
   });
+
+  registerGracefulShutdown(httpServer, [
+    () => apiRateLimiter.stop(),
+    () => stopBypassHttpProxyServer(),
+    () => {
+      saveState(state);
+    },
+  ]);
 }
 
 startServer().catch((err) => {

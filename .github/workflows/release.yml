@@ -66,11 +66,37 @@ jobs:
           STAGE="dist-release/omniagents-${VERSION}"
           mkdir -p "${STAGE}" dist
           cp -r dist server src skills patches canonical scripts crates "${STAGE}/"
-          cp package.json package-lock.json tsconfig.json vite.config.ts index.html server.ts "${STAGE}/" 2>/dev/null || cp package.json tsconfig.json vite.config.ts index.html server.ts "${STAGE}/"
+          for EXTRA in public archive distill sidecar mobile; do
+            if [ -d "${EXTRA}" ]; then cp -r "${EXTRA}" "${STAGE}/"; fi
+          done
+          cp package.json package-lock.json tsconfig.json vite.config.ts index.html server.ts README.md "${STAGE}/" 2>/dev/null || cp package.json tsconfig.json vite.config.ts index.html server.ts README.md "${STAGE}/"
           cp Cargo.toml Cargo.lock "${STAGE}/" 2>/dev/null || true
           tar -czf "dist/omniagents-${VERSION}-standalone.tar.gz" -C dist-release "omniagents-${VERSION}"
           (cd dist-release && zip -rq "../dist/omniagents-${VERSION}-standalone.zip" "omniagents-${VERSION}")
           cp "dist/omniagents-${VERSION}-standalone.zip" "dist/omniagents-${VERSION}.omnimod"
+
+      - name: Smoke-test unpacked standalone archive
+        shell: bash
+        run: |
+          VERSION="${{ inputs.version || github.ref_name }}"
+          SMOKE=$(mktemp -d)
+          tar -xzf "dist/omniagents-${VERSION}-standalone.tar.gz" -C "${SMOKE}"
+          APP_DIR="${SMOKE}/omniagents-${VERSION}"
+          test -f "${APP_DIR}/README.md"
+          test -f "${APP_DIR}/dist/index.html"
+          (cd "${APP_DIR}" && node scripts/verify-offline-bundle.mjs)
+          ln -s "${GITHUB_WORKSPACE}/node_modules" "${APP_DIR}/node_modules"
+          PORT=3917 NODE_ENV=production node --import tsx "${APP_DIR}/server.ts" > /tmp/smoke.log 2>&1 &
+          SRV_PID=$!
+          trap "kill ${SRV_PID} 2>/dev/null || true; rm -rf ${SMOKE}" EXIT
+          for i in $(seq 1 20); do
+            if curl -sf http://127.0.0.1:3917/api/health > /dev/null; then break; fi
+            sleep 0.5
+          done
+          curl -sf http://127.0.0.1:3917/api/health | grep -q "ok"
+          curl -sf http://127.0.0.1:3917/api/state | grep -q "omni-youtube-research-mcp"
+          kill "${SRV_PID}" 2>/dev/null || true
+          rm -rf "${SMOKE}"
 
       - name: Upload Standalone App Artifacts
         uses: actions/upload-artifact@v4

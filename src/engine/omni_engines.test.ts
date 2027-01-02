@@ -547,6 +547,109 @@ test('Live Runtime: workspace BM25 Context7, real ffmpeg probe, python3 sidecar 
   }
 });
 
+test('Test 65: OmniAgents v9.0 core hardening (omniStore atomic/.bak/WAL, securityMiddleware CORS/rate-limit, honest MedVerify offline gate, mobile offline queue)', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const store = await import('../../server/omniStore');
+  const sec = await import('../../server/securityMiddleware');
+  const queueMod = await import('./mobile_offline_queue');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-v9-core-'));
+  try {
+    // 1. Atomic JSON store + backup recovery + WAL journal
+    const stateFile = path.join(tmpDir, 'state.json');
+    store.writeJsonAtomic(stateFile, { version: 1, items: ['alpha'] });
+    store.writeJsonAtomic(stateFile, { version: 2, items: ['alpha', 'beta'] });
+    // Corrupt primary file -> should recover from .bak
+    fs.writeFileSync(stateFile, '{corrupted json', 'utf8');
+    const recovered = store.readJsonWithBackup<{ version: number; items: string[] }>(stateFile, { version: 0, items: [] });
+    assert.equal(recovered.recovered, true);
+    assert.equal(recovered.source, 'backup');
+    assert.equal(recovered.data.version, 1);
+
+    const walFile = path.join(tmpDir, 'events.wal.jsonl');
+    store.appendWalEvent(walFile, 'session.send', { id: 's1' });
+    store.appendWalEvent(walFile, 'hitl.approve', { id: 'h1' });
+    store.appendWalEvent(walFile, 'diff.apply', { id: 'd1' });
+    assert.equal(store.readWalEvents(walFile).length, 3);
+    const compacted = store.compactWal(walFile, 2);
+    assert.equal(compacted.kept, 2);
+    assert.equal(compacted.dropped, 1);
+    assert.equal(store.readWalEvents(walFile).length, 2);
+
+    // 2. Security CORS allowlist & rate limiter
+    assert.equal(sec.isAllowedLocalOrConfiguredOrigin('http://localhost:3000'), true);
+    assert.equal(sec.isAllowedLocalOrConfiguredOrigin('http://192.168.1.42:3000'), true);
+    assert.equal(sec.isAllowedLocalOrConfiguredOrigin('https://evil.example.com'), false);
+    assert.equal(sec.isAllowedLocalOrConfiguredOrigin('https://trusted.example.com', ['https://trusted.example.com']), true);
+
+    const limiter = sec.createSlidingWindowRateLimiter({ maxRequests: 10, windowMs: 60_000 });
+    try {
+      let lastStatus = 200;
+      for (let i = 0; i < 11; i += 1) {
+        const resMock = {
+          setHeader: () => undefined,
+          status: (code: number) => {
+            lastStatus = code;
+            return { json: () => undefined };
+          },
+        };
+        const reqMock = { path: '/api/state', ip: '127.0.0.1' };
+        limiter.middleware(reqMock as never, resMock as never, () => {
+          lastStatus = 200;
+        });
+      }
+      assert.equal(lastStatus, 429);
+    } finally {
+      limiter.stop();
+    }
+
+    // 3. Honest MedVerify offline citation check (never falsely marks unknown DOI as verified)
+    const unknownDoi = verifyCitationAndRetractionGate('10.1234/not-in-local-cache-2027');
+    assert.equal(unknownDoi.validSyntax, true);
+    assert.equal(unknownDoi.verified, false);
+    assert.ok(unknownDoi.title.includes('Не проверено'));
+
+    // 4. Mobile offline action queue FIFO, idempotency dedup & retry cap
+    let q = queueMod.enqueueOfflineAction([], {
+      idempotencyKey: 'k1',
+      kind: 'send_prompt',
+      sessionId: 'sess-1',
+      payload: { text: 'hello' },
+    });
+    // Duplicate key ignored
+    q = queueMod.enqueueOfflineAction(q, {
+      idempotencyKey: 'k1',
+      kind: 'send_prompt',
+      sessionId: 'sess-1',
+      payload: { text: 'hello duplicate' },
+    });
+    q = queueMod.enqueueOfflineAction(q, {
+      idempotencyKey: 'k2',
+      kind: 'resolve_approval',
+      sessionId: 'sess-1',
+      payload: { approvalId: 'a1', decision: 'approved' },
+    });
+    assert.equal(q.length, 2);
+
+    const flushed = await queueMod.flushOfflineQueue(q, async (item) => {
+      if (item.idempotencyKey === 'k2') throw new Error('network down');
+    }, 2);
+    assert.equal(flushed.sent.length, 1);
+    assert.equal(flushed.remaining.length, 1);
+    assert.equal(flushed.remaining[0].attempts, 1);
+    const flushed2 = await queueMod.flushOfflineQueue(flushed.remaining, async () => {
+      throw new Error('still down');
+    }, 2);
+    assert.equal(flushed2.dropped.length, 1);
+    assert.equal(flushed2.remaining.length, 0);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+
 test('Live Runtime v2: compareSemver, Python trainer.py gzip compile + hygiene, spill/slice & real OmniGC, confined synced reader, host pairing', async () => {
   // 1. Semver comparison
   assert.equal(compareSemver('1.4.0', '1.4.2'), -1);
@@ -4574,4 +4677,70 @@ test('Test 63: Self-contained offline MCP engines (seq-think, memory-graph, mark
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Test 64: TubeLabHQ/youtube-research-skills offline engine (niches, outliers, comments, packaging, revenue) & MCP dispatch', async () => {
+  const yt = await import('./youtube_research_engine');
+  const localMcp = await import('./local_mcp_engines');
+  const catMod = await import('./catalog');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-yt-'));
+  try {
+    // 1. Niche finder & validation
+    const niches = yt.findYouTubeNiches([
+      { name: 'AI coding agents', avgMonthlyViews: 200_000, competitorCount: 8, avgChannelAgeMonths: 10, estimatedRpmUsd: 14, facelessFriendly: true },
+      { name: 'Generic gaming clips', avgMonthlyViews: 30_000, competitorCount: 50, avgChannelAgeMonths: 48, estimatedRpmUsd: 1.8, facelessFriendly: false },
+    ]);
+    assert.equal(niches[0].name, 'AI coding agents');
+    assert.equal(niches[0].verdict, 'GO');
+    assert.equal(niches[1].verdict, 'NO_GO');
+
+    // 2. Outlier ratio math (median + 2x/5x)
+    const outliers = yt.analyzeYouTubeOutliers([
+      { title: 'Normal A', views: 10_000 },
+      { title: 'Normal B', views: 12_000 },
+      { title: 'Breakout Hit', views: 96_000 },
+      { title: 'Solid Outlier', views: 30_000 },
+    ]);
+    assert.equal(outliers.baselineMedian, 21_000);
+    assert.ok(outliers.results[0].ratio >= 4);
+    const explicit = yt.analyzeYouTubeOutliers([{ title: 'Hit', views: 100_000 }], 20_000);
+    assert.equal(explicit.results[0].tier, 'breakout_5x');
+    assert.equal(explicit.breakoutCount, 1);
+
+    // 3. Comment mining
+    const mined = yt.mineYouTubeComments([
+      'How do I deploy this offline?',
+      'Too expensive for beginners',
+      'Please make a video about local models',
+      'How do I deploy this offline?',
+    ]);
+    assert.equal(mined.totalParsed, 4);
+    assert.ok(mined.questions.length >= 2);
+    assert.ok(mined.objections.length === 1);
+    assert.ok(mined.requests.length === 1);
+
+    // 4. Packaging & revenue
+    const pkg = yt.generateYouTubePackaging({ topic: 'Локальные AI-агенты', audience: 'разработчиков' });
+    assert.equal(pkg.titles.length, 5);
+    assert.ok(pkg.thumbnailConcepts.length === 3);
+    const rev = yt.analyzeYouTubeRevenue({ niche: 'AI Tools', monthlyViews: 100_000, rpmUsd: 8 });
+    assert.equal(rev.adSenseMonthlyUsd, 800);
+    assert.ok(rev.sponsorIntegrationRangeUsd[1] > rev.sponsorIntegrationRangeUsd[0]);
+
+    // 5. MCP dispatch & catalog wiring
+    assert.ok(catMod.MCP_SERVERS_72.some((s) => s.id === 'omni-youtube-research-mcp'));
+    assert.ok(catMod.GITHUB_ECOSYSTEM_SKILLS.filter((s) => s.id.startsWith('yt-')).length === 6);
+    const mcpOut = localMcp.executeLocalEcosystemMcpTool({
+      workspaceRoot: process.cwd(),
+      omniDataDir: tmpDir,
+      servers: catMod.MCP_SERVERS_72,
+      serverHint: 'omni-youtube-research-mcp',
+      toolName: 'yt_outlier_analyze',
+      args: { baselineMedian: 10_000, videos: [{ title: 'Viral Test', views: 75_000 }] },
+    });
+    assert.ok(mcpOut && mcpOut.offline === true && mcpOut.breakoutCount === 1);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 

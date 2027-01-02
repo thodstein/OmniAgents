@@ -24,6 +24,9 @@ import {
   ListPlus,
   ListTodo,
   Minimize2,
+  MoreHorizontal,
+  PanelLeft,
+  PanelRight,
   PauseCircle,
   Pencil,
   Pin,
@@ -48,6 +51,7 @@ import {
   Trash2,
   Undo2,
   Upload,
+  Video,
   Wifi,
   WifiOff,
   Workflow,
@@ -159,6 +163,9 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
   const [showSubagents, setShowSubagents] = useState(false);
   const [selectedSessionId, setSelectedSessionId] = useState<string>(initialSessionId ?? '');
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('plan');
+  const [showSessionsRail, setShowSessionsRail] = useState(true);
+  const [showInspectorRail, setShowInspectorRail] = useState(true);
+  const [topToolsMenuOpen, setTopToolsMenuOpen] = useState(false);
 
   // Prompt & session composer
   const [promptInput, setPromptInput] = useState('');
@@ -1640,29 +1647,11 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Top Control Header */}
-      <section className="p-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 flex flex-col gap-3">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 min-w-0">
-          <h1 className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
-            Управление агентами
-          </h1>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-            <span className={`inline-flex items-center gap-1 whitespace-nowrap ${bridge.wsState === 'connected' ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
-              {bridge.wsState === 'connected' ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
-              {bridge.wsState === 'connected' ? 'WS /ws/remote' : 'Подключение…'}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className="whitespace-nowrap">{bridge.sessions.length} сессий</span>
-            <span aria-hidden="true">·</span>
-            <span className="whitespace-nowrap">{bridge.status?.liveWsClientsCount ?? 0} узлов</span>
-            <span aria-hidden="true">·</span>
-            <span className="whitespace-nowrap">{bridge.status?.hostDaemonsCount ?? 0} CLI-демонов</span>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-800/80">
+      {/* Top Control Header — clean, calm, zero button soup */}
+      <section className="px-4 py-2.5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3 min-w-0">
           {/* Segmented App Style Switch: Antigravity vs OpenCode */}
-          <div className="inline-flex p-0.5 rounded-md bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+          <div className="inline-flex p-0.5 rounded-md bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shrink-0">
             <button
               type="button"
               onClick={() => setWorkspaceMode('antigravity_mobile')}
@@ -1689,49 +1678,39 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setConnectPanelOpen((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border whitespace-nowrap shrink-0 transition-colors ${
-              connectPanelOpen
-                ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
-                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-500'
-            }`}
-          >
-            <Plug className="w-3.5 h-3.5" />
-            Подключить кодер
-          </button>
+          <div className="hidden sm:flex items-center gap-x-2 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums min-w-0">
+            <span className={`inline-flex items-center gap-1 whitespace-nowrap ${bridge.wsState === 'connected' ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
+              {bridge.wsState === 'connected' ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
+              {bridge.wsState === 'connected' ? 'WS онлайн' : 'Подключение…'}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="whitespace-nowrap">
+              {(() => {
+                const n = bridge.sessions.length;
+                const mod10 = n % 10;
+                const mod100 = n % 100;
+                const word = mod10 === 1 && mod100 !== 11 ? 'сессия' : mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14) ? 'сессии' : 'сессий';
+                return `${n} ${word}`;
+              })()}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="whitespace-nowrap">
+              {(() => {
+                const n = bridge.status?.liveWsClientsCount ?? 0;
+                const mod10 = n % 10;
+                const mod100 = n % 100;
+                const word = mod10 === 1 && mod100 !== 11 ? 'узел' : mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14) ? 'узла' : 'узлов';
+                return `${n} ${word}`;
+              })()}
+            </span>
+          </div>
+        </div>
 
-          <button
-            type="button"
-            onClick={() => setBroadcastOpen((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border whitespace-nowrap shrink-0 transition-colors ${
-              broadcastOpen
-                ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300'
-                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-indigo-500'
-            }`}
-          >
-            <Share2 className="w-3.5 h-3.5" />
-            Рассылка
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setConsensusArenaOpen((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border whitespace-nowrap shrink-0 transition-colors ${
-              consensusArenaOpen
-                ? 'border-purple-500 bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300'
-                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-purple-500'
-            }`}
-          >
-            <Brain className="w-3.5 h-3.5 text-purple-500" />
-            Арена консенсуса
-          </button>
-
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => {
-              setPowerPanelSection('search');
+              setPowerPanelSection('templates');
               setPowerPanelOpen((v) => !v);
             }}
             aria-expanded={powerPanelOpen}
@@ -1745,22 +1724,86 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
             Инструменты+
           </button>
 
-          <button
-            type="button"
-            onClick={() => setCreatingNew((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-500 whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Новая сессия
-          </button>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setTopToolsMenuOpen((v) => !v)}
+              aria-expanded={topToolsMenuOpen}
+              aria-label="Ещё: дополнительные инструменты агентов"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border whitespace-nowrap shrink-0 transition-colors ${
+                topToolsMenuOpen || connectPanelOpen || broadcastOpen || consensusArenaOpen
+                  ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
+                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-500'
+              }`}
+            >
+              <MoreHorizontal className="w-3.5 h-3.5" />
+              Ещё
+            </button>
+            {topToolsMenuOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 mt-1.5 w-56 z-40 rounded-lg bg-white dark:bg-[#0B0F1A] border border-slate-200 dark:border-slate-700 shadow-xl p-1.5 space-y-0.5 text-xs"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setConnectPanelOpen((v) => !v);
+                    setTopToolsMenuOpen(false);
+                  }}
+                  className="w-full px-2.5 py-2 rounded flex items-center gap-2 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  <Plug className="w-3.5 h-3.5 text-blue-500" />
+                  Подключить кодер
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setBroadcastOpen((v) => !v);
+                    setTopToolsMenuOpen(false);
+                  }}
+                  className="w-full px-2.5 py-2 rounded flex items-center gap-2 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  <Share2 className="w-3.5 h-3.5 text-indigo-500" />
+                  Рассылка в сессии
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setConsensusArenaOpen((v) => !v);
+                    setTopToolsMenuOpen(false);
+                  }}
+                  className="w-full px-2.5 py-2 rounded flex items-center gap-2 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  <Brain className="w-3.5 h-3.5 text-purple-500" />
+                  Арена консенсуса
+                </button>
+                <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setTopToolsMenuOpen(false);
+                    onOpenMobileClient(workspaceMode);
+                  }}
+                  className="w-full px-2.5 py-2 rounded flex items-center gap-2 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  <Smartphone className="w-3.5 h-3.5 text-emerald-500" />
+                  Открыть в Mobile
+                </button>
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
-            onClick={() => onOpenMobileClient(workspaceMode)}
+            onClick={() => setCreatingNew((v) => !v)}
             className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${accentBtn}`}
           >
-            <Smartphone className="w-3.5 h-3.5" />
-            Открыть в Mobile
+            <Plus className="w-3.5 h-3.5" />
+            Новая сессия
           </button>
         </div>
       </section>
@@ -2121,11 +2164,12 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
         </form>
       )}
 
-      {/* Main 3-Column IDE/App-Grade Agent Workstation */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
-        {/* LEFT COLUMN (3 cols): Active Agent Sessions & Connected Nodes */}
-        <aside className="xl:col-span-3 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden">
-          <div className="p-3 border-b border-slate-200 dark:border-slate-800 space-y-2">
+      {/* Main Responsive Workstation with Collapsible Sessions & Inspector Rails */}
+      <div className="flex flex-col xl:flex-row gap-3 items-stretch">
+        {/* LEFT RAIL: Active Agent Sessions & Connected Nodes */}
+        {showSessionsRail && (
+        <aside className="xl:w-[240px] shrink-0 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden xl:h-[calc(100vh-195px)] xl:min-h-[620px]">
+          <div className="p-3 border-b border-slate-200 dark:border-slate-800 space-y-2 shrink-0">
             <div className="flex items-center justify-between gap-1.5">
               <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">
                 Сессии ({filteredSessions.length})
@@ -2388,12 +2432,26 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
             </div>
           </div>
         </aside>
+        )}
 
-        {/* CENTER COLUMN (5 cols): Cursor-Grade Clean Workspace */}
-        <section className="xl:col-span-5 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 flex flex-col h-[780px] overflow-hidden">
+        {/* CENTER WORKSPACE: Spacious Flexible Chat & Composer */}
+        <section className="flex-1 min-w-0 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 flex flex-col h-[calc(100vh-195px)] min-h-[620px] overflow-hidden">
           {activeSession && (
-            <div className="relative border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0E131F]">
-              <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+            <div className="relative border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0E131F] shrink-0">
+              <div className="px-3 py-2 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowSessionsRail((v) => !v)}
+                  title={showSessionsRail ? 'Скрыть список сессий' : 'Показать список сессий'}
+                  aria-label={showSessionsRail ? 'Скрыть список сессий' : 'Показать список сессий'}
+                  className={`p-1.5 rounded border transition-colors shrink-0 ${
+                    showSessionsRail
+                      ? 'border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-900 dark:hover:text-white'
+                      : 'border-blue-500 bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400'
+                  }`}
+                >
+                  <PanelLeft className="w-3.5 h-3.5" />
+                </button>
                 {renamingSession ? (
                   <form onSubmit={(e) => void handleSaveRename(e)} className="flex items-center gap-1.5 flex-1 min-w-0">
                     <input
@@ -2483,7 +2541,7 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                     type="button"
                     onClick={() => setMoreActionsOpen((v) => !v)}
                     aria-expanded={moreActionsOpen}
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-sans font-medium transition-colors ${
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-sans font-medium transition-colors whitespace-nowrap shrink-0 ${
                       moreActionsOpen
                         ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
                         : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-500'
@@ -2491,6 +2549,19 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                   >
                     <span>Действия</span>
                     <ChevronDown className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowInspectorRail((v) => !v)}
+                    title={showInspectorRail ? 'Скрыть инспектор' : 'Показать инспектор'}
+                    aria-label={showInspectorRail ? 'Скрыть инспектор' : 'Показать инспектор'}
+                    className={`p-1.5 rounded border transition-colors shrink-0 ${
+                      showInspectorRail
+                        ? 'border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-900 dark:hover:text-white'
+                        : 'border-blue-500 bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400'
+                    }`}
+                  >
+                    <PanelRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
@@ -2874,23 +2945,15 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
             <div ref={messagesEndRef} />
           </div>
 
-          {/* Attached @Files Context Bar & Searchable Picker */}
-          {activeSession && (
-            <div className="px-3.5 py-2 border-t border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-[#0E131F] space-y-2 relative">
+          {/* Attached @Files Context Bar (compact — only renders when files, picker, or queue are active) */}
+          {activeSession && (activeSession.contextFiles.length > 0 || filePickerOpen || activeSession.promptQueue.length > 0) && (
+            <div className="px-3.5 py-2 border-t border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-[#0E131F] space-y-2 relative shrink-0">
+              {activeSession.contextFiles.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setFilePickerOpen((v) => !v)}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:border-blue-500"
-                >
-                  <AtSign className="w-3 h-3 text-blue-500" />
-                  Добавить @файл
-                </button>
-
                 {activeSession.contextFiles.map((cf) => (
                   <span
                     key={cf.path}
-                    className="inline-flex items-center gap-1.5 px-2 py-1 rounded border border-blue-300/70 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 font-mono text-[11px] text-blue-800 dark:text-blue-200"
+                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded border border-blue-300/70 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 font-mono text-[11px] text-blue-800 dark:text-blue-200"
                   >
                     <button
                       type="button"
@@ -2910,13 +2973,8 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                     </button>
                   </span>
                 ))}
-
-                {activeSession.contextFiles.length === 0 && (
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Прикрепите файлы репозитория для прицельной работы агента
-                  </span>
-                )}
               </div>
+              )}
 
               {filePickerOpen && (
                 <div className="p-2.5 rounded-md bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 space-y-2">
@@ -3014,7 +3072,7 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
               {pendingApprovals.slice(0, 1).map((item) => (
                 <div
                   key={item.id}
-                  className="p-2 rounded bg-white dark:bg-slate-950 border border-amber-300/70 dark:border-amber-800/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                  className="px-2.5 py-1.5 rounded bg-white dark:bg-slate-950 border border-amber-300/70 dark:border-amber-800/60 flex items-center justify-between gap-2"
                 >
                   <div className="min-w-0 font-mono text-[11px] text-slate-900 dark:text-slate-100 truncate">
                     <span className="text-amber-600 dark:text-amber-400 mr-1.5">[{item.riskLevel}]</span>
@@ -3026,14 +3084,14 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                       onClick={() => void bridge.decideHitl(item.id, 'approved')}
                       className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-medium whitespace-nowrap"
                     >
-                      Разрешить 1 раз
+                      1 раз
                     </button>
                     <button
                       type="button"
                       onClick={() => void handleApproveHitlWithRule(item.id, item.commandOrAction)}
                       className="px-2 py-1 rounded border border-emerald-500/70 text-emerald-700 dark:text-emerald-300 text-[11px] font-medium hover:bg-emerald-50 dark:hover:bg-emerald-950/50 whitespace-nowrap"
                     >
-                      Правило Allow
+                      Allow
                     </button>
                     <button
                       type="button"
@@ -3097,7 +3155,7 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
 
               <textarea
                 ref={promptInputRef as unknown as React.RefObject<HTMLTextAreaElement>}
-                rows={2}
+                rows={3}
                 value={promptInput}
                 onChange={(e) => {
                   setSlashDismissed(false);
@@ -3141,14 +3199,14 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                 className="w-full px-3 pt-2.5 pb-1.5 bg-transparent text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none resize-none"
               />
 
-              {/* Unified Bottom Composer Control Strip */}
-              <div className="px-2.5 py-2 border-t border-slate-100 dark:border-slate-800/80 space-y-1.5">
+              {/* Unified Bottom Composer Control Strip — strictly single-line controls */}
+              <div className="px-3 py-2 border-t border-slate-100 dark:border-slate-800/80 space-y-2">
                 {activeSession && (
                   <div className="flex flex-wrap items-center justify-between gap-1.5">
                     <div
                       role="group"
                       aria-label="Режим работы агента"
-                      className="inline-flex p-0.5 rounded bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
+                      className="inline-flex p-0.5 rounded bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shrink-0"
                     >
                       {EXECUTION_MODES.map((m) => (
                         <button
@@ -3156,7 +3214,7 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                           type="button"
                           title={m.hint}
                           onClick={() => void handleModeChange(m.id)}
-                          className={`px-2 py-0.5 text-[10px] font-semibold rounded transition-colors ${
+                          className={`px-2 py-1 text-[11px] font-semibold rounded transition-colors whitespace-nowrap shrink-0 ${
                             activeSession.executionMode === m.id
                               ? m.id === 'plan'
                                 ? 'bg-indigo-600 text-white'
@@ -3172,12 +3230,12 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                         </button>
                       ))}
                     </div>
-                    <div className="flex items-center gap-1.5 min-w-0">
+                    <div className="flex items-center gap-1.5 min-w-0 flex-1 justify-end">
                       <select
                         aria-label="Выбрать кодер для сессии"
                         value={activeSession.coder}
                         onChange={(e) => void handleCoderChange(e.target.value as RemoteCoderKind)}
-                        className="px-1.5 py-1 text-[10px] font-medium rounded bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200"
+                        className="px-1.5 py-1 text-[11px] font-medium rounded bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 shrink-0"
                       >
                         {CODERS.map((c) => (
                           <option key={c.id} value={c.id}>{c.label}</option>
@@ -3187,7 +3245,7 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                         aria-label="Выбрать модель для сессии"
                         value={activeSession.model}
                         onChange={(e) => void handleModelChange(e.target.value)}
-                        className="px-1.5 py-1 text-[10px] font-mono rounded bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 max-w-[165px]"
+                        className="px-1.5 py-1 text-[11px] font-mono rounded bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 min-w-[165px] max-w-[260px] flex-1"
                       >
                         {availableModelOptions.map((m) => (
                           <option key={m.value} value={m.value}>{m.label}</option>
@@ -3197,20 +3255,21 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                   </div>
                 )}
 
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1 min-w-0">
                     {activeSession && (
                       <button
                         type="button"
-                        onClick={() => void handleToggleAutoAccept()}
-                        title="Автоматическое одобрение безопасных шагов"
-                        className={`px-2 py-1 rounded border text-[10px] font-mono transition-colors ${
-                          activeSession.autoAccept
-                            ? 'border-emerald-500 bg-emerald-600 text-white'
-                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:border-emerald-500'
+                        onClick={() => setFilePickerOpen((v) => !v)}
+                        title="Прикрепить файлы проекта (@файл)"
+                        className={`inline-flex items-center gap-1 px-1.5 py-1 rounded border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                          filePickerOpen || activeSession.contextFiles.length > 0
+                            ? 'border-blue-500 text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/30'
+                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-blue-500'
                         }`}
                       >
-                        Auto-Accept: {activeSession.autoAccept ? 'ВКЛ' : 'ВЫКЛ'}
+                        <AtSign className="w-3 h-3" />
+                        @файл
                       </button>
                     )}
                     <button
@@ -3221,16 +3280,30 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                         promptInputRef.current?.focus();
                       }}
                       title="Команды и макросы (/)"
-                      className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-[11px] font-mono text-slate-600 dark:text-slate-300 hover:border-blue-500"
+                      className="px-1.5 py-1 rounded border border-slate-200 dark:border-slate-700 text-[11px] font-mono text-slate-600 dark:text-slate-300 hover:border-blue-500 whitespace-nowrap shrink-0"
                     >
                       / команды
                     </button>
+                    {activeSession && (
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleAutoAccept()}
+                        title="Автоматическое одобрение безопасных шагов"
+                        className={`px-1.5 py-1 rounded border text-[11px] font-mono transition-colors whitespace-nowrap shrink-0 ${
+                          activeSession.autoAccept
+                            ? 'border-emerald-500 bg-emerald-600 text-white'
+                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:border-emerald-500'
+                        }`}
+                      >
+                        Auto: {activeSession.autoAccept ? 'ВКЛ' : 'ВЫКЛ'}
+                      </button>
+                    )}
                     {onPlanInOrchestrator && promptInput.trim() && (
                       <button
                         type="button"
                         title="Открыть задачу в Авто-Оркестраторе (DAG)"
                         onClick={() => onPlanInOrchestrator(promptInput.trim())}
-                        className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-[11px] text-slate-700 dark:text-slate-200 hover:border-blue-500 inline-flex items-center gap-1"
+                        className="px-1.5 py-1 rounded border border-slate-200 dark:border-slate-700 text-[11px] text-slate-700 dark:text-slate-200 hover:border-blue-500 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                       >
                         <Workflow className="w-3 h-3" />
                         DAG
@@ -3244,30 +3317,32 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                         )
                       }
                       title="Вставить пресет аудита безопасности"
-                      className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-[10px] font-mono text-emerald-600 dark:text-emerald-400 hover:border-emerald-500"
+                      className="px-1.5 py-1 rounded border border-slate-200 dark:border-slate-700 text-[11px] text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600 dark:hover:text-emerald-400 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                     >
-                      🛡 Безопасность
+                      <ShieldCheck className="w-3 h-3" />
+                      Аудит
                     </button>
                     <button
                       type="button"
                       onClick={() =>
                         setPromptInput(
-                          'Оптимизировать критический путь выполнения: исключить избыточные аллокации и ускорить парсинг.'
+                          'Используя навыки TubeLabHQ/youtube-research-skills (yt-niche-finder, yt-outlier-reverse, yt-comment-mining), проанализируй нишу «AI-агенты и локальные LLM»: спрос, конкуренция, RPM, 3 выброса 2x–22x, боли зрителей и 5 заголовков CTR (45–68 символов).'
                         )
                       }
-                      title="Вставить пресет оптимизации скорости"
-                      className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-[10px] font-mono text-blue-600 dark:text-blue-400 hover:border-blue-500"
+                      title="Вставить YouTube Research (TubeLabHQ) пресет"
+                      className="px-1.5 py-1 rounded border border-slate-200 dark:border-slate-700 text-[11px] text-slate-600 dark:text-slate-300 hover:border-rose-500 hover:text-rose-600 dark:hover:text-rose-400 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                     >
-                      ⚡ Скорость
+                      <Video className="w-3 h-3" />
+                      YouTube
                     </button>
                   </div>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 shrink-0 ml-auto">
                     {(sending || activeSession?.status === 'running') && (
                       <button
                         type="button"
                         onClick={() => void handleStopRun()}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-[11px] font-medium"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-xs font-medium whitespace-nowrap shrink-0"
                       >
                         <RotateCcw className="w-3 h-3" />
                         Стоп
@@ -3276,9 +3351,9 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
                     <button
                       type="submit"
                       disabled={!promptInput.trim()}
-                      className={`inline-flex items-center gap-1 px-3 py-1 rounded text-[11px] font-medium transition-colors disabled:opacity-40 whitespace-nowrap ${accentBtn}`}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium transition-colors disabled:opacity-40 whitespace-nowrap shrink-0 ${accentBtn}`}
                     >
-                      <Send className="w-3 h-3" />
+                      <Send className="w-3.5 h-3.5" />
                       {sending ? 'В очередь' : 'Отправить'}
                     </button>
                   </div>
@@ -3288,8 +3363,9 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
           </div>
         </section>
 
-        {/* RIGHT COLUMN (4 cols): Streamlined 4-Group Agent Inspector */}
-        <aside className="xl:col-span-4 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col h-[780px]">
+        {/* RIGHT RAIL: Collapsible 4-Group Agent Inspector */}
+        {showInspectorRail && (
+        <aside className="xl:w-[308px] shrink-0 rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col xl:h-[calc(100vh-195px)] xl:min-h-[620px]">
           <div
             role="tablist"
             aria-label="Инспектор активного агента"
@@ -4788,6 +4864,7 @@ export const AgentsControlView: React.FC<AgentsControlViewProps> = ({
             )}
           </div>
         </aside>
+        )}
       </div>
     </div>
   );

@@ -667,12 +667,12 @@ export function verifyCitationAndRetractionGate(identifier: string): CitationVer
   return {
     identifier: clean,
     validSyntax: true,
-    verified: true,
+    verified: false,
     retracted: false,
-    evidenceGrade: isPmidSyntax ? '2A' : '2B',
-    source: isPmidSyntax ? 'PubMed E-utilities' : 'Crossref / OpenAlex',
-    title: `Верифицированная публикация (${clean})`,
-    reason: 'DOI/PMID валиден, ретракций не обнаружено.',
+    evidenceGrade: '4',
+    source: isPmidSyntax ? 'PubMed E-utilities (офлайн)' : 'Crossref / OpenAlex (офлайн)',
+    title: `Не проверено онлайн (${clean})`,
+    reason: 'Синтаксис DOI/PMID корректен, но публикация отсутствует в локальном кеше. Включите сеть и PrivacyGate для живой проверки в Crossref/PubMed.',
   };
 }
 

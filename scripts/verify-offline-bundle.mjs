@@ -36,8 +36,13 @@ const requiredEngineFiles = [
   'src/engine/frankenstein_ts.ts',
   'src/engine/frankenstein_swarm.ts',
   'src/engine/local_mcp_engines.ts',
+  'src/engine/youtube_research_engine.ts',
   'src/engine/offline_prompt_packs.ts',
   'src/engine/agent_power_features.ts',
+  'src/engine/mobile_offline_queue.ts',
+  'server/omniStore.ts',
+  'server/securityMiddleware.ts',
+  'src/components/YouTubeResearchWorkbench.tsx',
   'src/components/mobile/MobilePowerToolsSheet.tsx',
 ];
 for (const f of requiredEngineFiles) {

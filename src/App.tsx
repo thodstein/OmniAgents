@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   Blocks,
@@ -21,23 +21,38 @@ import {
   X,
 } from 'lucide-react';
 import { apiGet, type OmniAppState } from './api/client';
-import { FleetView } from './components/FleetView';
-import { AgentsControlView } from './components/AgentsControlView';
-import { WorkspaceIdeView } from './components/WorkspaceIdeView';
-import { AgentOrchestratorView } from './components/AgentOrchestratorView';
-import { CoderEconomyView } from './components/CoderEconomyView';
-import { ResearchQaLabView } from './components/ResearchQaLabView';
-import { McpSkillsView } from './components/McpSkillsView';
-import { SyncSwitchView } from './components/SyncSwitchView';
-import { DistillView } from './components/DistillView';
-import { ReleasesRegistryView } from './components/ReleasesRegistryView';
-import { StudioScienceView } from './components/StudioScienceView';
-import { MobileApkView } from './components/MobileApkView';
-import { MobileFrankensteinApp } from './components/MobileFrankensteinApp';
 import { GlobalCommandPalette } from './components/GlobalCommandPalette';
 import { WorkspaceInspectorModal } from './components/WorkspaceInspectorModal';
 import { OmniDoctorModal } from './components/OmniDoctorModal';
 import type { MobilePersona } from './hooks/useRemoteBridge';
+
+const FleetView = React.lazy(() => import('./components/FleetView').then((m) => ({ default: m.FleetView })));
+const AgentsControlView = React.lazy(() => import('./components/AgentsControlView').then((m) => ({ default: m.AgentsControlView })));
+const WorkspaceIdeView = React.lazy(() => import('./components/WorkspaceIdeView').then((m) => ({ default: m.WorkspaceIdeView })));
+const AgentOrchestratorView = React.lazy(() => import('./components/AgentOrchestratorView').then((m) => ({ default: m.AgentOrchestratorView })));
+const CoderEconomyView = React.lazy(() => import('./components/CoderEconomyView').then((m) => ({ default: m.CoderEconomyView })));
+const ResearchQaLabView = React.lazy(() => import('./components/ResearchQaLabView').then((m) => ({ default: m.ResearchQaLabView })));
+const McpSkillsView = React.lazy(() => import('./components/McpSkillsView').then((m) => ({ default: m.McpSkillsView })));
+const SyncSwitchView = React.lazy(() => import('./components/SyncSwitchView').then((m) => ({ default: m.SyncSwitchView })));
+const DistillView = React.lazy(() => import('./components/DistillView').then((m) => ({ default: m.DistillView })));
+const ReleasesRegistryView = React.lazy(() => import('./components/ReleasesRegistryView').then((m) => ({ default: m.ReleasesRegistryView })));
+const StudioScienceView = React.lazy(() => import('./components/StudioScienceView').then((m) => ({ default: m.StudioScienceView })));
+const MobileApkView = React.lazy(() => import('./components/MobileApkView').then((m) => ({ default: m.MobileApkView })));
+const MobileFrankensteinApp = React.lazy(() => import('./components/MobileFrankensteinApp').then((m) => ({ default: m.MobileFrankensteinApp })));
+
+function ViewLoadingSkeleton() {
+  return (
+    <div className="space-y-4 animate-pulse" aria-busy="true" aria-label="Загрузка раздела">
+      <div className="h-12 rounded-lg bg-slate-200/70 dark:bg-slate-800/60" />
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="h-32 rounded-lg bg-slate-200/60 dark:bg-slate-800/50" />
+        <div className="h-32 rounded-lg bg-slate-200/60 dark:bg-slate-800/50" />
+        <div className="h-32 rounded-lg bg-slate-200/60 dark:bg-slate-800/50" />
+      </div>
+      <div className="h-64 rounded-lg bg-slate-200/50 dark:bg-slate-800/40" />
+    </div>
+  );
+}
 
 type TabId =
   | 'fleet'
@@ -269,12 +284,20 @@ export default function App() {
   if (mobileClientMode) {
     return (
       <AppErrorBoundary>
-        <MobileFrankensteinApp
-          appState={state}
-          initialPersona={mobilePersona}
-          onRefreshAppState={fetchState}
-          onExitToDesktop={handleExitMobileClient}
-        />
+        <Suspense
+          fallback={
+            <div className="dark min-h-screen bg-[#0B0F17] p-6">
+              <ViewLoadingSkeleton />
+            </div>
+          }
+        >
+          <MobileFrankensteinApp
+            appState={state}
+            initialPersona={mobilePersona}
+            onRefreshAppState={fetchState}
+            onExitToDesktop={handleExitMobileClient}
+          />
+        </Suspense>
       </AppErrorBoundary>
     );
   }
@@ -530,106 +553,110 @@ export default function App() {
                 </div>
               </div>
 
-              {activeTab === 'fleet' && (
-                <FleetView
-                  state={state}
-                  onRefresh={fetchState}
-                  onNavigateTab={handleNavigate}
-                  onPlanInOrchestrator={handleOpenOrchestratorWithPrompt}
-                  onOpenAgentsTab={handleOpenAgentsTab}
-                  onOpenMobileClient={handleOpenMobileClient}
-                  initialTaskPrompt={fleetTaskPrompt}
-                  onOpenFileInIde={handleOpenFileInIde}
-                />
-              )}
-              {activeTab === 'agents' && (
-                <AgentsControlView
-                  state={state}
-                  onRefresh={fetchState}
-                  onOpenMobileClient={handleOpenMobileClient}
-                  onNavigateTab={handleNavigate}
-                  onPlanInOrchestrator={handleOpenOrchestratorWithPrompt}
-                  onOpenFileInIde={handleOpenFileInIde}
-                  initialSessionId={selectedAgentSessionId}
-                  initialAttachFile={pendingAttachFile}
-                  onConsumeAttachFile={() => setPendingAttachFile(undefined)}
-                />
-              )}
-              {activeTab === 'ide' && (
-                <WorkspaceIdeView
-                  initialFilePath={ideInitialFile}
-                  onSendFileToAgent={handleSendFileToAgent}
-                  onRefreshState={fetchState}
-                  onNavigateTab={handleNavigate}
-                  onPlanInOrchestrator={handleOpenOrchestratorWithPrompt}
-                  onOpenCoderWithSnippet={handleOpenCoderWithSnippet}
-                  onOpenImpactLab={handleOpenImpactLab}
-                />
-              )}
-              {activeTab === 'orchestrator' && (
-                <AgentOrchestratorView
-                  state={state}
-                  onRefresh={fetchState}
-                  onNavigateTab={handleNavigate}
-                  onDispatchToFleet={handleDispatchToFleet}
-                  onOpenAgentsTab={handleOpenAgentsTab}
-                  onOpenDiskInspector={handleOpenDiskInspector}
-                  initialPrompt={orchestratorPrompt}
-                  onOpenFileInIde={handleOpenFileInIde}
-                  onOpenCoderWithSnippet={handleOpenCoderWithSnippet}
-                  onOpenImpactLab={handleOpenImpactLab}
-                />
-              )}
-              {activeTab === 'coder' && (
-                <CoderEconomyView
-                  state={state}
-                  onRefresh={fetchState}
-                  onOpenFileInIde={handleOpenFileInIde}
-                  initialCodeSnippet={coderInitialSnippet}
-                  initialSourcePath={coderInitialPath}
-                />
-              )}
-              {activeTab === 'research_qa' && (
-                <ResearchQaLabView
-                  state={state}
-                  onRefresh={fetchState}
-                  initialResearchTopic={researchTopic}
-                  onOpenFileInIde={handleOpenFileInIde}
-                  onPlanInOrchestrator={handleOpenOrchestratorWithPrompt}
-                  initialChangedFile={qaInitialFile}
-                />
-              )}
-              {activeTab === 'mcp' && (
-                <McpSkillsView
-                  state={state}
-                  onRefresh={fetchState}
-                  onPlanInOrchestrator={handleOpenOrchestratorWithPrompt}
-                  onOpenAgentsTab={handleOpenAgentsTab}
-                />
-              )}
-              {activeTab === 'sync' && <SyncSwitchView state={state} onRefresh={fetchState} />}
-              {activeTab === 'distill' && <DistillView state={state} onRefresh={fetchState} />}
-              {activeTab === 'releases' && (
-                <ReleasesRegistryView
-                  state={state}
-                  onRefresh={fetchState}
-                  onOpenFileInIde={handleOpenFileInIde}
-                />
-              )}
-              {activeTab === 'studio' && (
-                <StudioScienceView
-                  onLinkToResearch={(topic) => handleOpenResearchTopic(topic)}
-                  onDispatchWorkerTask={(title, prompt) => handleDispatchToFleet(`${title}: ${prompt}`)}
-                  onPlanInOrchestrator={handleOpenOrchestratorWithPrompt}
-                />
-              )}
-              {activeTab === 'mobile' && (
-                <MobileApkView
-                  state={state}
-                  onRefresh={fetchState}
-                  onOpenMobileClient={handleOpenMobileClient}
-                />
-              )}
+              <AppErrorBoundary key={activeTab}>
+                <Suspense fallback={<ViewLoadingSkeleton />}>
+                  {activeTab === 'fleet' && (
+                    <FleetView
+                      state={state}
+                      onRefresh={fetchState}
+                      onNavigateTab={handleNavigate}
+                      onPlanInOrchestrator={handleOpenOrchestratorWithPrompt}
+                      onOpenAgentsTab={handleOpenAgentsTab}
+                      onOpenMobileClient={handleOpenMobileClient}
+                      initialTaskPrompt={fleetTaskPrompt}
+                      onOpenFileInIde={handleOpenFileInIde}
+                    />
+                  )}
+                  {activeTab === 'agents' && (
+                    <AgentsControlView
+                      state={state}
+                      onRefresh={fetchState}
+                      onOpenMobileClient={handleOpenMobileClient}
+                      onNavigateTab={handleNavigate}
+                      onPlanInOrchestrator={handleOpenOrchestratorWithPrompt}
+                      onOpenFileInIde={handleOpenFileInIde}
+                      initialSessionId={selectedAgentSessionId}
+                      initialAttachFile={pendingAttachFile}
+                      onConsumeAttachFile={() => setPendingAttachFile(undefined)}
+                    />
+                  )}
+                  {activeTab === 'ide' && (
+                    <WorkspaceIdeView
+                      initialFilePath={ideInitialFile}
+                      onSendFileToAgent={handleSendFileToAgent}
+                      onRefreshState={fetchState}
+                      onNavigateTab={handleNavigate}
+                      onPlanInOrchestrator={handleOpenOrchestratorWithPrompt}
+                      onOpenCoderWithSnippet={handleOpenCoderWithSnippet}
+                      onOpenImpactLab={handleOpenImpactLab}
+                    />
+                  )}
+                  {activeTab === 'orchestrator' && (
+                    <AgentOrchestratorView
+                      state={state}
+                      onRefresh={fetchState}
+                      onNavigateTab={handleNavigate}
+                      onDispatchToFleet={handleDispatchToFleet}
+                      onOpenAgentsTab={handleOpenAgentsTab}
+                      onOpenDiskInspector={handleOpenDiskInspector}
+                      initialPrompt={orchestratorPrompt}
+                      onOpenFileInIde={handleOpenFileInIde}
+                      onOpenCoderWithSnippet={handleOpenCoderWithSnippet}
+                      onOpenImpactLab={handleOpenImpactLab}
+                    />
+                  )}
+                  {activeTab === 'coder' && (
+                    <CoderEconomyView
+                      state={state}
+                      onRefresh={fetchState}
+                      onOpenFileInIde={handleOpenFileInIde}
+                      initialCodeSnippet={coderInitialSnippet}
+                      initialSourcePath={coderInitialPath}
+                    />
+                  )}
+                  {activeTab === 'research_qa' && (
+                    <ResearchQaLabView
+                      state={state}
+                      onRefresh={fetchState}
+                      initialResearchTopic={researchTopic}
+                      onOpenFileInIde={handleOpenFileInIde}
+                      onPlanInOrchestrator={handleOpenOrchestratorWithPrompt}
+                      initialChangedFile={qaInitialFile}
+                    />
+                  )}
+                  {activeTab === 'mcp' && (
+                    <McpSkillsView
+                      state={state}
+                      onRefresh={fetchState}
+                      onPlanInOrchestrator={handleOpenOrchestratorWithPrompt}
+                      onOpenAgentsTab={handleOpenAgentsTab}
+                    />
+                  )}
+                  {activeTab === 'sync' && <SyncSwitchView state={state} onRefresh={fetchState} />}
+                  {activeTab === 'distill' && <DistillView state={state} onRefresh={fetchState} />}
+                  {activeTab === 'releases' && (
+                    <ReleasesRegistryView
+                      state={state}
+                      onRefresh={fetchState}
+                      onOpenFileInIde={handleOpenFileInIde}
+                    />
+                  )}
+                  {activeTab === 'studio' && (
+                    <StudioScienceView
+                      onLinkToResearch={(topic) => handleOpenResearchTopic(topic)}
+                      onDispatchWorkerTask={(title, prompt) => handleDispatchToFleet(`${title}: ${prompt}`)}
+                      onPlanInOrchestrator={handleOpenOrchestratorWithPrompt}
+                    />
+                  )}
+                  {activeTab === 'mobile' && (
+                    <MobileApkView
+                      state={state}
+                      onRefresh={fetchState}
+                      onOpenMobileClient={handleOpenMobileClient}
+                    />
+                  )}
+                </Suspense>
+              </AppErrorBoundary>
             </>
           )}
         </main>

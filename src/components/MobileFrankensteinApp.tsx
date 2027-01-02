@@ -41,6 +41,13 @@ import {
   Workflow,
   X,
 } from 'lucide-react';
+import {
+  enqueueOfflineAction,
+  flushOfflineQueue,
+  loadOfflineQueueFromStorage,
+  saveOfflineQueueToStorage,
+  type OfflineQueuedAction,
+} from '../engine/mobile_offline_queue';
 import { apiGet, apiPost, type OmniAppState } from '../api/client';
 import {
   useRemoteBridge,
@@ -140,6 +147,7 @@ export function MobileFrankensteinApp({
   const [activeSessionId, setActiveSessionId] = useState<string>('');
   const [promptInput, setPromptInput] = useState('');
   const [sending, setSending] = useState(false);
+  const [offlineQueue, setOfflineQueue] = useState<OfflineQueuedAction[]>(() => loadOfflineQueueFromStorage());
 
   // Mobile preferences (notifications, haptics, sound chime, Wake Lock)
   const [prefs, setPrefs] = useState(loadMobilePrefs);
@@ -474,12 +482,58 @@ export function MobileFrankensteinApp({
       setPromptInput('');
       voiceBaseRef.current = '';
     }
+    const queueOffline = () => {
+      setOfflineQueue((prev) => {
+        const next = enqueueOfflineAction(prev, {
+          idempotencyKey: `prompt:${activeSession.id}:${text}`,
+          kind: 'send_prompt',
+          sessionId: activeSession.id,
+          payload: { text },
+        });
+        saveOfflineQueueToStorage(next);
+        return next;
+      });
+      setMobileNotice('Нет связи — задача сохранена в офлайн-очередь и уйдёт при подключении.');
+    };
     try {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        queueOffline();
+        return;
+      }
       await bridge.sendSessionPrompt(activeSession.id, text);
+    } catch {
+      queueOffline();
     } finally {
       setSending(false);
     }
   };
+
+  // Auto-flush offline queue when WebSocket reconnects
+  useEffect(() => {
+    if (bridge.wsState !== 'connected' || offlineQueue.length === 0) return;
+    let cancelled = false;
+    void (async () => {
+      const res = await flushOfflineQueue(offlineQueue, async (item) => {
+        if (item.kind === 'send_prompt') {
+          await bridge.sendSessionPrompt(item.sessionId, String(item.payload.text ?? ''));
+        } else if (item.kind === 'resolve_approval') {
+          await bridge.decideHitl(
+            String(item.payload.approvalId ?? ''),
+            item.payload.decision === 'rejected' ? 'rejected' : 'approved',
+          );
+        }
+      });
+      if (cancelled) return;
+      saveOfflineQueueToStorage(res.remaining);
+      setOfflineQueue(res.remaining);
+      if (res.sent.length > 0) {
+        setMobileNotice(`Офлайн-очередь синхронизирована: отправлено ${res.sent.length}.`);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [bridge.wsState]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSaveEditAndResend = async (messageId: string) => {
     if (!activeSession || sending) return;
@@ -704,7 +758,7 @@ export function MobileFrankensteinApp({
   const activeStreamingChunk = activeSession ? bridge.streamingChunkBySession[activeSession.id] : '';
 
   return (
-    <div className="h-[100dvh] w-full overflow-hidden bg-[#070A10] text-slate-100 flex flex-col">
+    <div className="dark h-[100dvh] w-full overflow-hidden bg-[#070A10] text-slate-100 flex flex-col">
       <OfflineIndicator />
 
       {/* Centered mobile shell on wide screens, true edge-to-edge full screen on phones */}
@@ -728,6 +782,7 @@ export function MobileFrankensteinApp({
                 </div>
                 <div className="text-[10px] font-mono text-slate-400 truncate">
                   Mobile Edition · {bridge.deviceName} · {bridge.status?.hostId ?? 'connecting...'}
+                  {offlineQueue.length > 0 ? ` · очередь ${offlineQueue.length}` : ''}
                 </div>
               </div>
             </div>
@@ -1003,14 +1058,14 @@ export function MobileFrankensteinApp({
                               : 'Auto-Accept ВЫКЛ (HITL-подтверждение активно).',
                           );
                         }}
-                        className={`px-2 py-0.5 rounded border text-[10px] font-mono inline-flex items-center gap-1 transition-colors ${
+                        className={`px-2 py-0.5 rounded border text-[10px] font-mono inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
                           activeSession.autoAccept
                             ? 'bg-emerald-950/70 border-emerald-500/80 text-emerald-200'
                             : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
                         }`}
                       >
                         <ShieldCheck className="w-2.5 h-2.5 shrink-0" />
-                        <span>Auto-Accept: {activeSession.autoAccept ? 'ВКЛ' : 'ВЫКЛ'}</span>
+                        <span>Auto: {activeSession.autoAccept ? 'ВКЛ' : 'ВЫКЛ'}</span>
                       </button>
                       {activeAccount && (
                         <button
@@ -2250,13 +2305,13 @@ export function MobileFrankensteinApp({
                           autoAccept: !activeSession.autoAccept,
                         })
                       }
-                      className={`px-2 py-0.5 rounded border text-[10px] font-mono ${
+                      className={`px-2 py-0.5 rounded border text-[10px] font-mono whitespace-nowrap shrink-0 ${
                         activeSession.autoAccept
                           ? 'bg-emerald-600 border-emerald-500 text-white'
                           : 'bg-slate-900 border-slate-700 text-slate-300'
                       }`}
                     >
-                      Auto-Accept: {activeSession.autoAccept ? 'ВКЛ' : 'ВЫКЛ'}
+                      Auto: {activeSession.autoAccept ? 'ВКЛ' : 'ВЫКЛ'}
                     </button>
                   </div>
                   {(() => {

@@ -142,6 +142,13 @@ export const AVAILABLE_PLUGINS: PluginBundleItem[] = [
     summary: 'Локальный аудит JSON-схем, SSRF и задержек инструментов (modelcontextprotocol/inspector)',
     commandHint: 'MCP: omni-mcp-inspector-mcp (tools: inspect_server_schema, fuzz_tool_args)',
   },
+  {
+    id: 'youtube-research-plugin',
+    name: 'YouTube Research Agency (TubeLab)',
+    kind: 'frankenstein-engine',
+    summary: 'Офлайн-набор ролей из TubeLabHQ/youtube-research-skills: ниши, outliers, comment mining, упаковка и спонсоры',
+    commandHint: 'MCP: omni-youtube-research-mcp (6 tools)',
+  },
 ];
 
 export interface DirectInjectionRequest {
